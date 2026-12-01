@@ -1,8 +1,16 @@
+#define _POSIX_C_SOURCE 200809L
 #include "oot_gpu_hooks.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+
+double oot_gpu_now_ms(void){
+    struct timespec ts;
+    if(clock_gettime(CLOCK_MONOTONIC,&ts)!=0)return 0;
+    return ts.tv_sec*1000.0+ts.tv_nsec/1000000.0;
+}
 
 /* Initial native-resolution replay, not a full RDP emulator. The interpreter
  * keeps its original TMEM and CPU geometry. Only the pixel path is replaced. */
@@ -444,14 +452,22 @@ int oot_gpu_write_ppm(const char *path){
     if(fclose(f)!=0)return fail("close PPM");
     return 1;
 }
-int oot_gpu_finish(const char *path,oot_gpu_timing *timing){
-    double t=timing?oot_gpu_now_ms():0;
-    if(a.failed||!a.nc||!rg64_flush(a.r))return fail("no completed color image");
+int oot_gpu_complete_task(uint32_t *color_id,uint32_t *address){
+    if(!color_id||!address||!a.r||a.failed||!a.nc||!rg64_flush(a.r))
+        return fail("no completed color image");
     /* Last color target named by the display list, or the last actual color
        image for a task that ends with a depth operation. */
     Img *c=&a.color[a.nc-1];
     for(unsigned i=0;i<a.nc;++i)if(a.color[i].addr==(uintptr_t)gx.cimgRaw)c=&a.color[i];
     if(!bind(c->id,0))return fail("output target");
+    *color_id=c->id;*address=(uint32_t)c->addr;
+    return 1;
+}
+int oot_gpu_finish(const char *path,oot_gpu_timing *timing){
+    double t=timing?oot_gpu_now_ms():0;
+    uint32_t color_id,address;
+    if(!oot_gpu_complete_task(&color_id,&address))return 0;
+    (void)color_id;
     if(timing){
         timing->flush_ms=oot_gpu_now_ms()-t;t=oot_gpu_now_ms();
         if(!rg64_wait_idle(a.r))return fail("GPU wait");
@@ -459,7 +475,7 @@ int oot_gpu_finish(const char *path,oot_gpu_timing *timing){
     }
     if(!rg64_read_rgba(a.r,a.pixels,sizeof a.pixels))return fail("output read");
     if(timing){timing->readback_ms=oot_gpu_now_ms()-t;t=oot_gpu_now_ms();}
-    a.output_addr=(uint32_t)c->addr;
+    a.output_addr=address;
     if(a.profile){
         rg64_profile p;
         if(!rg64_get_profile(a.r,&p))return fail("profile unavailable");
@@ -491,12 +507,12 @@ int oot_gpu_finish(const char *path,oot_gpu_timing *timing){
     }
     if(a.experiment)printf("Experiment: id=%d modified_primitives=%u non_reference=1\n",
         a.experiment,a.experiment_changes);
-    printf("Output color target: %08x\n",(unsigned)c->addr);
+    printf("Output color target: %08x\n",(unsigned)address);
     if(timing)t=oot_gpu_now_ms();
     if(path&&!oot_gpu_write_ppm(path))return 0;
     if(timing)timing->write_ms=oot_gpu_now_ms()-t;
     if(a.probe_x>=0)fprintf(stderr,"Probe summary: events=%u truncated=%d output_target=%08x\n",
-        a.probe_events,a.probe_truncated,(unsigned)c->addr);
+        a.probe_events,a.probe_truncated,(unsigned)address);
     rg64_stats st;
     if(!rg64_get_stats(a.r,&st))return 0;
     printf("GPU preview: triangles=%llu rects=%llu uploads=%llu draws=%llu bytes=%llu readbacks=%llu\n",

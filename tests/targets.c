@@ -1,4 +1,7 @@
 #include "rgds64.h"
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES3/gl3.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -19,6 +22,61 @@ static int pixel(rg64 *r,int width,int height,int x,int y,const uint8_t want[4])
             x,y,got[0],got[1],got[2],got[3],want[0],want[1],want[2],want[3]);return 0;
     }
     return 1;
+}
+/* Verify borrowed context ownership and GPU-only presentation on a
+ * caller-owned pbuffer before a real SDL/KMS drawable is available. */
+static int borrowed_context(void){
+    int rc=1;
+    EGLDisplay display=eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    EGLContext context=EGL_NO_CONTEXT;
+    EGLSurface surface=EGL_NO_SURFACE;
+    rg64 *r=NULL;
+    if(display==EGL_NO_DISPLAY||!eglInitialize(display,NULL,NULL))return 0;
+    EGLConfig config;EGLint n=0;
+    const EGLint cfg[]={EGL_SURFACE_TYPE,EGL_PBUFFER_BIT,EGL_RENDERABLE_TYPE,EGL_OPENGL_ES3_BIT_KHR,
+        EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_ALPHA_SIZE,8,EGL_DEPTH_SIZE,24,EGL_NONE};
+    const EGLint pb[]={EGL_WIDTH,8,EGL_HEIGHT,8,EGL_NONE};
+    const EGLint ctx[]={EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};
+    CHECK(eglBindAPI(EGL_OPENGL_ES_API));
+    CHECK(eglChooseConfig(display,cfg,&config,1,&n)&&n);
+    surface=eglCreatePbufferSurface(display,config,pb);CHECK(surface!=EGL_NO_SURFACE);
+    context=eglCreateContext(display,config,EGL_NO_CONTEXT,ctx);CHECK(context!=EGL_NO_CONTEXT);
+    CHECK(eglMakeCurrent(display,surface,surface,context));
+    char err[1024];r=rg64_attach_current(8,8,err,sizeof err);
+    if(!r)fprintf(stderr,"%s\n",err);
+    CHECK(r);
+    uint32_t color=rg64_color_create(r,4,4);CHECK(color);
+    const uint8_t red[4]={255,0,0,255},black[4]={0,0,0,255};
+    const float clear[4]={1,0,0,1};
+    CHECK(rg64_bind_target(r,color,0)&&rg64_begin(r,clear));
+    CHECK(rg64_scissor(r,0,0,1,1));
+    CHECK(!rg64_present_color(r,color,7,0,2,4,0));
+    CHECK(rg64_present_color(r,color,2,1,4,4,0));
+    rg64_stats stats;CHECK(rg64_get_stats(r,&stats)&&stats.present_blits==1&&stats.readbacks==0);
+    /* Source target and its scissor survive presentation. */
+    const float blue_clear[4]={0,0,1,1};
+    const uint8_t blue[4]={0,0,255,255};
+    CHECK(rg64_clear(r,RG64_CLEAR_COLOR,blue_clear,1.f));
+    CHECK(pixel(r,4,4,0,3,blue)&&pixel(r,4,4,2,2,red));
+    CHECK(rg64_bind_target(r,0,0));
+    CHECK(pixel(r,8,8,2,6,red)&&pixel(r,8,8,5,3,red));
+    CHECK(pixel(r,8,8,1,6,black)&&pixel(r,8,8,2,2,black));
+    CHECK(rg64_resize_drawable(r,8,8));
+    /* Ordinary texture ownership must be released even when the external
+       context outlives RGDS64. */
+    uint32_t texture=rg64_texture_create(r,1,1,red);CHECK(texture);
+    rg64_destroy(r);r=NULL;
+    CHECK(eglGetCurrentContext()==context&&eglGetCurrentSurface(EGL_DRAW)==surface);
+    CHECK(!glIsTexture(texture)&&!glIsTexture(color));
+    CHECK(eglSwapBuffers(display,surface));
+    rc=0;
+done:
+    if(r)rg64_destroy(r);
+    eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
+    if(context!=EGL_NO_CONTEXT)eglDestroyContext(display,context);
+    if(surface!=EGL_NO_SURFACE)eglDestroySurface(display,surface);
+    eglTerminate(display);
+    return rc==0;
 }
 int main(void){
     char err[1024];
@@ -66,5 +124,8 @@ int main(void){
     CHECK(rg64_get_stats(r,&stats)&&stats.color_copies==2&&stats.flush_boundary>=3);
     rc=0;puts("shared depth, ordered batching, resident blits, scissor and feedback guards passed");
 done:
-    rg64_destroy(r);return rc;
+    rg64_destroy(r);
+    if(!rc&&!borrowed_context())rc=1;
+    if(!rc)puts("borrowed EGL context and GPU presentation passed");
+    return rc;
 }

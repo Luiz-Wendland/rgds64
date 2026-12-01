@@ -24,6 +24,7 @@ Ocarina of Time is the first validation workload. The target is 320x240 at 60 pr
 ## Documentation
 
 - [Roadmap](ROADMAP.md) — scope, priorities and acceptance gates.
+- [Native runtime integration](docs/NATIVE-RUNTIME.md) — reusable adapter, EGL ownership, GPU presentation and remaining game integration gates.
 - [Architecture](docs/ARCHITECTURE.md) — component boundaries and performance rules.
 - [Development](docs/DEVELOPMENT.md) — build instructions, implementation details and limitations.
 - [OOT replay validation](docs/OOT-REPLAY.md) — private corpus comparison with existing software and GPU binaries.

@@ -69,3 +69,7 @@ BananaOS offscreen hardware diagnostics and the first six real captures passed. 
 ## Optimization batch after hardware report 384f4c6
 
 The [batched hardware report](https://github.com/Luiz-Wendland/rgds64/issues/2#issuecomment-7328556855) showed 47–74 ms warm interpretation/submission, zero warm shader misses, and 79–127 texture creations per pass. The resident-resource implementation and GLES state/vertex streaming changes address the measured resource and submission overhead. Native CI and a single subsequent BananaOS build are required before claiming improvements. Compare legacy repeat versus resident repeat, per-case RGB equality, CPU decodes, texture allocations and driver timing. Do not change game or firmware on the device. The decal depth experiment supports a bounded tolerance investigation; it is not proof that disabling depth is correct. Begin native runtime/presentation integration in parallel with optimization; avoid additional hardware-only diagnostic batches unless required by a regression or unresolved blocker.
+
+### Runtime boundary progress
+
+Implemented reusable OOT interpreter/adapter library, borrowed EGL context ownership, GPU-only default-drawable presentation and readback-free task completion. These are foundations for phase 5, not a playable game. Synthetic borrowed-context/letterbox/ownership tests are added; native CI and hardware verification remain pending. See [native runtime integration](docs/NATIVE-RUNTIME.md) for the remaining ABI, VI, framebuffer and physical presentation gates.

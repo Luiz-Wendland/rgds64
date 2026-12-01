@@ -43,6 +43,9 @@ set_tests_properties(n64-tiles PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;
 
 add_executable(rgds64-targets tests/targets.c)
 target_link_libraries(rgds64-targets PRIVATE rgds64)
+if(RG64_GRAPHICS_INCLUDE)
+    target_include_directories(rgds64-targets PRIVATE "${RG64_GRAPHICS_INCLUDE}")
+endif()
 add_test(NAME resident-targets COMMAND rgds64-targets)
 set_tests_properties(resident-targets PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
 
@@ -73,22 +76,27 @@ if(RG64_OOT_SOURCE)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/adapters/oot/prepare.py"
                 "${oot_gfx}" "${oot_gen}"
         DEPENDS ${oot_inputs} adapters/oot/prepare.py VERBATIM)
-    add_executable(rgds64-oot-replay adapters/oot/replay.c adapters/oot/oot_gpu.c
+    # Reusable interpreter/adapter library. The diagnostic CLI is only one
+    # consumer; a native runtime can link the same boundary without main().
+    add_library(rgds64-oot-adapter STATIC adapters/oot/oot_gpu.c
         ${oot_outputs} "${oot_gfx}/gfx_dump.c" "${oot_gfx}/gfx_capture.c" "${oot_gfx}/gfx_ge.c")
-    target_include_directories(rgds64-oot-replay PRIVATE "${oot_gfx}" adapters/oot)
-    target_compile_definitions(rgds64-oot-replay PRIVATE _LANGUAGE_C F3DEX_GBI_2)
-    target_compile_options(rgds64-oot-replay PRIVATE -ffp-contract=off -fno-strict-aliasing
-        -Wno-pointer-to-int-cast -Wno-int-to-pointer-cast)
-    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|i.86)$")
-        target_compile_options(rgds64-oot-replay PRIVATE -msse4.1)
-    endif()
-    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
-        # Donor software rasterizer includes ARMv7-only inline assembly.
-        # The GPU replay bypasses it; retain the portable fallback at compile time.
-        target_compile_options(rgds64-oot-replay PRIVATE -U__ARM_NEON -U__ARM_NEON__)
-    endif()
+    target_include_directories(rgds64-oot-adapter PUBLIC "${oot_gfx}" adapters/oot)
+    target_compile_definitions(rgds64-oot-adapter PUBLIC _LANGUAGE_C F3DEX_GBI_2)
+    add_executable(rgds64-oot-replay adapters/oot/replay.c)
+    foreach(target IN ITEMS rgds64-oot-adapter rgds64-oot-replay)
+        target_compile_options(${target} PRIVATE -ffp-contract=off -fno-strict-aliasing
+            -Wno-pointer-to-int-cast -Wno-int-to-pointer-cast)
+        if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|i.86)$")
+            target_compile_options(${target} PRIVATE -msse4.1)
+        endif()
+        if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+            # The unused software rasterizer includes ARMv7-only assembly.
+            target_compile_options(${target} PRIVATE -U__ARM_NEON -U__ARM_NEON__)
+        endif()
+    endforeach()
     find_package(Threads REQUIRED)
-    target_link_libraries(rgds64-oot-replay PRIVATE rgds64 m rt Threads::Threads)
+    target_link_libraries(rgds64-oot-adapter PUBLIC rgds64 m rt Threads::Threads)
+    target_link_libraries(rgds64-oot-replay PRIVATE rgds64-oot-adapter)
     add_test(NAME ootcap1-replay COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/adapters/oot/test_replay.py" $<TARGET_FILE:rgds64-oot-replay>)
     set_tests_properties(ootcap1-replay PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")

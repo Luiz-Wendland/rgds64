@@ -56,11 +56,6 @@ static int fixture(const char *path){
     write32(f,BASE+0x1000);fwrite(page,1,sizeof page,f);
     return fclose(f)==0;
 }
-double oot_gpu_now_ms(void){
-    struct timespec ts;
-    if(clock_gettime(CLOCK_MONOTONIC,&ts)!=0)return 0;
-    return ts.tv_sec*1000.0+ts.tv_nsec/1000000.0;
-}
 static int parse_probe(const char *s,int *x,int *y){
     char *end;long px=strtol(s,&end,10);
     if(end==s||*end!=','||px<0||px>=320)return 0;

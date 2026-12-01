@@ -15,6 +15,12 @@ int oot_gpu_set_probe(int x,int y);
 enum { OOT_DIAG_NORMAL, OOT_DIAG_DECAL_NO_DEPTH, OOT_DIAG_DECAL_NO_ALPHA,
        OOT_DIAG_SKIP_BLENDED_FILL };
 int oot_gpu_diagnostics(int profile,int inspect,int experiment);
+/* Finish the display list, expose its GPU-resident color image, and do
+ * not wait/read pixels. The ID is valid until task reset/destruction;
+ * address is the corresponding native N64 color target. This chooses
+ * the same provisional output target as diagnostic replay, not a VI
+ * emulation or a guarantee of complete game framebuffer ownership. */
+int oot_gpu_complete_task(uint32_t *color_id,uint32_t *address);
 int oot_gpu_finish(const char *ppm_path,oot_gpu_timing *timing);
 /* Reset task bindings and logical image contents. When keep_resources is
  * nonzero, retain decoded-texture GPU copies and fixed-size target storage.
