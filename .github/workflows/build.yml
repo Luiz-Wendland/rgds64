@@ -11,7 +11,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: cacuracaptors/oot-miyoomini
+          ref: 2a7f3799fc56d76db6587f0770b2585de25bf8a5
+          path: donor/oot-miyoo
       - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build pkg-config libegl1-mesa-dev libgles2-mesa-dev libgl1-mesa-dri
-      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRG64_OOT_SOURCE=${{ github.workspace }}/donor/oot-miyoo
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure

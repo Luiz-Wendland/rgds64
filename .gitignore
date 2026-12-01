@@ -6,3 +6,6 @@
 *.otr
 *.o2r
 *.sav
+
+/donor/
+*.ppm

@@ -77,3 +77,38 @@ Reference: shipwright-rgds dev libultraship/src/fast/backends/gfx_opengl.cpp
 (CreateFramebuffer, UpdateFramebufferParameters, CopyFramebuffer); this
 small C backend uses the same standard GLES framebuffer operations but
 separates color and depth ownership for N64 image-address semantics.
+
+## OOTCAP1 GPU preview
+
+The optional `rgds64-oot-replay` executable compiles the original Miyoo
+RSP/RDP frontend from a local checkout. CI pins the public
+cacuracaptors/oot-miyoomini commit 2a7f3799fc56d76db6587f0770b2585de25bf8a5;
+no access to the private RGDS runtime is needed by CI. The build script
+makes generated copies and verifies exact hook anchors. It does not edit
+the donor checkout or import the game's code into this repository.
+
+```sh
+cmake -S . -B build -G Ninja -DRG64_OOT_SOURCE=/path/to/oot-miyoomini
+cmake --build build
+ctest --test-dir build --output-on-failure
+EGL_PLATFORM=surfaceless build/rgds64-oot-replay local.cap local.ppm
+```
+
+Only use trusted captures. The inherited fixed-address display-list
+interpreter is not a sandbox. The loader checks the magic, state size,
+page count, alignment and page bounds; no captures are committed.
+The synthetic CI fixture exercises actual F3DZEX2 commands and checks
+rendered pixels. The donor's CPU raster loops are bypassed for triangles,
+texture rectangles and fill rectangles. The adapter maps native color
+addresses to persistent RGBA8 textures, initializes captured color once,
+and maintains independent depth and decoded texture registries.
+
+This is expressly a preview: 320x240 RGBA16 targets only, no S2DEX
+backgrounds, partial framebuffer aliases or framebuffer-to-TMEM reads.
+Those cases fail rather than silently mixing CPU rasterization with GLES.
+Depth initially clears to far instead of importing arbitrary compressed
+depth, and fog, blending, shade interpolation, RDP coverage and dither
+are not exact yet. The adapter reports approximation counters. It does
+not implement game integration, presentation, or measured device FPS.
+Native AArch64 replay and driver ABI validation are still required before
+requesting a physical device test.

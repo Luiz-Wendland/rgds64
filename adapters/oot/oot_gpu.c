@@ -1,0 +1,304 @@
+#include "oot_gpu_hooks.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* Initial native-resolution replay, not a full RDP emulator. The interpreter
+ * keeps its original TMEM and CPU geometry. Only the pixel path is replaced. */
+enum { W=320,H=240,MAX_IMAGES=16,MAX_TEX=128 };
+typedef struct { uintptr_t addr; uint32_t id; int initialized; } Img;
+typedef struct { uint64_t key,age; int w,h; uint32_t id; } Tex;
+static struct {
+    rg64 *r;
+    Img color[MAX_IMAGES],depth[MAX_IMAGES];
+    Tex tex[MAX_TEX];
+    unsigned nc,nd;
+    uint32_t bound_c,bound_d,scratch;
+    int sc[4],failed,approx_blend,approx_depth,approx_fog,approx_alpha;
+    uint64_t age,triangles,rectangles,uploads;
+    uint8_t pixels[W*H*4];
+} a;
+
+static int fail(const char *why){
+    if(!a.failed)fprintf(stderr,"oot-gpu: %s (cmd=%08x)\n",why,gx.curCmd);
+    a.failed=1;return 0;
+}
+static int valid_range(uintptr_t addr,size_t bytes){
+    return addr>=0x80000000u&&addr<gx_ram_end&&bytes<=(size_t)(gx_ram_end-addr);
+}
+static int overlaps(uintptr_t x,uintptr_t y){
+    return x<=y?y-x<W*H*2u:x-y<W*H*2u;
+}
+static void rgba16(uint16_t c,uint8_t p[4]){
+    unsigned r=(c>>11)&31,g=(c>>6)&31,b=(c>>1)&31;
+    p[0]=(uint8_t)((r<<3)|(r>>2));p[1]=(uint8_t)((g<<3)|(g>>2));
+    p[2]=(uint8_t)((b<<3)|(b>>2));p[3]=(c&1)?255:0;
+}
+static uint16_t be16(const uint8_t *p){return (uint16_t)((p[0]<<8)|p[1]);}
+static Img *image(uintptr_t addr,int depth){
+    Img *list=depth?a.depth:a.color;
+    unsigned *n=depth?&a.nd:&a.nc;
+    if(!valid_range(addr,W*H*2u)){fail("image outside captured RAM");return NULL;}
+    for(unsigned i=0;i<*n;++i){
+        if(list[i].addr==addr)return &list[i];
+        if(overlaps(list[i].addr,addr)){fail("overlapping image aliases are not implemented");return NULL;}
+    }
+    /* Exact cross-kind alias is allowed for the N64 depth-clear command, not
+       for ordinary color draws. Partial overlaps are always unsupported. */
+    Img *other=depth?a.color:a.depth;unsigned count=depth?a.nc:a.nd;
+    for(unsigned i=0;i<count;++i)if(overlaps(other[i].addr,addr)){
+        fail("color/depth alias outside explicit depth clear");return NULL;
+    }
+    if(*n==MAX_IMAGES){fail("image registry exhausted");return NULL;}
+    uint32_t id=depth?rg64_depth_create(a.r,W,H):rg64_color_create(a.r,W,H);
+    if(!id){fail("GPU image allocation");return NULL;}
+    Img *im=&list[(*n)++];*im=(Img){addr,id,0};
+    if(!depth){
+        const uint8_t *src=(const uint8_t *)addr;
+        for(int y=0;y<H;++y)for(int x=0;x<W;++x)
+            rgba16(be16(src+2*(y*W+x)),a.pixels+4*((H-1-y)*W+x));
+        if(!rg64_color_upload(a.r,id,a.pixels,sizeof a.pixels)){
+            fail("initial color upload");return NULL;
+        }
+        im->initialized=1;
+    }
+    return im;
+}
+static int clampi(int v,int max){return v<0?0:v>max?max:v;}
+static int bind(uint32_t color,uint32_t depth){
+    if(a.bound_c!=color||a.bound_d!=depth){
+        if(!rg64_bind_target(a.r,color,depth))return fail("bind target");
+        a.bound_c=color;a.bound_d=depth;
+        a.sc[0]=-1;
+    }
+    return 1;
+}
+static int scissor(int x0,int y0,int x1,int y1){
+    int s[4]={clampi(x0,W),clampi(y0,H),clampi(x1,W),clampi(y1,H)};
+    if(s[2]<s[0])s[2]=s[0];
+    if(s[3]<s[1])s[3]=s[1];
+    if(memcmp(a.sc,s,sizeof s)){
+        if(!rg64_scissor(a.r,s[0],s[1],s[2]-s[0],s[3]-s[1]))return fail("scissor");
+        memcpy(a.sc,s,sizeof s);
+    }
+    return 1;
+}
+static int current_scissor(void){
+    return scissor(gx.scissorX0,gx.scissorY0,gx.scissorX1,gx.scissorY1);
+}
+static int clear_depth(Img *d,float z,int x0,int y0,int x1,int y1){
+    if(!a.scratch)a.scratch=rg64_color_create(a.r,W,H);
+    if(!a.scratch||!bind(a.scratch,d->id)||!scissor(x0,y0,x1,y1)||
+       !rg64_clear(a.r,RG64_CLEAR_DEPTH,NULL,z))return fail("depth clear");
+    return 1;
+}
+static int init_depth(Img *d){
+    if(d->initialized)return 1;
+    /* For preview, initialize captured depth to far. Explicit depth clears
+       are preserved. Report when initial memory was not an all-far clear. */
+    const uint8_t *p=(const uint8_t *)d->addr;
+    for(unsigned i=0;i<W*H;++i)if((be16(p+i*2)>>2)!=0x3fff){
+        a.approx_depth++;break;
+    }
+    if(!clear_depth(d,1.f,0,0,W,H))return 0;
+    d->initialized=1;return 1;
+}
+static int target(int use_depth){
+    if(a.failed)return 0;
+    if(gx.hrActive||gx.cimgRawW!=W||gx.cimg.siz!=2||gx.cimg.fmt!=0||
+       !gx.cimgRaw||gx.cimgRaw==gx.zimgRaw)return fail("unsupported color target (need RGBA16 320x240)");
+    Img *c=image((uintptr_t)gx.cimgRaw,0);
+    Img *d=NULL;
+    if(use_depth){
+        if(!gx.zimgRaw)return fail("missing depth target");
+        d=image((uintptr_t)gx.zimgRaw,1);
+        if(!d||!init_depth(d))return 0;
+    }
+    return c&&bind(c->id,d?d->id:0)&&current_scissor();
+}
+static uint32_t texture(const GxTex *t){
+    if(!t||!t->px)return 0;
+    if(t->w<=0||t->h<=0||t->w>4096||t->h>4096){fail("texture dimensions");return 0;}
+    Tex *slot=&a.tex[0];
+    for(unsigned i=0;i<MAX_TEX;++i){
+        Tex *e=&a.tex[i];
+        if(e->id&&e->key==t->key&&e->w==t->w&&e->h==t->h){
+            e->age=++a.age;return e->id;
+        }
+        if(!e->id||(slot->id&&e->age<slot->age))slot=e;
+    }
+    if(slot->id&&!rg64_texture_delete(a.r,slot->id)){fail("texture eviction");return 0;}
+    slot->id=0;
+    uint32_t id=rg64_texture_create(a.r,t->w,t->h,t->px);
+    if(!id){fail("texture upload");return 0;}
+    *slot=(Tex){t->key,++a.age,t->w,t->h,id};a.uploads++;
+    return id;
+}
+static void tile(rg64_tile *out,const GxTile *t,const GxTex *tex,int filter){
+    *out=(rg64_tile){.mode=filter?RG64_TILE_THREE_POINT:RG64_TILE_POINT,
+        .cms=t->cms,.cmt=t->cmt,.masks=t->masks,.maskt=t->maskt,
+        .shifts=t->shifts,.shiftt=t->shiftt,.uls=t->uls,.ult=t->ult,
+        .clip_width=(uint16_t)(tex&&tex->clipw>0?tex->clipw:1),
+        .clip_height=(uint16_t)(tex&&tex->cliph>0?tex->cliph:1)};
+}
+static int material(rg64_state *s,rg64_material *m,int is_rect,int copy){
+    unsigned cyc=(gx.omH>>GX_CYC_SHIFT)&3u;
+    if(!copy&&cyc>GX_CYC_2)return fail("unsupported combiner cycle");
+    memset(s,0,sizeof *s);memset(m,0,sizeof *m);
+    s->depth_test=!is_rect&&(gx.geom&GX_G_ZBUFFER)&&(gx.omL&GX_RM_Z_CMP)&&gx.zimgRaw;
+    s->depth_write=!is_rect&&(gx.geom&GX_G_ZBUFFER)&&(gx.omL&GX_RM_Z_UPD)&&gx.zimgRaw;
+    s->blend=!copy&&!!(gx.omL&GX_RM_FORCE_BL);
+    if(s->blend)a.approx_blend++;
+    if(!is_rect&&(gx.geom&GX_G_FOG))a.approx_fog++;
+    if((gx.omL&3)==3)a.approx_alpha++;
+    if((gx.omL&GX_RM_ZMODE_MASK)==GX_RM_ZMODE_DEC)a.approx_depth++;
+    m->combine_w0=gx.combW0;m->combine_w1=gx.combW1;m->cycles=cyc==GX_CYC_2?2:1;
+    memcpy(m->primitive,gx.prim,4);memcpy(m->environment,gx.env,4);
+    m->lod_fraction=GX_LODF_SEM_LOD;m->primitive_lod_fraction=gx.primLodFrac;
+    m->alpha_compare=(gx.omL&3)==1;m->alpha_threshold=gx.blendc[3];
+    m->coverage_times_alpha=!!(gx.omL&GX_RM_CVG_X_ALPHA);
+    if(copy){
+        /* D=TEXEL0 in cycle 1. COPY uses point sampling, opaque surviving pixels
+           (current preview keeps the sampled alpha rather than N64 coverage). */
+        m->cycles=1;m->combine_w0=(15u<<5)|31u;
+        m->combine_w1=(15u<<24)|(7u<<21)|(7u<<18)|(1u<<6)|(7u<<3)|1u;
+        m->alpha_compare=(gx.omL&3)!=0;m->alpha_threshold=gx.blendc[3]?gx.blendc[3]:1;
+        m->coverage_times_alpha=0;
+    }
+    if(!target(s->depth_test||s->depth_write))return 0;
+    gx_tex_resolve();
+    int filter=!copy&&((gx.omH>>12)&3)!=0;
+    s->texture=texture(gx.rtex[0]);m->texture1=texture(gx.rtex[1]);
+    tile(&m->tile[0],&gx.tile[gx.texTile&7],gx.rtex[0],filter);
+    tile(&m->tile[1],&gx.tile[(gx.texTile+1)&7],gx.rtex[1],filter);
+    return !a.failed;
+}
+static uint8_t byte(float f){return (uint8_t)(f<=0?0:f>=255?255:f+0.5f);}
+static rg64_vertex vertex(float x,float y,float z,float w,float s,float t,const uint8_t rgba[4]){
+    rg64_vertex v={.position={(x*(2.f/W)-1.f)*w,(1.f-y*(2.f/H))*w,(2.f*z-1.f)*w,w},.uv={s,t}};
+    memcpy(v.rgba,rgba,4);return v;
+}
+void oot_gpu_tri(const GxVtx *p,const GxVtx *q,const GxVtx *r){
+    if(a.failed)return;
+    rg64_state s;rg64_material m;
+    if(!material(&s,&m,0,0))return;
+    const GxVtx *in[3]={p,q,r};rg64_vertex v[3];
+    for(int i=0;i<3;++i){
+        const GxVtx *x=in[i];
+        if(!isfinite(x->sx)||!isfinite(x->sy)||!isfinite(x->sz)||!isfinite(x->w)||
+           !isfinite(x->s)||!isfinite(x->t)||!isfinite(x->r)||!isfinite(x->g)||
+           !isfinite(x->b)||!isfinite(x->a)||x->w<=0.f){fail("invalid triangle vertex");return;}
+        uint8_t col[4]={byte(x->r),byte(x->g),byte(x->b),byte(x->a)};
+        float w=(gx.omH&GX_OMH_PERSP)?x->w:1.f;
+        float z=fmaxf(0.f,fminf(1.f,x->sz));
+        v[i]=vertex(x->sx,x->sy,z,w,x->s,x->t,col);
+    }
+    if(!rg64_submit_material(a.r,&s,&m,v,3)){fail("triangle submission");return;}
+    a.triangles++;
+}
+static void bounds(uint32_t w0,uint32_t w1,int cyc,int b[4]){
+    int x0=(w1>>12)&4095,y0=w1&4095,x1=(w0>>12)&4095,y1=w0&4095;
+    if(cyc>=GX_CYC_COPY){b[0]=x0>>2;b[1]=y0>>2;b[2]=(x1>>2)+1;b[3]=(y1>>2)+1;}
+    else {b[0]=(x0+3)>>2;b[1]=(y0+3)>>2;b[2]=(x1+3)>>2;b[3]=(y1+3)>>2;}
+    if(cyc<GX_CYC_COPY&&x1==(W-1)*4)b[2]=W;
+    if(cyc<GX_CYC_COPY&&y1==(H-1)*4)b[3]=H;
+}
+static int rect_vertices(rg64_vertex v[6],const int b[4],const uint8_t rgba[4],
+                         float fx,float fy,float s0,float t0,float ds,float dt,int flip){
+    if(b[2]<=b[0]||b[3]<=b[1])return 0;
+    const int index[6][2]={{0,1},{2,1},{2,3},{0,1},{2,3},{0,3}};
+    for(int i=0;i<6;++i){
+        float x=b[index[i][0]],y=b[index[i][1]];
+        /* Software samples at integer pixel coordinates, GL at half pixels. */
+        float dx=x-fx-0.5f,dy=y-fy-0.5f;
+        v[i]=vertex(x,y,0.f,1.f,s0+(flip?dy*dt:dx*ds),t0+(flip?dx*ds:dy*dt),rgba);
+    }
+    return 1;
+}
+void oot_gpu_fill(uint32_t w0,uint32_t w1){
+    if(a.failed)return;
+    int cyc=(gx.omH>>GX_CYC_SHIFT)&3,b[4];bounds(w0,w1,cyc,b);
+    if(b[2]<=b[0]||b[3]<=b[1])return;
+    if(cyc==GX_CYC_FILL){
+        if(gx.cimgRawW!=W||gx.cimg.siz!=2){fail("unsupported fill target");return;}
+        uint16_t hi=(uint16_t)(gx.fillColor>>16),lo=(uint16_t)gx.fillColor;
+        if(hi!=lo){fail("alternating fill words not implemented");return;}
+        if(gx.cimgRaw&&gx.cimgRaw==gx.zimgRaw){
+            Img *d=image((uintptr_t)gx.zimgRaw,1);
+            if(!d||!init_depth(d))return;
+            float z=(float)gx_zdecomp(hi>>2)/262143.f;
+            if(!clear_depth(d,fminf(z,1.f),b[0],b[1],b[2],b[3]))return;
+        }else{
+            if(!target(0))return;
+            uint8_t c[4];rgba16(hi,c);float clear[4]={c[0]/255.f,c[1]/255.f,c[2]/255.f,c[3]/255.f};
+            if(!scissor(b[0]>(int)gx.scissorX0?b[0]:(int)gx.scissorX0,
+                         b[1]>(int)gx.scissorY0?b[1]:(int)gx.scissorY0,
+                         b[2]<(int)gx.scissorX1?b[2]:(int)gx.scissorX1,
+                         b[3]<(int)gx.scissorY1?b[3]:(int)gx.scissorY1)||
+               !rg64_clear(a.r,RG64_CLEAR_COLOR,clear,1.f)){fail("fill rectangle");return;}
+        }
+    }else{
+        rg64_state s;rg64_material m;rg64_vertex v[6];const uint8_t col[4]={0,0,0,255};
+        if(!material(&s,&m,1,0))return;
+        if(rect_vertices(v,b,col,0,0,0,0,0,0,0)&&!rg64_submit_material(a.r,&s,&m,v,6)){
+            fail("combiner fill");return;
+        }
+    }
+    a.rectangles++;
+}
+void oot_gpu_rect(uint32_t w0,uint32_t w1,uint32_t h1,uint32_t h2,int flip){
+    if(a.failed)return;
+    int cyc=(gx.omH>>GX_CYC_SHIFT)&3,b[4],ti=(w1>>24)&7;
+    bounds(w0,w1,cyc,b);
+    if(b[2]<=b[0]||b[3]<=b[1])return;
+    if(gx.texTile!=ti){gx.texTile=ti;gx.texDirty=1;}
+    rg64_state s;rg64_material m;rg64_vertex v[6];const uint8_t col[4]={255,255,255,255};
+    int copy=cyc==GX_CYC_COPY;
+    if(!material(&s,&m,1,copy))return;
+    float ds=(float)(int16_t)(h2>>16)/32.f,dt=(float)(int16_t)h2/32.f;
+    if(copy)ds*=0.25f;
+    float fx=(float)((w1>>12)&4095)*0.25f,fy=(float)(w1&4095)*0.25f;
+    if(rect_vertices(v,b,col,fx,fy,(float)(int16_t)(h1>>16),(float)(int16_t)h1,ds,dt,flip)&&
+       !rg64_submit_material(a.r,&s,&m,v,6)){fail("texture rectangle");return;}
+    a.rectangles++;
+}
+void oot_gpu_bg(uint32_t w1,int copy){(void)w1;(void)copy;fail("S2DEX backgrounds not implemented");}
+void oot_gpu_reading(const void *p){
+    uintptr_t addr=(uintptr_t)p;
+    for(unsigned i=0;i<a.nc;++i)if(addr>=a.color[i].addr&&addr-a.color[i].addr<W*H*2u){
+        fail("framebuffer-to-TMEM read not implemented");return;
+    }
+    for(unsigned i=0;i<a.nd;++i)if(addr>=a.depth[i].addr&&addr-a.depth[i].addr<W*H*2u){
+        fail("depth-to-TMEM read not implemented");return;
+    }
+}
+int oot_gpu_start(rg64 *r){
+    if(!r)return 0;
+    memset(&a,0,sizeof a);a.r=r;a.sc[0]=-1;return 1;
+}
+int oot_gpu_finish(const char *path){
+    if(a.failed||!a.nc||!rg64_flush(a.r))return fail("no completed color image");
+    /* Last color target named by the display list, or the last actual color
+       image for a task that ends with a depth operation. */
+    Img *c=&a.color[a.nc-1];
+    for(unsigned i=0;i<a.nc;++i)if(a.color[i].addr==(uintptr_t)gx.cimgRaw)c=&a.color[i];
+    if(!bind(c->id,0)||!rg64_read_rgba(a.r,a.pixels,sizeof a.pixels))return fail("output read");
+    FILE *f=path?fopen(path,"wb"):NULL;
+    if(path&&!f)return fail("open PPM");
+    if(f){
+        fprintf(f,"P6\n%d %d\n255\n",W,H);
+        for(int y=H-1;y>=0;--y)for(int x=0;x<W;++x)
+            if(fwrite(a.pixels+4*(y*W+x),1,3,f)!=3){fclose(f);return fail("write PPM");}
+        if(fclose(f)!=0)return fail("close PPM");
+    }
+    rg64_stats st;
+    if(!rg64_get_stats(a.r,&st))return 0;
+    printf("GPU preview: triangles=%llu rects=%llu uploads=%llu draws=%llu bytes=%llu readbacks=%llu\n",
+        (unsigned long long)a.triangles,(unsigned long long)a.rectangles,(unsigned long long)a.uploads,
+        (unsigned long long)st.draw_calls,(unsigned long long)st.upload_bytes,(unsigned long long)st.readbacks);
+    printf("Approximations: blend=%d depth=%d fog=%d alpha_dither=%d; not a pixel-exact result\n",
+        a.approx_blend,a.approx_depth,a.approx_fog,a.approx_alpha);
+    return 1;
+}
+void oot_gpu_stop(void){if(a.r){rg64_destroy(a.r);a.r=NULL;}}

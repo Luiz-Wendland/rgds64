@@ -260,6 +260,14 @@ static uint32_t add_image(rg64 *r,int w,int h,int depth){
     return p->id;
 }
 uint32_t rg64_color_create(rg64 *r,int w,int h){return add_image(r,w,h,0);}
+int rg64_color_upload(rg64 *r,uint32_t id,const void *rgba,size_t size){
+    Image *p=r?find_image(r->colors,id):NULL;
+    if(!p||!rgba||(size_t)p->width>SIZE_MAX/4/(size_t)p->height||
+       size<(size_t)p->width*p->height*4||!rg64_flush(r))return 0;
+    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,id);
+    glTexSubImage2D(GL_TEXTURE_2D,0,0,0,p->width,p->height,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
+    return glGetError()==GL_NO_ERROR;
+}
 uint32_t rg64_depth_create(rg64 *r,int w,int h){return add_image(r,w,h,1);}
 static void attach_target(rg64 *r,uint32_t color,uint32_t depth){
     glBindFramebuffer(GL_FRAMEBUFFER,r->target_fbo);

@@ -30,3 +30,37 @@ add_executable(rgds64-targets tests/targets.c)
 target_link_libraries(rgds64-targets PRIVATE rgds64)
 add_test(NAME resident-targets COMMAND rgds64-targets)
 set_tests_properties(resident-targets PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
+
+# Optional real Miyoo interpreter: use a local donor checkout. CI uses the
+# public upstream, never the user's private runtime or game files.
+set(RG64_OOT_SOURCE "" CACHE PATH "Path to a compatible OOT Miyoo checkout")
+if(RG64_OOT_SOURCE)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(oot_gfx "${RG64_OOT_SOURCE}/port/gfx")
+    set(oot_gen "${CMAKE_CURRENT_BINARY_DIR}/oot-generated")
+    set(oot_patched gfx_rsp.c gfx_rdp.c gfx_tri.c gfx_hires.c)
+    set(oot_outputs)
+    set(oot_inputs)
+    foreach(name IN LISTS oot_patched)
+        list(APPEND oot_outputs "${oot_gen}/${name}")
+        list(APPEND oot_inputs "${oot_gfx}/${name}")
+    endforeach()
+    add_custom_command(OUTPUT ${oot_outputs}
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/adapters/oot/prepare.py"
+                "${oot_gfx}" "${oot_gen}"
+        DEPENDS ${oot_inputs} adapters/oot/prepare.py VERBATIM)
+    add_executable(rgds64-oot-replay adapters/oot/replay.c adapters/oot/oot_gpu.c
+        ${oot_outputs} "${oot_gfx}/gfx_dump.c" "${oot_gfx}/gfx_capture.c" "${oot_gfx}/gfx_ge.c")
+    target_include_directories(rgds64-oot-replay PRIVATE "${oot_gfx}" adapters/oot)
+    target_compile_definitions(rgds64-oot-replay PRIVATE _LANGUAGE_C F3DEX_GBI_2)
+    target_compile_options(rgds64-oot-replay PRIVATE -ffp-contract=off -fno-strict-aliasing
+        -Wno-pointer-to-int-cast -Wno-int-to-pointer-cast)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|i.86)$")
+        target_compile_options(rgds64-oot-replay PRIVATE -msse4.1)
+    endif()
+    find_package(Threads REQUIRED)
+    target_link_libraries(rgds64-oot-replay PRIVATE rgds64 m rt Threads::Threads)
+    add_test(NAME ootcap1-replay COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/adapters/oot/test_replay.py" $<TARGET_FILE:rgds64-oot-replay>)
+    set_tests_properties(ootcap1-replay PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
+endif()

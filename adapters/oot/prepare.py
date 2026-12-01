@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Make instrumented copies of the pinned donor; never modify its checkout."""
+from pathlib import Path
+import sys
+
+src, out = map(Path, sys.argv[1:])
+out.mkdir(parents=True, exist_ok=True)
+hooks = {
+    "gfx_tri.c": [
+        ("void gx_draw_tri(const GxVtx *a, const GxVtx *b, const GxVtx *c) {",
+         "oot_gpu_tri(a,b,c); return;"),
+    ],
+    "gfx_rdp.c": [
+        ("void gx_fillrect(uint32_t w0, uint32_t w1) {", "oot_gpu_fill(w0,w1); return;"),
+        ("void gx_texrect(uint32_t w0, uint32_t w1, uint32_t h1, uint32_t h2, int flip) {",
+         "oot_gpu_rect(w0,w1,h1,h2,flip); return;"),
+        ("void gx_bg_rect(uint32_t w1, int copy) {", "oot_gpu_bg(w1,copy); return;"),
+    ],
+    "gfx_hires.c": [
+        ("void gx_hr_reading(const void *p) {", "oot_gpu_reading(p); return;"),
+    ],
+}
+for name, replacements in hooks.items():
+    code = (src / name).read_text(encoding="utf-8")
+    anchor = '#include "gfx_priv.h"'
+    if code.count(anchor) != 1:
+        raise SystemExit(f"unexpected include in {name}")
+    code = code.replace(anchor, anchor + '\n#include "oot_gpu_hooks.h"')
+    for anchor, body in replacements:
+        if code.count(anchor) != 1:
+            raise SystemExit(f"unsupported donor revision: {name}: {anchor}")
+        code = code.replace(anchor, anchor + "\n    " + body)
+    (out / name).write_text(code, encoding="utf-8")
+# The original gx_render initializes RDP on first call, AFTER the replay has
+# restored capture state. Initialize explicitly before gx_cap_load instead.
+code = (src / "gfx_rsp.c").read_text(encoding="utf-8")
+anchor = """    static int inited;
+    if (!inited) {
+        gx_rdp_init();
+        inited = 1;
+    }
+    gx_reset_frame();"""
+if code.count(anchor) != 1:
+    raise SystemExit("unsupported gx_render init")
+code = code.replace(anchor, "    gx_reset_frame();")
+(out / "gfx_rsp.c").write_text(code, encoding="utf-8")

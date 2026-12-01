@@ -52,6 +52,8 @@ int rg64_begin(rg64 *r, const float rgba[4]);
  * Bind resets viewport and scissor. Clear/copy/bind flush queued draws.
  * All functions are for the renderer's single context-owner thread. */
 uint32_t rg64_color_create(rg64 *r, int width, int height);
+/* Replace an entire color image from tightly packed RGBA8, GL row order. */
+int rg64_color_upload(rg64 *r, uint32_t color, const void *rgba, size_t size);
 uint32_t rg64_depth_create(rg64 *r, int width, int height);
 int rg64_color_delete(rg64 *r, uint32_t color);
 int rg64_depth_delete(rg64 *r, uint32_t depth);
