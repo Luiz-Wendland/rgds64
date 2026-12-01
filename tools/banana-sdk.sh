@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Assemble a narrow development environment from prebuilt, pinned components.
+# No Buildroot or Mesa compilation. Requires curl, sha256sum, tar, xz,
+# unsquashfs, readelf and sudo for rootfs extraction on an Ubuntu CI runner.
+set -euo pipefail
+if [[ $# != 2 ]]; then echo "usage: $0 DOWNLOAD_DIR SDK_DIR" >&2; exit 2; fi
+mkdir -p "$1" "$2"
+downloads="$(realpath "$1")"
+sdk="$(realpath "$2")"
+fetch() {
+    local url="$1" hash="$2" file="$downloads/${1##*/}"
+    if [[ ! -f "$file" ]] || ! printf '%s  %s\n' "$hash" "$file" | sha256sum -c --status; then
+        curl --fail --location --retry 3 --output "$file.part" "$url"
+        printf '%s  %s\n' "$hash" "$file.part" | sha256sum -c -
+        mv "$file.part" "$file"
+    fi
+    printf '%s  %s\n' "$hash" "$file" | sha256sum -c - >&2
+}
+release="banana-rgds-plus-0.5.3.6.update.tar"
+bootlin="aarch64--glibc--stable-2025.08-1.tar.xz"
+mesa="mesa-25.0.7.tar.xz"
+fetch "https://github.com/JorreFog/BananaLinux/releases/download/v0.5.3.6/$release" b5320bcc65b3fc2726d308db8a95e544cc705f074c4e593dc1b08d1c4e2d4689
+fetch "https://toolchains.bootlin.com/downloads/releases/toolchains/aarch64/tarballs/$bootlin" dfb47eee874eef9e8a7fc042eee4e0a183f444b6bcde6a82fef8f009918389c9
+fetch "https://archive.mesa3d.org/$mesa" 592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6
+# Refuse to modify an existing extracted SDK; use a fresh directory.
+for dir in rootfs toolchain headers; do
+    if [[ -e "$sdk/$dir" ]]; then echo "SDK output already exists: $sdk/$dir" >&2; exit 1; fi
+done
+member="$(tar -tf "$downloads/$release" | grep -E '(^|/)rootfs\.squashfs$')"
+[[ "$member" != *$'\n'* && -n "$member" ]]
+tar -xOf "$downloads/$release" "$member" > "$sdk/rootfs.squashfs"
+sudo unsquashfs -no-progress -no-xattrs -d "$sdk/rootfs" "$sdk/rootfs.squashfs"
+mkdir "$sdk/toolchain" "$sdk/headers"
+tar -xJf "$downloads/$bootlin" --strip-components=1 -C "$sdk/toolchain"
+tar -xJf "$downloads/$mesa" --strip-components=2 -C "$sdk/headers" \
+    mesa-25.0.7/include/EGL mesa-25.0.7/include/GLES2 mesa-25.0.7/include/GLES3 mesa-25.0.7/include/KHR
+compiler="$(find "$sdk/toolchain/bin" -maxdepth 1 -name 'aarch64*-gcc' -print | sort | sed -n '1p')"
+[[ -x "$compiler" ]]
+"$compiler" -dumpmachine | grep '^aarch64'
+sysroot="$("$compiler" -print-sysroot)"
+[[ -d "$sysroot" ]]
+# Find the actual regular DSOs, not potentially absolute symlinks from the image.
+find_dso() {
+    local lib
+    lib="$(find "$sdk/rootfs" -type f -name "$1" -print)"
+    [[ -n "$lib" && "$lib" != *$'\n'* ]]
+    readelf -h "$lib" | grep -q AArch64
+    readelf -d "$lib" | grep -q "Library soname: \[$2\]"
+    printf '%s\n' "$lib"
+}
+egl="$(find_dso 'libEGL.so.1*' libEGL.so.1)"
+gles="$(find_dso 'libGLESv2.so.2*' libGLESv2.so.2)"
+test -f "$sdk/headers/EGL/egl.h"
+test -f "$sdk/headers/GLES3/gl3.h"
+cat > "$sdk/toolchain.cmake" <<EOF
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR aarch64)
+set(CMAKE_C_COMPILER "$compiler")
+set(CMAKE_SYSROOT "$sysroot")
+set(CMAKE_C_FLAGS_INIT "-mcpu=cortex-a55")
+set(CMAKE_EXE_LINKER_FLAGS_INIT "-Wl,-rpath-link,$sdk/rootfs/lib -Wl,-rpath-link,$sdk/rootfs/usr/lib -Wl,-rpath-link,$(dirname "$egl") -Wl,-rpath-link,$(dirname "$gles")")
+set(CMAKE_SKIP_RPATH TRUE)
+set(CMAKE_FIND_ROOT_PATH "$sysroot")
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+set(RG64_GRAPHICS_INCLUDE "$sdk/headers" CACHE PATH "" FORCE)
+set(RG64_EGL_LIBRARY "$egl" CACHE FILEPATH "" FORCE)
+set(RG64_GLES_LIBRARY "$gles" CACHE FILEPATH "" FORCE)
+EOF
+{
+    echo "BananaOS RG DS Plus v0.5.3.6; Buildroot 2026.02.3"
+    echo "Release-derived environment, not an official full SDK"
+    sha256sum "$downloads/$release" "$downloads/$bootlin" "$downloads/$mesa"
+    "$compiler" --version
+    readelf -d "$egl"
+    readelf -d "$gles"
+} > "$sdk/provenance.txt"

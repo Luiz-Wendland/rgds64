@@ -14,7 +14,7 @@ Exit: all synthetic tests pass on x86-64 and native AArch64. Achieved in [CI 467
 
 ## 2. ARM64 and BananaOS — In progress
 
-Build against the pinned BananaOS Buildroot sysroot, audit ELF interpreter, library dependencies and symbol versions, run CPU-only fixture generation under QEMU, package diagnostics. Probe EGL/GLES on actual hardware when the package is ready.
+Cross-compile against a pinned release-derived environment (official BananaOS runtime DSOs, matching Bootlin compiler and Mesa headers), audit ELF interpreter, library dependencies and symbol versions, run CPU-only fixture generation under QEMU, package diagnostics. Probe EGL/GLES on actual hardware when the package is ready.
 
 Exit: SDK build succeeds, loader resolves dependencies without missing symbols, CPU fixture succeeds, and hardware diagnostics identify the Mali/Panfrost GLES context and pass pixel tests. QEMU cannot certify GPU behavior. Do not request hardware tests before the SDK package and diagnostic instructions are verified.
 

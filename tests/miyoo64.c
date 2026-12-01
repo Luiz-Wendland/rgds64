@@ -52,9 +52,9 @@ int main(void){
     CHECK(rg64_begin(r,clear));CHECK(rg64_draw(r,&s,v,3));
     CHECK(rg64_read_rgba(r,pixels,sizeof pixels));
     CHECK(pixels[sample+1]>=128&&pixels[sample+1]<=131);
-    /* Material combiner: D=SHADE, alpha D=SHADE. */
-    rg64_material m={.cycles=1,.combine_w0=(15u<<20)|(31u<<15)|(7u<<12)|(7u<<9),
-        .combine_w1=(15u<<28)|(4u<<15)|(7u<<12)|(4u<<9)};
+    /* One-cycle mode evaluates the second selector bank: D=SHADE for RGB/A. */
+    rg64_material m={.cycles=1,.combine_w0=(15u<<5)|31u,
+        .combine_w1=(15u<<24)|(7u<<21)|(7u<<18)|(4u<<6)|(7u<<3)|4u};
     CHECK(rg64_begin(r,clear));CHECK(rg64_draw_material(r,&s,&m,v,3));
     CHECK(rg64_read_rgba(r,pixels,sizeof pixels));
     CHECK(pixels[sample+1]>=128&&pixels[sample+1]<=131);

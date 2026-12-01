@@ -6,10 +6,10 @@ RGDS64 combines CPU-efficient native game runtimes and display-list interpreters
 
 ## Status
 
-Early development. The GLES3 renderer and synthetic OOTCAP1 replay pass native x86-64 and AArch64 CI. The BananaOS-specific SDK build is pending validation. No game is integrated or certified playable yet.
+Early development. The GLES3 renderer and synthetic OOTCAP1 replay pass native x86-64 and AArch64 CI. The BananaOS release-derived build is pending validation. No game is integrated or certified playable yet.
 
 - [Renderer CI](https://github.com/Luiz-Wendland/rgds64/actions/workflows/build.yml)
-- [BananaOS SDK CI](https://github.com/Luiz-Wendland/rgds64/actions/workflows/bananaos.yml)
+- [BananaOS release CI](https://github.com/Luiz-Wendland/rgds64/actions/workflows/bananaos.yml)
 
 ## Design
 
