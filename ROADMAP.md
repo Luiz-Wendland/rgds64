@@ -12,15 +12,15 @@ GLES3/EGL, combiner, tile addressing and three-point filtering, independent colo
 
 Exit: all synthetic tests pass on x86-64 and native AArch64. Achieved in [CI 46748593011](https://github.com/Luiz-Wendland/rgds64/actions/runs/46748593011). This does not establish full RDP fidelity.
 
-## 2. ARM64 and BananaOS — In progress
+## 2. ARM64 and BananaOS — Passed (synthetic, hardware)
 
 Cross-compile against a pinned release-derived environment (official BananaOS runtime DSOs, matching Bootlin compiler and Mesa headers), audit ELF interpreter, library dependencies and symbol versions, run CPU-only fixture generation under QEMU, package diagnostics. Probe EGL/GLES on actual hardware when the package is ready.
 
-Exit: SDK build succeeds, loader resolves dependencies without missing symbols, CPU fixture succeeds, and hardware diagnostics identify the Mali/Panfrost GLES context and pass pixel tests. QEMU cannot certify GPU behavior. Do not request hardware tests before the SDK package and diagnostic instructions are verified.
+Exit: SDK build succeeds, loader resolves dependencies without missing symbols, CPU fixture succeeds, and hardware diagnostics identify the Mali/Panfrost GLES context and pass pixel tests. QEMU cannot certify GPU behavior. Achieved for the release-derived package at c82032e in [CI 46756486384](https://github.com/Luiz-Wendland/rgds64/actions/runs/46756486384) and [hardware issue #1](https://github.com/Luiz-Wendland/rgds64/issues/1). This establishes offscreen diagnostics as root, not launcher permissions, scanout or gameplay.
 
 ## 3. Real OOT replay — In progress
 
-Synthetic OOTCAP1 already passes. Obtain trusted local gameplay captures, compare GPU output against software reference, record unsupported operations and approximation counters. Prioritize framebuffer aliases, texture feedback, depth initialization, fog, blending, coverage and S2DEX as encountered.
+Synthetic OOTCAP1 passes on hardware. Obtain trusted local gameplay captures and run the [320x240 comparison protocol](docs/OOT-REPLAY.md) using the existing binaries; record unsupported operations and approximation counters. Do not enable 640x480 until native-resolution fidelity is characterized. Prioritize framebuffer aliases, texture feedback, depth initialization, fog, blending, coverage and S2DEX as encountered.
 
 Exit: representative gameplay captures replay without crashes or unhandled operations, with documented visual comparisons and explicit tolerances. No ROM-derived captures in git. No claim of exact RDP emulation.
 
@@ -62,4 +62,4 @@ Exit: each advertised game has reproducible build instructions, a device test an
 
 ## Current checkpoint
 
-Finish BananaOS SDK validation and real-capture replay. Adapter work can proceed independently without delaying correctness validation. Do not turn the project into a full emulator, a collection of unrelated forks or a rewrite of Shipwright. Update this file when acceptance evidence changes; avoid speculative completion percentages.
+BananaOS offscreen hardware diagnostics passed. The next gate is real-capture replay at 320x240; the comparison tools can reuse the validated binary without another device build. Adapter work can proceed independently without delaying correctness validation. Do not turn the project into a full emulator, a collection of unrelated forks or a rewrite of Shipwright. Update this file when acceptance evidence changes; avoid speculative completion percentages.

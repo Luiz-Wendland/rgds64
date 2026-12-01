@@ -6,7 +6,7 @@ RGDS64 combines CPU-efficient native game runtimes and display-list interpreters
 
 ## Status
 
-Early development. The GLES3 renderer and synthetic OOTCAP1 replay pass native x86-64 and AArch64 CI. The BananaOS release-derived build is pending validation. No game is integrated or certified playable yet.
+Early development. The GLES3 renderer and synthetic OOTCAP1 replay pass native x86-64 and AArch64 CI. The release-derived BananaOS 0.5.3.6 diagnostic package passed all device tests on RG DS Plus (Mali-G52 / Panfrost, offscreen EGL, SSH as root); see [hardware evidence #1](https://github.com/Luiz-Wendland/rgds64/issues/1). Real gameplay captures, launcher permissions and physical presentation remain unvalidated. No game is integrated or certified playable yet.
 
 - [Renderer CI](https://github.com/Luiz-Wendland/rgds64/actions/workflows/build.yml)
 - [BananaOS release CI](https://github.com/Luiz-Wendland/rgds64/actions/workflows/bananaos.yml)
@@ -26,6 +26,7 @@ Ocarina of Time is the first validation workload. The target is 320x240 at 60 pr
 - [Roadmap](ROADMAP.md) — scope, priorities and acceptance gates.
 - [Architecture](docs/ARCHITECTURE.md) — component boundaries and performance rules.
 - [Development](docs/DEVELOPMENT.md) — build instructions, implementation details and limitations.
+- [OOT replay validation](docs/OOT-REPLAY.md) — private corpus comparison with existing software and GPU binaries.
 - [Contributing](CONTRIBUTING.md) — workflow, tests and provenance.
 
 ## References

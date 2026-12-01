@@ -105,7 +105,7 @@ Depth initially clears to far instead of importing arbitrary compressed
 depth, and fog, blending, shade interpolation, RDP coverage and dither
 are not exact yet. The adapter reports approximation counters. It does
 not implement game integration, presentation, or measured device FPS.
-Native AArch64 synthetic replay passed; BananaOS driver ABI validation is still required before requesting a physical device test.
+Native AArch64 synthetic replay passed. The later release-derived BananaOS package also passed physical-device offscreen diagnostics (see below).
 
 ## Native ARM64 CI
 
@@ -127,4 +127,10 @@ The first BananaOS SDK run 46748593594 failed at EGL pkg-config lookup because t
 
 The second source-build attempt (46751418233) completed Mesa 25.0.7 compilation and target installation but failed the staging pkg-config file check. Rather than rebuilding Mesa again, use the official RG DS Plus v0.5.3.6 update archive, Bootlin AArch64 glibc stable 2025.08-1 (selected by Buildroot 2026.02.3), and the matching Mesa 25.0.7 headers. All three archives have pinned SHA-256 values in tools/banana-sdk.sh. The release and toolchain are precompiled; the Mesa archive is extracted for headers only. This is a narrow release-derived environment, not an official Buildroot SDK. CMake links directly to the shipped EGL/GLES DSOs and disables host RPATH; QEMU uses the extracted official rootfs. No actual GPU rendering is validated under QEMU.
 
-The release workflow caches downloads and runs automatically only when its workflow or SDK preparation script changes. Use workflow_dispatch for deployment milestones after native CI passes. Ordinary renderer edits do not rebuild or download the SDK. The first release-derived run remains unvalidated. The one-cycle material interpolation fixture also corrects the selector bank (cycle 1, not cycle 0); both native test failures at 9997e71 were at this fixture, while the simple affine shade test passed.
+The release workflow caches downloads and runs automatically only when its workflow or SDK preparation script changes. Use workflow_dispatch for deployment milestones after native CI passes. Ordinary renderer edits do not rebuild or download the SDK. The initial release-derived workflow was subsequently validated in run 46756486384 and on the physical device (see below). The one-cycle material interpolation fixture also corrects the selector bank (cycle 1, not cycle 0); both native test failures at 9997e71 were at this fixture, while the simple affine shade test passed.
+
+## Physical-device milestone (c82032e)
+
+[Issue #1](https://github.com/Luiz-Wendland/rgds64/issues/1) records the successful hardware run of the release-derived package from [CI 46756486384](https://github.com/Luiz-Wendland/rgds64/actions/runs/46756486384). All six binaries and seven invocations passed; device-check.sh exited 0 in 0.92 s. BananaOS 0.5.3.6, Linux 7.2.7-banana, AArch64, glibc 2.41, Mesa 25.0.7, EGL 1.5 and GLES 3.1 were reported; the renderer was Mali-G52 r1 via Panfrost, using surfaceless EGL and a pbuffer. The device run was as root (DRM nodes 0600 root:root). Read-only /root/.cache disabled the shader cache. The elapsed time includes initialization and is not a frame benchmark. No physical presentation, launcher access, representative gameplay capture or game integration was demonstrated. The earlier sections describe the historical CI attempts, not current deployment status.
+
+The next milestone uses [the local replay comparison protocol](OOT-REPLAY.md) at 320x240. No change to renderer binaries is needed for the first comparison. Its limitations include different color quantization, last-color-target selection, unsupported framebuffer-to-TMEM reads/S2DEX, approximate depth/fog/blend/coverage, and missing GPU timing instrumentation. Do not publish ROM-derived captures or output images.
