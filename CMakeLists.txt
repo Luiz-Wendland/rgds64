@@ -82,7 +82,7 @@ if(RG64_OOT_SOURCE)
         ${oot_outputs} "${oot_gfx}/gfx_dump.c" "${oot_gfx}/gfx_capture.c" "${oot_gfx}/gfx_ge.c")
     target_include_directories(rgds64-oot-adapter PUBLIC "${oot_gfx}" adapters/oot)
     target_compile_definitions(rgds64-oot-adapter PUBLIC _LANGUAGE_C F3DEX_GBI_2)
-    add_executable(rgds64-oot-replay adapters/oot/replay.c adapters/oot/decal_test.c)
+    add_executable(rgds64-oot-replay adapters/oot/replay.c adapters/oot/decal_test.c adapters/oot/sequence.c)
     foreach(target IN ITEMS rgds64-oot-adapter rgds64-oot-replay)
         target_compile_options(${target} PRIVATE -ffp-contract=off -fno-strict-aliasing
             -Wno-pointer-to-int-cast -Wno-int-to-pointer-cast)
@@ -100,6 +100,9 @@ if(RG64_OOT_SOURCE)
     add_test(NAME ootcap1-replay COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/adapters/oot/test_replay.py" $<TARGET_FILE:rgds64-oot-replay>)
     set_tests_properties(ootcap1-replay PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
+    add_test(NAME oot-sequence COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/sequence.py" $<TARGET_FILE:rgds64-oot-replay>)
+    set_tests_properties(oot-sequence PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1" TIMEOUT 120)
     add_test(NAME oot-diagnostic-suite COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/diagnostic-suite.py" $<TARGET_FILE:rgds64-oot-replay>)
     set_tests_properties(oot-diagnostic-suite PROPERTIES

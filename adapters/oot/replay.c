@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "oot_gpu_hooks.h"
 #include "capture.h"
+#include "sequence.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
@@ -133,6 +134,7 @@ static int parse_repeat(const char *s,unsigned *count){
 }
 int oot_gpu_decal_selftest(void);
 int main(int argc,char **argv){
+    if(argc>1&&!strcmp(argv[1],"--sequence"))return oot_sequence_cli(argc,argv);
     if(argc==2&&!strcmp(argv[1],"--selftest-decal"))return oot_gpu_decal_selftest()?0:1;
     if(argc==3&&!strcmp(argv[1],"--fixture"))return fixture(argv[2])?0:1;
     int arg=1,px=-1,py=-1,timing=0;
