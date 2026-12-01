@@ -15,6 +15,8 @@ typedef struct {
 } rg64_vertex;
 typedef struct {
     uint32_t depth_test, depth_write, blend, texture;
+    /* Nonzero: affine screen-space RGBA; UV stays perspective-correct. */
+    uint32_t affine_shade;
 } rg64_state;
 
 /* Tile mode 0 uses the original normalized UV API; 1 and 2 use raw N64

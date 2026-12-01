@@ -26,7 +26,7 @@ Exit: representative gameplay captures replay without crashes or unhandled opera
 
 ## 4. General-purpose adapter — In progress
 
-Initial packed-vertex conversion for SM64/MK64 is implemented, pending CI. Implement the remaining Miyoo64 GfxRenderingAPI boundary, audit direct gfx_soft_* / gfx_scegu_* calls and per-game vertex layouts. Use SM64 and MK64 as independent validation workloads.
+Initial packed-vertex conversion for SM64/MK64 passed native CI 46750549177; affine shade with perspective UV is implemented, pending CI. Implement the remaining Miyoo64 GfxRenderingAPI boundary, audit direct gfx_soft_* / gfx_scegu_* calls and per-game vertex layouts. Use SM64 and MK64 as independent validation workloads.
 
 Exit: at least two distinct game frontends use the same core without game-specific renderer forks; synthetic adapter tests cover state, texture upload, vertex conversion and lifecycle.
 

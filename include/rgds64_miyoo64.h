@@ -10,15 +10,15 @@ extern "C" {
  * len is BYTES, not float count. No PSP view-space or other layouts.
  * Caller supplies reusable output storage (3 vertices per triangle).
  * Converts the entire batch before submission; no heap or GL calls.
- * Perspective UV + varying shade is rejected until affine shade support.
+ * Set rg64_state.affine_shade=1 on every converted draw. Output storage
+ * may be partially written on error; do not submit failed conversions.
  * Other backend state (fog, decal, samplers, combiner) is NOT translated.
  * A successful conversion is not a claim of complete draw equivalence. */
 enum { RG64_HH_VERTEX_BYTES = 28 };
 typedef enum {
     RG64_HH_OK = 0,
     RG64_HH_BAD_ARGUMENT,
-    RG64_HH_BAD_VERTEX,
-    RG64_HH_UNSUPPORTED_SHADE
+    RG64_HH_BAD_VERTEX
 } rg64_hh_result;
 rg64_hh_result rg64_hh_convert(const void *bytes, size_t len, size_t triangles,
     int target_width, int target_height, int textured,

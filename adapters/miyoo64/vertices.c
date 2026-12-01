@@ -42,11 +42,6 @@ rg64_hh_result rg64_hh_convert(const void *bytes, size_t len, size_t triangles,
                 return RG64_HH_BAD_VERTEX;
             perspective &= a->invw > 0.0f;
         }
-        /* Software uses affine shade even when UV is perspective-correct.
-         * GLES smooth varyings cannot match both with the current core. */
-        if (perspective && (v[0].invw != v[1].invw || v[0].invw != v[2].invw) &&
-            (memcmp(v[0].rgba,v[1].rgba,4) || memcmp(v[0].rgba,v[2].rgba,4)))
-            return RG64_HH_UNSUPPORTED_SHADE;
         for (int j = 0; j < 3; ++j) {
             const soft_vertex *a = &v[j];
             rg64_vertex *b = &out[i+j];

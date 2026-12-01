@@ -19,7 +19,7 @@ int main(void){
     CHECK(v[1].position[0]==2&&v[1].position[3]==2&&v[2].position[1]==4);
     CHECK(v[2].uv[0]==.5f&&v[2].rgba[0]==255);
     p[28+9]=255;
-    CHECK(rg64_hh_convert(p,84,1,64,64,1,v,3)==RG64_HH_UNSUPPORTED_SHADE);
+    CHECK(rg64_hh_convert(p,84,1,64,64,1,v,3)==RG64_HH_OK);
     CHECK(rg64_hh_convert(p,84,1,64,64,0,v,3)==RG64_HH_OK);
     CHECK(v[1].position[3]==1&&v[1].rgba[1]==255);
     putf(p+24,0);
@@ -35,12 +35,34 @@ int main(void){
     char error[512];
     rg64 *r=rg64_create(64,64,error,sizeof error);
     if(!r){fprintf(stderr,"%s\n",error);return 1;}
-    float clear[4]={0,0,0,1};rg64_state s={1,1,0,0};unsigned char pixels[64*64*4];
+    float clear[4]={0,0,0,1};rg64_state s={.depth_test=1,.depth_write=1,.affine_shade=1};unsigned char pixels[64*64*4];
     CHECK(rg64_begin(r,clear));
     CHECK(rg64_submit(r,&s,v,3));
     CHECK(rg64_read_rgba(r,pixels,sizeof pixels));
     CHECK(pixels[(32*64+32)*4]==255 && pixels[(32*64+32)*4+1]==0);
     CHECK(pixels[(60*64+2)*4]==0);
+    /* Vary shade and reciprocal W independently: donor shade is affine
+       but texture coordinates remain perspective-correct. */
+    vertex(p,0,64,.25f,1,0,1);
+    vertex(p+28,64,64,.25f,.5f,1,1);
+    vertex(p+56,32,0,.25f,.25f,.5f,0);
+    p[56+8]=0;p[56+9]=255;
+    CHECK(rg64_hh_convert(p,84,1,64,64,1,v,3)==RG64_HH_OK);
+    const size_t sample=(32*64+32)*4;
+    CHECK(rg64_begin(r,clear));CHECK(rg64_draw(r,&s,v,3));
+    CHECK(rg64_read_rgba(r,pixels,sizeof pixels));
+    CHECK(pixels[sample+1]>=128&&pixels[sample+1]<=131);
+    /* Material combiner: D=SHADE, alpha D=SHADE. */
+    rg64_material m={.cycles=1,.combine_w0=(15u<<20)|(31u<<15)|(7u<<12)|(7u<<9),
+        .combine_w1=(15u<<28)|(4u<<15)|(7u<<12)|(4u<<9)};
+    CHECK(rg64_begin(r,clear));CHECK(rg64_draw_material(r,&s,&m,v,3));
+    CHECK(rg64_read_rgba(r,pixels,sizeof pixels));
+    CHECK(pixels[sample+1]>=128&&pixels[sample+1]<=131);
+    /* Switch back to original perspective shade; batching must flush. */
+    CHECK(rg64_begin(r,clear));CHECK(rg64_submit(r,&s,v,3));
+    s.affine_shade=0;CHECK(rg64_submit(r,&s,v,3));
+    CHECK(rg64_read_rgba(r,pixels,sizeof pixels));
+    CHECK(pixels[sample+1]<100);
     rg64_destroy(r);
     puts("Miyoo64 packed vertices: conversion, perspective, validation and GPU draw passed");
     return 0;

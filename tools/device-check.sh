@@ -14,6 +14,7 @@ log="${1:-rgds64-device.log}"
   ./rgds64-combiner
   ./rgds64-tiles
   ./rgds64-targets
+  ./rgds64-miyoo64-test
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT HUP INT TERM
   ./rgds64-oot-replay --fixture "$tmp/synthetic.cap"

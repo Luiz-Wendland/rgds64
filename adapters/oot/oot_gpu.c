@@ -146,6 +146,7 @@ static int material(rg64_state *s,rg64_material *m,int is_rect,int copy){
     unsigned cyc=(gx.omH>>GX_CYC_SHIFT)&3u;
     if(!copy&&cyc>GX_CYC_2)return fail("unsupported combiner cycle");
     memset(s,0,sizeof *s);memset(m,0,sizeof *m);
+    s->affine_shade=0;
     s->depth_test=!is_rect&&(gx.geom&GX_G_ZBUFFER)&&(gx.omL&GX_RM_Z_CMP)&&gx.zimgRaw;
     s->depth_write=!is_rect&&(gx.geom&GX_G_ZBUFFER)&&(gx.omL&GX_RM_Z_UPD)&&gx.zimgRaw;
     s->blend=!copy&&!!(gx.omL&GX_RM_FORCE_BL);
