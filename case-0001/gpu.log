@@ -1,0 +1,6 @@
+renderer: Mali-G52 r1 (Panfrost)
+GPU preview: triangles=945 rects=35 uploads=122 draws=181 bytes=84588 readbacks=1
+Approximations: blend=153 depth=58 fog=895 alpha_dither=0; not a pixel-exact result
+real 1.09
+user 0.89
+sys 0.17
