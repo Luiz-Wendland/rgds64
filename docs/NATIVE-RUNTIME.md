@@ -80,3 +80,21 @@ Do not interleave unrelated GL calls with the tracked GL state.
 No game boot, physical presentation or gameplay FPS is claimed by this
 boundary. The next hardware build should combine the already implemented
 resource and submission optimizations with these synthetic platform tests.
+
+## Continuous capture and SDL2 harness (implementation batch)
+
+The shared OOTCAP1 reader preloads bounded sparse pages. `--sequence FRAMES CAPTURE...` restores the same fixed private guest RAM for each scene (MADV_DONTNEED, with a full zero fallback), validates each cold reference and a warm sweep, then cycles up to 16 captures for a bounded number of measured frames with resident caches, targets and GPU blits. No per-frame readback or explicit completion wait occurs in the measured loop. A final drain is timed separately; per-scene RGBA and target identity are checked again after the loop. It is a replay throughput workload, not simulation or actual gameplay. The benchmark reports restore, submission, blit, swap and total host timing plus readback and resource counters. Scene transitions still reinitialize logical captured color/depth content; real live framebuffer ownership remains open.
+
+The optional `rgds64-oot-window` harness uses the same sequence, a fresh SDL2 GLES3 EGL drawable, caller-owned swap, optional frame pacing, Escape/controller Back/quit, explicit display and region selection, and 4:3 letterboxing. The native build enables it and tests it in Xvfb; the BananaOS cross-build uses pinned SDL2 2.32.10 headers and the actual shipped AArch64 SDL2 DSO. No SDL build from source. The bundled version and patches were checked against BananaLinux v0.5.3.6 and Buildroot 2026.02.3. The physical panel is not validated by Xvfb or QEMU.
+
+### Safe launch and evidence
+
+First run the headless device checks and a mixed capture sequence via SSH:
+
+```sh
+EGL_PLATFORM=surfaceless MESA_SHADER_CACHE_DISABLE=true ./rgds64-oot-replay --sequence 120 a.cap b.cap c.cap
+```
+
+Use only trusted local captures; the synthetic fixture can be generated with `--fixture`. Keep output/logs local. For the physical harness, start only through a launch method that has released the menu's DRM ownership. Do not kill the menu, change firmware, or open the window from an arbitrary SSH shell. Preserve the existing port. A desktop test is `./rgds64-oot-window --frames 120 --hz 60 a.cap b.cap`. On BananaOS, the KMSDRM single-panel path can be requested with `SDL_VIDEODRIVER=kmsdrm SDL_KMSDRM_FIRST=DSI-2` and `--fullscreen --display 0` if that connector and launcher are verified. For the patched dual-panel path use `SDL_VIDEODRIVER=offscreen SDL_BANANA_PANELS=stack SDL_BANANA_TRACE=1`, the actual combined drawable dimensions, and an explicit `--region X Y W H` for the game area. Unset a forced `EGL_PLATFORM=surfaceless` before a windowed run. Do not assume equal panel dimensions. The GBM patch can fall back to readback; renderer readback counters do not measure SDL-internal readback. Inspect trace and actual display behavior before claiming zero-copy. The harness leaves non-game regions black and does not implement a second-screen UI or audio. Normal exit destroys the renderer while EGL is current, then releases SDL and the window. A finite frame limit is always enforced.
+
+See [ARM64 runtime audit](ARM64-RUNTIME-AUDIT.md) for the next game integration gates. No installed game executable has been replaced.

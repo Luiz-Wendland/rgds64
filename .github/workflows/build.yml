@@ -20,14 +20,14 @@ jobs:
           repository: cacuracaptors/oot-miyoomini
           ref: 2a7f3799fc56d76db6587f0770b2585de25bf8a5
           path: donor/oot-miyoo
-      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build pkg-config libegl1-mesa-dev libgles2-mesa-dev libgl1-mesa-dri
-      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRG64_OOT_SOURCE=${{ github.workspace }}/donor/oot-miyoo
+      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build pkg-config libegl1-mesa-dev libgles2-mesa-dev libgl1-mesa-dri libsdl2-dev xvfb xauth
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRG64_OOT_SOURCE=${{ github.workspace }}/donor/oot-miyoo -DRG64_BUILD_SDL2=ON -DRG64_TEST_SDL2_WINDOW=ON
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure
       - name: Package diagnostic binaries
         run: |
           mkdir -p package
-          cp build/rgds64-smoke build/rgds64-combiner build/rgds64-tiles build/rgds64-targets build/rgds64-oot-replay build/rgds64-miyoo64-test package/
+          cp build/rgds64-smoke build/rgds64-combiner build/rgds64-tiles build/rgds64-targets build/rgds64-oot-replay build/rgds64-oot-window build/rgds64-miyoo64-test package/
           uname -m > package/architecture.txt
           ldd build/rgds64-oot-replay > package/dependencies.txt
           file package/rgds64-* > package/elf.txt
@@ -37,3 +37,8 @@ jobs:
         with:
           name: rgds64-diagnostics-${{ matrix.runner }}
           path: package/
+
+  bananaos:
+    needs: smoke
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[banana-build]')
+    uses: ./.github/workflows/bananaos.yml

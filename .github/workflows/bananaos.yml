@@ -1,9 +1,7 @@
 name: BananaOS release compatibility
 on:
   workflow_dispatch:
-  push:
-    branches: [dev]
-    paths: ['.github/workflows/bananaos.yml', 'tools/banana-sdk.sh']
+  workflow_call:
 concurrency:
   group: bananaos-sdk-${{ github.ref }}
   cancel-in-progress: true
@@ -24,19 +22,21 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .banana-downloads
-          key: banana-release-0.5.3.6-bootlin-2025.08-1-mesa-25.0.7-v1
+          key: banana-release-0.5.3.6-bootlin-2025.08-1-mesa-25.0.7-sdl2-2.32.10-v2
+          restore-keys: |
+            banana-release-0.5.3.6-bootlin-2025.08-1-mesa-25.0.7-v1
       - name: Download and verify release environment
         run: bash tools/banana-sdk.sh "$PWD/.banana-downloads" "$PWD/banana-sdk"
       - name: Cross compile for Cortex-A55
         run: |
-          cmake -S . -B build-banana -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$PWD/banana-sdk/toolchain.cmake" -DRG64_OOT_SOURCE="$PWD/donor/oot-miyoo"
+          cmake -S . -B build-banana -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$PWD/banana-sdk/toolchain.cmake" -DRG64_OOT_SOURCE="$PWD/donor/oot-miyoo" -DRG64_BUILD_SDL2=ON
           cmake --build build-banana
       - name: Audit target ELF and execute CPU fixture
         run: |
           set -o pipefail
           mkdir -p package
-          cp build-banana/rgds64-{smoke,combiner,tiles,targets,oot-replay,miyoo64-test} package/
-          cp tools/device-check.sh third_party/oot-miyoo-LICENSE.txt banana-sdk/provenance.txt package/
+          cp build-banana/rgds64-{smoke,combiner,tiles,targets,oot-replay,oot-window,miyoo64-test} package/
+          cp tools/device-check.sh tools/diagnose-corpus.sh third_party/oot-miyoo-LICENSE.txt banana-sdk/provenance.txt package/
           rootfs="$PWD/banana-sdk/rootfs"
           for binary in package/rgds64-*; do
             file "$binary"
@@ -47,6 +47,9 @@ jobs:
           if grep -E 'not found|undefined symbol' package/elf-audit.txt; then exit 1; fi
           qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-oot-replay --fixture "$RUNNER_TEMP/synthetic.cap"
           test -s "$RUNNER_TEMP/synthetic.cap"
+          rc=0
+          qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-oot-window --frames 0 || rc=$?
+          test "$rc" -eq 2
       - uses: actions/upload-artifact@v4
         with:
           name: rgds64-bananaos-0.5.3.6-diagnostics

@@ -19,5 +19,8 @@ log="${1:-rgds64-device.log}"
   trap 'rm -rf "$tmp"' EXIT HUP INT TERM
   ./rgds64-oot-replay --fixture "$tmp/synthetic.cap"
   ./rgds64-oot-replay "$tmp/synthetic.cap" "$tmp/synthetic.ppm"
+  ./rgds64-oot-replay --selftest-decal
+  ./rgds64-oot-replay --sequence 12 "$tmp/synthetic.cap"
+  # Do NOT open SDL/KMS from this SSH diagnostic; it requires display ownership.
 ) > "$log" 2>&1
 cat "$log"
