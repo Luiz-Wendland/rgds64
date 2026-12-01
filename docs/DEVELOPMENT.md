@@ -112,3 +112,7 @@ are not exact yet. The adapter reports approximation counters. It does
 not implement game integration, presentation, or measured device FPS.
 Native AArch64 replay and driver ABI validation are still required before
 requesting a physical device test.
+
+## Native ARM64 CI
+
+The synthetic replay CI passed in run 46747196697. CI now runs the same tests on native x86-64 and AArch64 Ubuntu runners, with software Mesa, and packages diagnostic executables and dependency metadata. The device-check script deliberately removes LIBGL_ALWAYS_SOFTWARE and uses surfaceless EGL. Ubuntu-linked binaries are not yet certified for BananaOS: check the loader, glibc and EGL/GLES dependencies before attempting a device run. No physical device test or hardware acceleration claim follows from software Mesa CI.
