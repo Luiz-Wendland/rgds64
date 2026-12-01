@@ -48,8 +48,12 @@ rg64 *rg64_create(int width, int height, char *error, size_t error_size);
  * window, current-context lifetime and EGL teardown. Destroy while current.
  * A non-EGL/GLX context is unsupported. */
 rg64 *rg64_attach_current(int width,int height,char *error,size_t error_size);
-/* Update a borrowed drawable size after the platform reports a resize. */
+/* Update a borrowed drawable size and refresh a replaced EGL draw/read
+ * surface, only when the original context and display are still current. */
 int rg64_resize_drawable(rg64 *r,int width,int height);
+/* Query actual current EGL surface size and refresh it after a platform swap.
+ * A context or display replacement is not supported. */
+int rg64_refresh_drawable(rg64 *r,int *width,int *height);
 void rg64_destroy(rg64 *r);
 int rg64_begin(rg64 *r, const float rgba[4]);
 
@@ -79,6 +83,11 @@ int rg64_copy_color(rg64 *r, uint32_t dst, uint32_t src);
  * readback, wait or swap. Caller performs platform swap/pacing. Requires
  * a non-multisampled drawable and source color image owned by renderer. */
 int rg64_present_color(rg64 *r,uint32_t src,int x,int y,int width,int height,int linear);
+/* Alternative GPU-only texture presentation. Set before presenting.
+ * BLIT remains the headless default; TEXTURE avoids default-framebuffer
+ * blit format restrictions. No readback, swap or forced GPU wait. */
+enum { RG64_PRESENT_BLIT=0, RG64_PRESENT_TEXTURE=1 };
+int rg64_set_present_mode(rg64 *r,int mode);
 
 /* Ordered batching: adjacent draws with identical state/material are merged.
  * The caller retains no vertex or material lifetime obligations after submit.
@@ -89,7 +98,7 @@ typedef struct {
     uint64_t flush_state, flush_capacity, flush_boundary, target_switches;
     uint64_t color_copies, readbacks, shader_hits, shader_misses;
     uint64_t program_binds, texture_binds, uniform_updates, vertex_orphans;
-    uint64_t present_blits;
+    uint64_t present_blits, present_draws;
 } rg64_stats;
 int rg64_submit(rg64 *r, const rg64_state *state, const rg64_vertex *vertices, size_t count);
 int rg64_submit_material(rg64 *r, const rg64_state *state, const rg64_material *material,

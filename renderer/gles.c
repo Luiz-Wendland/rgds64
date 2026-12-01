@@ -37,6 +37,8 @@ struct rg64 {
     EGLSurface surface;
     int owns_egl;
     GLuint program, vao, vbo, white, black;
+    GLuint present_program,present_sampler[2];
+    int present_mode;
     uint64_t shader_age;
     MaterialProgram shaders[PROGRAM_CACHE_SIZE];
     GLint sampler, affine_shade;
@@ -63,6 +65,12 @@ struct rg64 {
 };
 static int flush_pending(rg64 *r, int reason);
 static int tile_equal(const rg64_tile *a,const rg64_tile *b);
+static int gl_ok(const char *stage){
+    GLenum error=glGetError();
+    if(error==GL_NO_ERROR)return 1;
+    fprintf(stderr,"RGDS64 GL error: stage=%s code=0x%04x\n",stage,(unsigned)error);
+    return 0;
+}
 static void use_program(rg64 *r,GLuint program){
     if(r->current_program!=program){
         glUseProgram(program);r->current_program=program;r->stats.program_binds++;
@@ -292,13 +300,34 @@ rg64 *rg64_attach_current(int w,int h,char *out,size_t n){
 }
 int rg64_resize_drawable(rg64 *r,int w,int h){
     if(!r||r->owns_egl||w<=0||h<=0||eglGetCurrentContext()!=r->context||
-       eglGetCurrentSurface(EGL_DRAW)!=r->surface||!rg64_flush(r))return 0;
-    r->surface_width=w;r->surface_height=h;
+       eglGetCurrentDisplay()!=r->display)return 0;
+    EGLSurface current=eglGetCurrentSurface(EGL_DRAW);
+    if(current==EGL_NO_SURFACE||eglGetCurrentSurface(EGL_READ)!=current)return 0;
+    if(current==r->surface&&w==r->surface_width&&h==r->surface_height)return 1;
+    if(!rg64_flush(r))return 0;
+    if(current!=r->surface)
+        fprintf(stderr,"RGDS64 drawable: EGL surface replaced, same context\n");
+    r->surface=current;r->surface_width=w;r->surface_height=h;
     if(!r->active_color){
         r->width=w;r->height=h;
         glViewport(0,0,w,h);glDisable(GL_SCISSOR_TEST);r->scissor_enabled=0;
     }
-    return glGetError()==GL_NO_ERROR;
+    return gl_ok("refresh drawable");
+}
+int rg64_refresh_drawable(rg64 *r,int *w,int *h){
+    if(!r||!w||!h||r->owns_egl||eglGetCurrentContext()!=r->context||
+       eglGetCurrentDisplay()!=r->display){
+        fprintf(stderr,"RGDS64 drawable: original EGL context/display not current\n");return 0;
+    }
+    EGLSurface current=eglGetCurrentSurface(EGL_DRAW);
+    EGLint width=0,height=0;
+    if(current==EGL_NO_SURFACE||eglGetCurrentSurface(EGL_READ)!=current||
+       !eglQuerySurface(r->display,current,EGL_WIDTH,&width)||
+       !eglQuerySurface(r->display,current,EGL_HEIGHT,&height)||width<=0||height<=0){
+        fprintf(stderr,"RGDS64 drawable: EGL surface query failed 0x%x\n",(unsigned)eglGetError());return 0;
+    }
+    if(!rg64_resize_drawable(r,width,height))return 0;
+    *w=width;*h=height;return 1;
 }
 static void free_images(Image *p,int depth,int destroy_gl){
     while(p){
@@ -321,6 +350,8 @@ void rg64_destroy(rg64 *r) {
             free_images(r->depths,1,1);r->depths=NULL;
             free_images(r->textures,0,1);r->textures=NULL;
             glUseProgram(0);
+            glDeleteProgram(r->present_program);
+            glDeleteSamplers(2,r->present_sampler);
             for(unsigned i=0;i<PROGRAM_CACHE_SIZE;++i)if(r->shaders[i].program)glDeleteProgram(r->shaders[i].program);
             glDeleteBuffers(1,&r->vbo);
             glDeleteVertexArrays(1,&r->vao);glDeleteProgram(r->program);
@@ -451,8 +482,11 @@ int rg64_bind_target(rg64 *r,uint32_t color,uint32_t depth){
     uint64_t started=profile_start(r);
     if(color!=r->active_color||depth!=r->active_depth){
         attach_target(r,color,depth);
-        if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE||
-           glGetError()!=GL_NO_ERROR){
+        GLenum status=glCheckFramebufferStatus(GL_FRAMEBUFFER);
+        int valid=gl_ok("bind target");
+        if(status!=GL_FRAMEBUFFER_COMPLETE||!valid){
+            fprintf(stderr,"RGDS64 bind target: framebuffer status=0x%04x color=%u depth=%u\n",
+                (unsigned)status,color,depth);
             attach_target(r,r->active_color,r->active_depth);return 0;
         }
         r->active_color=color;r->active_depth=depth;
@@ -498,17 +532,91 @@ int rg64_copy_color(rg64 *r,uint32_t dst,uint32_t src){
     return ok;
 }
 
+static int init_present(rg64 *r){
+    if(r->present_program)return 1;
+    const char *vs="#version 300 es\nprecision highp float;out vec2 uv;"
+        "void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));"
+        "uv=p;gl_Position=vec4(p*2.0-1.0,0.0,1.0);}\n";
+    const char *fs="#version 300 es\nprecision highp float;in vec2 uv;"
+        "uniform sampler2D image;out vec4 frag;"
+        "void main(){frag=texture(image,uv);}\n";
+    char error[1024]={0};
+    GLuint v=shader(GL_VERTEX_SHADER,vs,error,sizeof error);
+    GLuint f=v?shader(GL_FRAGMENT_SHADER,fs,error,sizeof error):0;
+    GLuint program=0;
+    if(v&&f){
+        program=glCreateProgram();glAttachShader(program,v);glAttachShader(program,f);
+        glLinkProgram(program);
+        GLint ok=0;glGetProgramiv(program,GL_LINK_STATUS,&ok);
+        if(!ok){glGetProgramInfoLog(program,sizeof error,NULL,error);glDeleteProgram(program);program=0;}
+    }
+    if(v)glDeleteShader(v);
+    if(f)glDeleteShader(f);
+    if(!program){fprintf(stderr,"RGDS64 present shader: %s\n",error);return 0;}
+    r->present_program=program;
+    use_program(r,program);
+    uniform1(r,glGetUniformLocation(program,"image"),0);
+    glGenSamplers(2,r->present_sampler);
+    for(int i=0;i<2;i++){
+        glSamplerParameteri(r->present_sampler[i],GL_TEXTURE_MIN_FILTER,i?GL_LINEAR:GL_NEAREST);
+        glSamplerParameteri(r->present_sampler[i],GL_TEXTURE_MAG_FILTER,i?GL_LINEAR:GL_NEAREST);
+        glSamplerParameteri(r->present_sampler[i],GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+        glSamplerParameteri(r->present_sampler[i],GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    }
+    return r->present_sampler[0]&&r->present_sampler[1]&&gl_ok("initialize present shader");
+}
+int rg64_set_present_mode(rg64 *r,int mode){
+    if(!r||(mode!=RG64_PRESENT_BLIT&&mode!=RG64_PRESENT_TEXTURE)||!rg64_flush(r))return 0;
+    if(mode==RG64_PRESENT_TEXTURE&&!init_present(r))return 0;
+    r->present_mode=mode;return 1;
+}
+static int present_texture(rg64 *r,uint32_t src,int x,int y,int w,int h,int linear){
+    if(!init_present(r))return 0;
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    GLenum status=glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if(status!=GL_FRAMEBUFFER_COMPLETE){
+        fprintf(stderr,"RGDS64 present texture: default framebuffer status=0x%04x\n",(unsigned)status);
+        glBindFramebuffer(GL_FRAMEBUFFER,r->active_color?r->target_fbo:0);return 0;
+    }
+    glDisable(GL_SCISSOR_TEST);
+    if(x||y||w!=r->surface_width||h!=r->surface_height){
+        glClearColor(0.f,0.f,0.f,1.f);glClear(GL_COLOR_BUFFER_BIT);
+    }
+    glViewport(x,r->surface_height-y-h,w,h);
+    const rg64_state state={0};apply_draw_state(r,&state);
+    use_program(r,r->present_program);
+    sample_texture(r,0,src);
+    glBindSampler(0,r->present_sampler[linear]);
+    /* Dedicated shader uses gl_VertexID; the existing VAO remains bound.
+       No vertex upload or mutation of game texture sampling parameters. */
+    glDrawArrays(GL_TRIANGLES,0,3);
+    glBindSampler(0,0);
+    glBindFramebuffer(GL_FRAMEBUFFER,r->active_color?r->target_fbo:0);
+    glViewport(0,0,r->width,r->height);
+    if(r->scissor_enabled)glEnable(GL_SCISSOR_TEST);
+    if(!gl_ok("present texture"))return 0;
+    r->stats.present_draws++;return 1;
+}
 int rg64_present_color(rg64 *r,uint32_t src,int x,int y,int w,int h,int linear){
     if(!r||x<0||y<0||w<=0||h<=0||(linear!=0&&linear!=1)||
        x>r->surface_width||w>r->surface_width-x||
        y>r->surface_height||h>r->surface_height-y||
-       eglGetCurrentContext()!=r->context||eglGetCurrentSurface(EGL_DRAW)!=r->surface)return 0;
+       eglGetCurrentContext()!=r->context||eglGetCurrentSurface(EGL_DRAW)!=r->surface){
+        fprintf(stderr,"RGDS64 present: invalid region or current EGL drawable\n");return 0;
+    }
     Image *s=find_image(r->colors,src);
-    if(!s||!rg64_flush(r))return 0;
+    if(!s||!rg64_flush(r)){
+        fprintf(stderr,"RGDS64 present: missing source or flush failed\n");return 0;
+    }
+    if(r->present_mode==RG64_PRESENT_TEXTURE)return present_texture(r,src,x,y,w,h,linear);
     glBindFramebuffer(GL_READ_FRAMEBUFFER,r->copy_read_fbo);
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,src,0);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
-    int ok=glCheckFramebufferStatus(GL_READ_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+    GLenum read_status=glCheckFramebufferStatus(GL_READ_FRAMEBUFFER);
+    GLenum draw_status=glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
+    int ok=read_status==GL_FRAMEBUFFER_COMPLETE&&draw_status==GL_FRAMEBUFFER_COMPLETE;
+    if(!ok)fprintf(stderr,"RGDS64 present blit: framebuffer read=0x%04x draw=0x%04x\n",
+        (unsigned)read_status,(unsigned)draw_status);
     glDisable(GL_SCISSOR_TEST);
     if(ok){
         if(x||y||w!=r->surface_width||h!=r->surface_height){
@@ -521,7 +629,7 @@ int rg64_present_color(rg64 *r,uint32_t src,int x,int y,int w,int h,int linear){
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);
     glBindFramebuffer(GL_FRAMEBUFFER,r->active_color?r->target_fbo:0);
     if(r->scissor_enabled)glEnable(GL_SCISSOR_TEST);
-    ok=ok&&glGetError()==GL_NO_ERROR;
+    ok=gl_ok("present blit")&&ok;
     if(ok)r->stats.present_blits++;
     return ok;
 }
@@ -604,7 +712,7 @@ static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
     apply_draw_state(r,s);
     glDrawArrays(GL_TRIANGLES,(GLint)(r->stream_used/sizeof *v),(GLsizei)count);
     r->stream_used+=bytes;
-    if(glGetError()!=GL_NO_ERROR)return 0;
+    if(!gl_ok("draw triangles"))return 0;
     r->stats.draw_calls++;r->stats.triangles+=count/3;r->stats.upload_bytes+=bytes;
     if(r->profiling)r->profile.draw_driver_ns+=profile_elapsed(started);
     return 1;
@@ -680,7 +788,7 @@ int rg64_read_rgba(rg64 *r,void *pixels,size_t size){
     if(!r||!pixels||(size_t)r->width>SIZE_MAX/4/(size_t)r->height||size<(size_t)r->width*r->height*4)return 0;
     if(!rg64_flush(r))return 0;
     glReadPixels(0,0,r->width,r->height,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
-    if(glGetError()!=GL_NO_ERROR)return 0;
+    if(!gl_ok("read RGBA"))return 0;
     r->stats.readbacks++;return 1;
 }
 int rg64_read_pixel(rg64 *r,int x,int y,uint8_t rgba[4]){

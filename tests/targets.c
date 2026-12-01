@@ -29,7 +29,7 @@ static int borrowed_context(void){
     int rc=1;
     EGLDisplay display=eglGetDisplay(EGL_DEFAULT_DISPLAY);
     EGLContext context=EGL_NO_CONTEXT;
-    EGLSurface surface=EGL_NO_SURFACE;
+    EGLSurface surface=EGL_NO_SURFACE,replacement=EGL_NO_SURFACE;
     rg64 *r=NULL;
     if(display==EGL_NO_DISPLAY||!eglInitialize(display,NULL,NULL))return 0;
     EGLConfig config;EGLint n=0;
@@ -61,19 +61,37 @@ static int borrowed_context(void){
     CHECK(rg64_bind_target(r,0,0));
     CHECK(pixel(r,8,8,2,6,red)&&pixel(r,8,8,5,3,red));
     CHECK(pixel(r,8,8,1,6,black)&&pixel(r,8,8,2,2,black));
+    /* Force a new surface on the same EGL context; the texture and
+       renderer state must survive without reattaching the context. */
+    replacement=eglCreatePbufferSurface(display,config,pb);CHECK(replacement!=EGL_NO_SURFACE);
+    CHECK(eglMakeCurrent(display,replacement,replacement,context));
+    int dw=0,dh=0;CHECK(rg64_refresh_drawable(r,&dw,&dh)&&dw==8&&dh==8);
+    CHECK(rg64_set_present_mode(r,RG64_PRESENT_TEXTURE));
+    CHECK(rg64_bind_target(r,color,0)&&rg64_begin(r,clear));
+    CHECK(rg64_scissor(r,0,0,1,1));
+    CHECK(rg64_present_color(r,color,2,1,4,4,0));
+    CHECK(rg64_get_stats(r,&stats)&&stats.present_blits==1&&stats.present_draws==1);
+    CHECK(rg64_clear(r,RG64_CLEAR_COLOR,blue_clear,1.f));
+    CHECK(pixel(r,4,4,0,3,blue)&&pixel(r,4,4,2,2,red));
+    CHECK(rg64_bind_target(r,0,0));
+    CHECK(pixel(r,8,8,2,6,red)&&pixel(r,8,8,5,3,red));
+    CHECK(pixel(r,8,8,1,6,black)&&pixel(r,8,8,2,2,black));
+    CHECK(rg64_present_color(r,color,0,0,8,8,1));
+    CHECK(pixel(r,8,8,0,7,blue)&&pixel(r,8,8,7,0,red));
     CHECK(rg64_resize_drawable(r,8,8));
     /* Ordinary texture ownership must be released even when the external
        context outlives RGDS64. */
     uint32_t texture=rg64_texture_create(r,1,1,red);CHECK(texture);
     rg64_destroy(r);r=NULL;
-    CHECK(eglGetCurrentContext()==context&&eglGetCurrentSurface(EGL_DRAW)==surface);
+    CHECK(eglGetCurrentContext()==context&&eglGetCurrentSurface(EGL_DRAW)==replacement);
     CHECK(!glIsTexture(texture)&&!glIsTexture(color));
-    CHECK(eglSwapBuffers(display,surface));
+    CHECK(eglSwapBuffers(display,replacement));
     rc=0;
 done:
     if(r)rg64_destroy(r);
     eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
     if(context!=EGL_NO_CONTEXT)eglDestroyContext(display,context);
+    if(replacement!=EGL_NO_SURFACE)eglDestroySurface(display,replacement);
     if(surface!=EGL_NO_SURFACE)eglDestroySurface(display,surface);
     eglTerminate(display);
     return rc==0;
