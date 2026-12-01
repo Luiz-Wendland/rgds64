@@ -144,7 +144,17 @@ int oot_sequence_run(rg64 *r,int width,int height,unsigned frames,
         Scene *scene=&scenes[i%count];
         if(!draw_scene(r,memory,&initial,scene,1,&id,&address,s)||
            address!=scene->address)goto done;
-        int rect[4];if(!fit(width,height,rect))goto done;
+        int rect[4],rw=width,rh=height,rx=0,ry=0;
+        if(platform&&platform->region[2]){
+            rx=platform->region[0];ry=platform->region[1];
+            rw=platform->region[2];rh=platform->region[3];
+            if(rx<0||ry<0||rw<=0||rh<=0||rx>width||ry>height||
+               rw>width-rx||rh>height-ry){
+                fprintf(stderr,"presentation region outside drawable\n");goto done;
+            }
+        }
+        if(!fit(rw,rh,rect))goto done;
+        rect[0]+=rx;rect[1]+=ry;
         t=oot_gpu_now_ms();
         if(!rg64_present_color(r,id,rect[0],rect[1],rect[2],rect[3],0))goto done;
         s->present=oot_gpu_now_ms()-t;t=oot_gpu_now_ms();

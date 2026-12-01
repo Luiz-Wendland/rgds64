@@ -18,11 +18,6 @@ static void write32(FILE *f,uint32_t n){
     uint8_t b[4]={(uint8_t)n,(uint8_t)(n>>8),(uint8_t)(n>>16),(uint8_t)(n>>24)};
     fwrite(b,1,4,f);
 }
-/* Same optional HD hooks as the donor replay, disabled for this native test. */
-GxTex *gx_hd_lookup(GxTex *tx,const GxTile *tl,const uint8_t *src,unsigned stride){
-    (void)tx;(void)tl;(void)src;(void)stride;return NULL;
-}
-void gx_hd_free(GxTex *h){(void)h;}
 static int fixture(const char *path){
     /* A synthetic native F3DZEX2 capture. One full red fill and one green
        triangle with identity matrices. No ROM or extracted assets. */

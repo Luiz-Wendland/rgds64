@@ -19,9 +19,12 @@ fetch() {
 release="banana-rgds-plus-0.5.3.6.update.tar"
 bootlin="aarch64--glibc--stable-2025.08-1.tar.xz"
 mesa="mesa-25.0.7.tar.xz"
+sdl="SDL2-2.32.10.tar.gz"
 fetch "https://github.com/JorreFog/BananaLinux/releases/download/v0.5.3.6/$release" b5320bcc65b3fc2726d308db8a95e544cc705f074c4e593dc1b08d1c4e2d4689
 fetch "https://toolchains.bootlin.com/downloads/releases/toolchains/aarch64/tarballs/$bootlin" dfb47eee874eef9e8a7fc042eee4e0a183f444b6bcde6a82fef8f009918389c9
 fetch "https://archive.mesa3d.org/$mesa" 592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6
+# Same SDL2 version and archive hash as Buildroot 2026.02.3; headers only.
+fetch "https://www.libsdl.org/release/$sdl" 5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165
 # Refuse to modify an existing extracted SDK; use a fresh directory.
 for dir in rootfs toolchain headers; do
     if [[ -e "$sdk/$dir" ]]; then echo "SDK output already exists: $sdk/$dir" >&2; exit 1; fi
@@ -34,6 +37,9 @@ mkdir "$sdk/toolchain" "$sdk/headers"
 tar -xJf "$downloads/$bootlin" --strip-components=1 -C "$sdk/toolchain"
 tar -xJf "$downloads/$mesa" --strip-components=2 -C "$sdk/headers" \
     mesa-25.0.7/include/EGL mesa-25.0.7/include/GLES2 mesa-25.0.7/include/GLES3 mesa-25.0.7/include/KHR
+mkdir "$sdk/headers/SDL2"
+tar -xzf "$downloads/$sdl" --strip-components=2 -C "$sdk/headers/SDL2" SDL2-2.32.10/include
+test -f "$sdk/headers/SDL2/SDL.h"
 compiler="$(find "$sdk/toolchain/bin" -maxdepth 1 -name 'aarch64*-gcc' -print | sort | sed -n '1p')"
 [[ -x "$compiler" ]]
 "$compiler" -dumpmachine | grep '^aarch64'
@@ -50,6 +56,7 @@ find_dso() {
 }
 egl="$(find_dso 'libEGL.so.1*' libEGL.so.1)"
 gles="$(find_dso 'libGLESv2.so.2*' libGLESv2.so.2)"
+sdl2="$(find_dso 'libSDL2-2.0.so.0*' libSDL2-2.0.so.0)"
 test -f "$sdk/headers/EGL/egl.h"
 test -f "$sdk/headers/GLES3/gl3.h"
 cat > "$sdk/toolchain.cmake" <<EOF
@@ -68,12 +75,15 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 set(RG64_GRAPHICS_INCLUDE "$sdk/headers" CACHE PATH "" FORCE)
 set(RG64_EGL_LIBRARY "$egl" CACHE FILEPATH "" FORCE)
 set(RG64_GLES_LIBRARY "$gles" CACHE FILEPATH "" FORCE)
+set(RG64_SDL_INCLUDE "$sdk/headers/SDL2" CACHE PATH "" FORCE)
+set(RG64_SDL_LIBRARY "$sdl2" CACHE FILEPATH "" FORCE)
 EOF
 {
     echo "BananaOS RG DS Plus v0.5.3.6; Buildroot 2026.02.3"
     echo "Release-derived environment, not an official full SDK"
-    sha256sum "$downloads/$release" "$downloads/$bootlin" "$downloads/$mesa"
+    sha256sum "$downloads/$release" "$downloads/$bootlin" "$downloads/$mesa" "$downloads/$sdl"
     "$compiler" --version
     readelf -d "$egl"
     readelf -d "$gles"
+    readelf -d "$sdl2"
 } > "$sdk/provenance.txt"

@@ -10,6 +10,8 @@ typedef struct {
     int (*poll)(void *user,int *width,int *height);
     int (*swap)(void *user);
     unsigned hz; /* 0 = unpaced; otherwise absolute monotonic deadlines */
+    /* Optional explicit top-left drawable region; zero width = whole surface. */
+    int region[4];
 } oot_sequence_platform;
 /* Run a cyclic corpus with independent cold references, one warmup sweep,
  * and readback-free measured submission/presentation. Owns renderer even
