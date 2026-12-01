@@ -31,6 +31,15 @@ target_link_libraries(rgds64-targets PRIVATE rgds64)
 add_test(NAME resident-targets COMMAND rgds64-targets)
 set_tests_properties(resident-targets PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
 
+# Shared handheld vertex boundary; no game checkout or private assets needed.
+add_library(rgds64-miyoo64 STATIC adapters/miyoo64/vertices.c)
+target_link_libraries(rgds64-miyoo64 PUBLIC rgds64)
+target_compile_options(rgds64-miyoo64 PRIVATE -Wall -Wextra -Wpedantic -ffp-contract=off)
+add_executable(rgds64-miyoo64-test tests/miyoo64.c)
+target_link_libraries(rgds64-miyoo64-test PRIVATE rgds64-miyoo64 m)
+add_test(NAME miyoo64-vertices COMMAND rgds64-miyoo64-test)
+set_tests_properties(miyoo64-vertices PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
+
 # Optional real Miyoo interpreter: use a local donor checkout. CI uses the
 # public upstream, never the user's private runtime or game files.
 set(RG64_OOT_SOURCE "" CACHE PATH "Path to a compatible OOT Miyoo checkout")

@@ -11,7 +11,7 @@ Native game runtime (prefer AArch64)
   -> platform presentation (planned)
 ```
 
-Implemented: public C API in include/rgds64.h; GLES backend and combiner in renderer/; optional OOTCAP1 interpreter adapter in adapters/oot/; synthetic tests in tests/. The Miyoo64 adapter and native presentation layer are planned, not implemented.
+Implemented: public C API in include/rgds64.h; GLES backend and combiner in renderer/; optional OOTCAP1 interpreter adapter in adapters/oot/; synthetic tests in tests/. The first Miyoo64 packed-vertex converter is implemented; the full GfxRenderingAPI adapter and native presentation layer are still pending.
 
 The core consumes clip-space triangles, decoded textures, material and target state. Adapters own game-specific display-list interpretation, native addresses, vertex conversion and RDP semantics. The platform layer will own EGL context and presentation lifecycle. No game-specific policy belongs in the core unless it expresses a reusable graphics operation.
 

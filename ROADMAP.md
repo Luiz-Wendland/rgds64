@@ -24,9 +24,9 @@ Synthetic OOTCAP1 already passes. Obtain trusted local gameplay captures, compar
 
 Exit: representative gameplay captures replay without crashes or unhandled operations, with documented visual comparisons and explicit tolerances. No ROM-derived captures in git. No claim of exact RDP emulation.
 
-## 4. General-purpose adapter — Planned
+## 4. General-purpose adapter — In progress
 
-Implement the Miyoo64 GfxRenderingAPI boundary, audit direct gfx_soft_* / gfx_scegu_* calls and per-game vertex layouts. Use SM64 and MK64 as independent validation workloads.
+Initial packed-vertex conversion for SM64/MK64 is implemented, pending CI. Implement the remaining Miyoo64 GfxRenderingAPI boundary, audit direct gfx_soft_* / gfx_scegu_* calls and per-game vertex layouts. Use SM64 and MK64 as independent validation workloads.
 
 Exit: at least two distinct game frontends use the same core without game-specific renderer forks; synthetic adapter tests cover state, texture upload, vertex conversion and lifecycle.
 
