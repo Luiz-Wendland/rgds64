@@ -15,7 +15,7 @@ typedef struct {
 } rg64_combiner;
 void rg64_decode_combiner(rg64_combiner *comb, uint32_t w0, uint32_t w1);
 unsigned rg64_combiner_textures(const rg64_combiner *comb, unsigned cycles);
-int rg64_combiner_fragment(const rg64_combiner *comb, unsigned cycles, char *out, size_t n);
+int rg64_combiner_fragment(const rg64_combiner *comb, unsigned cycles, unsigned tile_modes, char *out, size_t n);
 int rg64_combiner_eval(const rg64_material *m, const uint8_t t0[4],
                        const uint8_t t1[4], const uint8_t shade[4], uint8_t out[4]);
 #endif

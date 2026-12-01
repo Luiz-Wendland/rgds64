@@ -212,18 +212,50 @@ static void cycle(Source *s,const CombCycle *c,int second,const char *target){
     for(int i=0;i<3;++i){expression(s,c->rgb[i],second);emit(s,",");}
     expression(s,c->a,second);emit(s,");\n");
 }
-int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,char *out,size_t n){
+/* GPU translation of shift_coord, wrap_coord, fetch and gx_tex_sample in
+ * the same Miyoo gfx_tri.c donor. Two-cycle texture mapping is independent
+ * of this sampling logic. Fetch addresses decoded RGBA8 texels directly. */
+static void tile_source(Source *s) {
+    emit(s,"%s",
+        "int wrap_coord(int i,int cm,int mask,int clipw){\n"
+        " if((cm&2)!=0)i=clamp(i,0,clipw-1);\n"
+        " if(mask!=0){if((cm&1)!=0&&(i&(1<<mask))!=0)i=~i;i&=(1<<mask)-1;}\n"
+        " else i=clamp(i,0,clipw-1);return i;}\n"
+        "ivec4 fetch_tile(highp sampler2D tex,ivec2 p,ivec4 cm,ivec2 clipwh){\n"
+        " ivec2 q=ivec2(wrap_coord(p.x,cm.x,cm.z,clipwh.x),wrap_coord(p.y,cm.y,cm.w,clipwh.y));\n"
+        " q=clamp(q,ivec2(0),textureSize(tex,0)-1);\n"
+        " return ivec4(floor(texelFetch(tex,q,0)*255.0+0.5));}\n"
+        "ivec4 sample_tile(highp sampler2D tex,vec4 transform,ivec4 cm,ivec2 clipwh,bool three){\n"
+        " ivec2 st=ivec2(floor(t*transform.xy-transform.zw));\n"
+        " ivec2 p=st>>5;ivec4 a=fetch_tile(tex,p,cm,clipwh);if(!three)return a;\n"
+        " ivec2 f=st&31;ivec4 b=fetch_tile(tex,p+ivec2(1,0),cm,clipwh);\n"
+        " ivec4 c=fetch_tile(tex,p+ivec2(0,1),cm,clipwh);ivec4 v;\n"
+        " if(f.x+f.y>=32){ivec4 d=fetch_tile(tex,p+ivec2(1,1),cm,clipwh);\n"
+        " v=d+(((32-f.x)*(c-d)+(32-f.y)*(b-d)+16)>>5);}\n"
+        " else v=a+((f.x*(b-a)+f.y*(c-a)+16)>>5);\n"
+        " return clamp(v,ivec4(0),ivec4(255));}\n");
+}
+static void sample_source(Source *s,unsigned mask,unsigned modes,unsigned i){
+    unsigned mode=(modes>>(i*2))&3u;
+    if(!(mask&(1u<<i))){emit(s,"ivec4 t%u=ivec4(0);\n",i);return;}
+    if(mode==0){emit(s,"ivec4 t%u=ivec4(floor(texture(tex%u,t)*255.0+0.5));\n",i,i);return;}
+    emit(s,"ivec4 t%u=sample_tile(tex%u,transform%u,cm%u,clipwh%u,%s);\n",
+         i,i,i,i,i,mode==2?"true":"false");
+}
+int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes,char *out,size_t n){
     if(!c||!out||!n||(cycles!=1&&cycles!=2))return 0;
     Source s={out,n,1};
     unsigned mask=rg64_combiner_textures(c,cycles);
     emit(&s,"#version 300 es\nprecision highp float;precision highp int;\n"
          "in vec2 t;in vec4 shade;out vec4 frag;\n"
-         "uniform sampler2D tex0;uniform sampler2D tex1;\n"
+         "uniform highp sampler2D tex0;uniform highp sampler2D tex1;\n"
+         "uniform vec4 transform0,transform1;uniform ivec4 cm0,cm1;uniform ivec2 clipwh0,clipwh1;\n"
          "uniform ivec4 prim,envc;uniform int lod,plod,alpha_ref,alpha_mode,coverage_alpha;\n"
-         "int cc(int a,int b,int c,int d){return clamp((((a-b)*c+128)>>8)+d,0,255);}\n"
-         "void main(){ivec4 comb=ivec4(0);ivec4 sh=ivec4(floor(clamp(shade,0.0,1.0)*255.0+0.5));\n");
-    emit(&s,"ivec4 t0=%s;\n",mask&1?"ivec4(floor(texture(tex0,t)*255.0+0.5))":"ivec4(0)");
-    emit(&s,"ivec4 t1=%s;\n",mask&2?"ivec4(floor(texture(tex1,t)*255.0+0.5))":"ivec4(0)");
+         "int cc(int a,int b,int c,int d){return clamp((((a-b)*c+128)>>8)+d,0,255);}\n");
+    if(modes)tile_source(&s);
+    emit(&s,"void main(){ivec4 comb=ivec4(0);ivec4 sh=ivec4(floor(clamp(shade,0.0,1.0)*255.0+0.5));\n");
+    sample_source(&s,mask,modes,0);
+    sample_source(&s,mask,modes,1);
     if(cycles==2)cycle(&s,&c->cy[0],0,"comb");
     cycle(&s,&c->cy[1],cycles==2,"ivec4 result");
     emit(&s,"if((alpha_mode!=0&&result.a<alpha_ref)||(coverage_alpha!=0&&result.a<32))discard;\n"

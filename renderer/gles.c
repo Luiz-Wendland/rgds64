@@ -9,9 +9,10 @@
 
 #define PROGRAM_CACHE_SIZE 64
 typedef struct {
-    uint32_t w0,w1,cycles;
+    uint32_t w0,w1,cycles,modes;
     GLuint program;
     GLint tex0,tex1,prim,envc,lod,plod,alpha_ref,alpha_mode,coverage_alpha;
+    GLint transform[2],cm[2],clipwh[2];
     uint64_t age;
     unsigned textures;
 } MaterialProgram;
@@ -46,18 +47,19 @@ static GLuint shader(GLenum type, const char *source, char *out, size_t n) {
 static const char *vertex_source = "#version 300 es\nlayout(location=0) in vec4 p;layout(location=1) in vec2 uv;layout(location=2) in vec4 c;out vec2 t;out vec4 shade;void main(){gl_Position=p;t=uv;shade=c;}\n";
 static MaterialProgram *material_program(rg64 *r,const rg64_material *m){
     uint32_t w0=m->combine_w0&0xffffffu;
+    unsigned modes=m->tile[0].mode|((unsigned)m->tile[1].mode<<2);
     MaterialProgram *slot=&r->shaders[0];
     for(unsigned i=0;i<PROGRAM_CACHE_SIZE;++i){
         MaterialProgram *p=&r->shaders[i];
-        if(p->program&&p->w0==w0&&p->w1==m->combine_w1&&p->cycles==m->cycles){
+        if(p->program&&p->w0==w0&&p->w1==m->combine_w1&&p->cycles==m->cycles&&p->modes==modes){
             p->age=++r->shader_age;return p;
         }
         if(!p->program||(slot->program&&p->age<slot->age))slot=p;
     }
     rg64_combiner c;
-    char fragment[4096],log[1024]="shader compile failed";
+    char fragment[8192],log[1024]="shader compile failed";
     rg64_decode_combiner(&c,w0,m->combine_w1);
-    if(!rg64_combiner_fragment(&c,m->cycles,fragment,sizeof fragment))return NULL;
+    if(!rg64_combiner_fragment(&c,m->cycles,modes,fragment,sizeof fragment))return NULL;
     GLuint v=shader(GL_VERTEX_SHADER,vertex_source,log,sizeof log);
     if(!v){fprintf(stderr,"rgds64: %s\n",log);return NULL;}
     GLuint f=shader(GL_FRAGMENT_SHADER,fragment,log,sizeof log);
@@ -68,12 +70,18 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m){
     GLint ok=0;glGetProgramiv(program,GL_LINK_STATUS,&ok);
     if(!ok){glGetProgramInfoLog(program,sizeof log,NULL,log);fprintf(stderr,"rgds64: %s\n",log);glDeleteProgram(program);return NULL;}
     if(slot->program)glDeleteProgram(slot->program);
-    *slot=(MaterialProgram){.w0=w0,.w1=m->combine_w1,.cycles=m->cycles,.program=program,
+    *slot=(MaterialProgram){.w0=w0,.w1=m->combine_w1,.cycles=m->cycles,.modes=modes,.program=program,
         .age=++r->shader_age,.textures=rg64_combiner_textures(&c,m->cycles)};
 #define LOC(name) slot->name=glGetUniformLocation(program,#name)
     LOC(tex0);LOC(tex1);LOC(prim);LOC(envc);LOC(lod);LOC(plod);
     LOC(alpha_ref);LOC(alpha_mode);LOC(coverage_alpha);
 #undef LOC
+    slot->transform[0]=glGetUniformLocation(program,"transform0");
+    slot->transform[1]=glGetUniformLocation(program,"transform1");
+    slot->cm[0]=glGetUniformLocation(program,"cm0");
+    slot->cm[1]=glGetUniformLocation(program,"cm1");
+    slot->clipwh[0]=glGetUniformLocation(program,"clipwh0");
+    slot->clipwh[1]=glGetUniformLocation(program,"clipwh1");
     glUseProgram(program);glUniform1i(slot->tex0,0);glUniform1i(slot->tex1,1);
     return slot;
 }
@@ -147,9 +155,15 @@ void rg64_destroy(rg64 *r) {
 }
 int rg64_begin(rg64 *r,const float rgba[4]){
     if(!r||!rgba)return 0;
-    glViewport(0,0,r->width,r->height);glDisable(GL_SCISSOR_TEST);
+    glViewport(0,0,r->width,r->height);glDisable(GL_SCISSOR_TEST);glDisable(GL_DITHER);
     glDepthMask(GL_TRUE);glClearDepthf(1.f);glClearColor(rgba[0],rgba[1],rgba[2],rgba[3]);
     glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);return glGetError()==GL_NO_ERROR;
+}
+int rg64_scissor(rg64 *r,int x,int y,int w,int h){
+    if(!r||x<0||y<0||w<0||h<0||x>r->width||y>r->height||
+       w>r->width-x||h>r->height-y)return 0;
+    glEnable(GL_SCISSOR_TEST);glScissor(x,r->height-y-h,w,h);
+    return glGetError()==GL_NO_ERROR;
 }
 uint32_t rg64_texture_create(rg64 *r,int w,int h,const void *rgba){
     if(!r||w<=0||h<=0||!rgba)return 0;
@@ -163,11 +177,29 @@ uint32_t rg64_texture_create(rg64 *r,int w,int h,const void *rgba){
     return t;
 }
 void rg64_texture_delete(rg64 *r,uint32_t t){if(r&&t&&t!=r->white&&t!=r->black){GLuint id=t;glDeleteTextures(1,&id);}}
+static int valid_tile(const rg64_tile *t){
+    return t->mode==0||(t->mode<=2&&t->cms<=3&&t->cmt<=3&&t->masks<=15&&
+        t->maskt<=15&&t->shifts<=15&&t->shiftt<=15&&t->uls<=4095&&t->ult<=4095&&
+        t->clip_width&&t->clip_height);
+}
+static float shift_scale(unsigned sh){
+    return sh<=10?1.0f/(float)(1u<<sh):(float)(1u<<(16-sh));
+}
+static void tile_uniforms(const MaterialProgram *p,const rg64_material *m){
+    for(unsigned i=0;i<2;++i){
+        const rg64_tile *t=&m->tile[i];
+        if(!(p->textures&(1u<<i))||!t->mode)continue;
+        glUniform4f(p->transform[i],shift_scale(t->shifts),shift_scale(t->shiftt),
+                   (float)t->uls*8.f,(float)t->ult*8.f);
+        glUniform4i(p->cm[i],t->cms,t->cmt,t->masks,t->maskt);
+        glUniform2i(p->clipwh[i],t->clip_width,t->clip_height);
+    }
+}
 static int draw(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count){
     if(!r||!s||!v||!count||count%3||count>INT_MAX||count>PTRDIFF_MAX/sizeof *v)return 0;
     size_t bytes=count*sizeof *v;
     if(m){
-        if(m->cycles!=1&&m->cycles!=2)return 0;
+        if((m->cycles!=1&&m->cycles!=2)||!valid_tile(&m->tile[0])||!valid_tile(&m->tile[1]))return 0;
         MaterialProgram *p=material_program(r,m);
         if(!p)return 0;
         glUseProgram(p->program);
@@ -176,6 +208,7 @@ static int draw(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_ve
         glUniform1i(p->lod,m->lod_fraction);glUniform1i(p->plod,m->primitive_lod_fraction);
         glUniform1i(p->alpha_ref,m->alpha_threshold);glUniform1i(p->alpha_mode,m->alpha_compare);
         glUniform1i(p->coverage_alpha,m->coverage_times_alpha);
+        tile_uniforms(p,m);
         if(p->textures&1){glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,s->texture?s->texture:r->black);}
         if(p->textures&2){glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,m->texture1?m->texture1:r->black);}
     }else{
@@ -184,8 +217,8 @@ static int draw(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_ve
     glBindVertexArray(r->vao);glBindBuffer(GL_ARRAY_BUFFER,r->vbo);
     if(bytes>r->capacity){glBufferData(GL_ARRAY_BUFFER,(GLsizeiptr)bytes,NULL,GL_STREAM_DRAW);r->capacity=bytes;}
     glBufferSubData(GL_ARRAY_BUFFER,0,(GLsizeiptr)bytes,v);
-    if(s->depth_test)glEnable(GL_DEPTH_TEST);else glDisable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LEQUAL);glDepthMask(s->depth_write?GL_TRUE:GL_FALSE);
+    if(s->depth_test||s->depth_write)glEnable(GL_DEPTH_TEST);else glDisable(GL_DEPTH_TEST);
+    glDepthFunc(s->depth_test?GL_LEQUAL:GL_ALWAYS);glDepthMask(s->depth_write?GL_TRUE:GL_FALSE);
     if(s->blend){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);}else glDisable(GL_BLEND);
     glDrawArrays(GL_TRIANGLES,0,(GLsizei)count);return glGetError()==GL_NO_ERROR;
 }

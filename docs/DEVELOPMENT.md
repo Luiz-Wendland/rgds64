@@ -37,3 +37,16 @@ not yet implemented. No claim of hardware or bit-exact RDP performance.
 
 The first offscreen build passed GitHub Actions run 46743814732.
 The new combiner test is pending CI confirmation.
+
+## Tile sampling milestone
+
+Ported the addressing and three-point sampling logic of gx_tex_sample,
+shift_coord and wrap_coord from the same MIT Miyoo donor into GLES GLSL.
+Each tile has separate raw S10.5 coordinate transformations, useful extent,
+wrap/mirror/clamp and filter selection. Shader cache keys now include the two
+sampling modes; shaders do not sample unused textures. The old normalized
+UV path is still available. Added top-left scissor and depth-write-only
+support. Synthetic 2x2 texture tests cover both interpolation triangles,
+negative coordinates, shift/scroll, independent tile state and scissor.
+These are decoded texture operations; TMEM upload, FBO aliasing, raw
+RDP coverage and framebuffer blending remain open.

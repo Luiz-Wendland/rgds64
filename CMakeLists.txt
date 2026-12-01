@@ -20,3 +20,8 @@ target_include_directories(rgds64-combiner PRIVATE renderer)
 target_link_libraries(rgds64-combiner PRIVATE rgds64)
 add_test(NAME n64-combiner COMMAND rgds64-combiner)
 set_tests_properties(n64-combiner PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
+
+add_executable(rgds64-tiles tests/tiles.c)
+target_link_libraries(rgds64-tiles PRIVATE rgds64)
+add_test(NAME n64-tiles COMMAND rgds64-tiles)
+set_tests_properties(n64-tiles PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
