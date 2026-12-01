@@ -58,6 +58,11 @@ if(RG64_OOT_SOURCE)
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|i.86)$")
         target_compile_options(rgds64-oot-replay PRIVATE -msse4.1)
     endif()
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+        # Donor software rasterizer includes ARMv7-only inline assembly.
+        # The GPU replay bypasses it; retain the portable fallback at compile time.
+        target_compile_options(rgds64-oot-replay PRIVATE -U__ARM_NEON -U__ARM_NEON__)
+    endif()
     find_package(Threads REQUIRED)
     target_link_libraries(rgds64-oot-replay PRIVATE rgds64 m rt Threads::Threads)
     add_test(NAME ootcap1-replay COMMAND "${Python3_EXECUTABLE}"

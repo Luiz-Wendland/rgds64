@@ -116,3 +116,7 @@ requesting a physical device test.
 ## Native ARM64 CI
 
 The synthetic replay CI passed in run 46747196697. CI now runs the same tests on native x86-64 and AArch64 Ubuntu runners, with software Mesa, and packages diagnostic executables and dependency metadata. The device-check script deliberately removes LIBGL_ALWAYS_SOFTWARE and uses surfaceless EGL. Ubuntu-linked binaries are not yet certified for BananaOS: check the loader, glibc and EGL/GLES dependencies before attempting a device run. No physical device test or hardware acceleration claim follows from software Mesa CI.
+
+## BananaOS compatibility CI
+
+Native ARM64 CI initially failed in ARMv7 inline assembly in the donor software rasterizer; the replay target now undefines legacy NEON feature macros on AArch64 only. Packaging copies the actual donor license. A separate workflow builds the Mesa sysroot using BananaLinux 54123092f4cb8195d01b82ad12c880d35de059d0 and Buildroot 2026.02.3, then cross-compiles with Buildroot's generated toolchain file. ELF metadata and QEMU loader traces are collected; QEMU runs the CPU-only fixture generator, not the Mali GPU renderer. This is an unvalidated first SDK workflow and may require dependency or build configuration fixes. No hardware compatibility claim yet.

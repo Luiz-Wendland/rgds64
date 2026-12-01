@@ -1,0 +1,59 @@
+name: BananaOS SDK compatibility
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths: ['.github/workflows/bananaos.yml', 'cmake/**', 'CMakeLists.txt', 'renderer/**', 'include/**', 'adapters/**', 'tools/**']
+permissions:
+  contents: read
+jobs:
+  sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: JorreFog/BananaLinux
+          ref: 54123092f4cb8195d01b82ad12c880d35de059d0
+          path: donor/banana
+      - uses: actions/checkout@v4
+        with:
+          repository: buildroot/buildroot
+          ref: 2026.02.3
+          path: donor/buildroot
+      - uses: actions/checkout@v4
+        with:
+          repository: cacuracaptors/oot-miyoomini
+          ref: 2a7f3799fc56d76db6587f0770b2585de25bf8a5
+          path: donor/oot-miyoo
+      - run: sudo apt-get update && sudo apt-get install -y build-essential bc bison flex cpio rsync unzip wget python3 libncurses-dev cmake ninja-build pkg-config qemu-user file
+      - name: Configure exact BananaOS board
+        run: |
+          make -C donor/buildroot O="$PWD/banana-out" BR2_EXTERNAL="$PWD/donor/banana/buildroot" banana_rgds_plus_defconfig
+          grep -E 'BR2_(aarch64|cortex_a55|TOOLCHAIN_EXTERNAL_BOOTLIN|PACKAGE_MESA3D)' banana-out/.config
+      - name: Build target graphics sysroot
+        run: |
+          make -C donor/buildroot O="$PWD/banana-out" -j2 mesa3d
+      - name: Cross compile against BananaOS sysroot
+        run: |
+          test -f banana-out/host/share/buildroot/toolchainfile.cmake
+          cmake -S . -B build-banana -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$PWD/banana-out/host/share/buildroot/toolchainfile.cmake" -DRG64_OOT_SOURCE="$PWD/donor/oot-miyoo"
+          cmake --build build-banana
+      - name: Audit ELF and run CPU-only fixture under QEMU
+        run: |
+          mkdir -p package
+          cp build-banana/rgds64-{smoke,combiner,tiles,targets,oot-replay} package/
+          cp tools/device-check.sh third_party/oot-miyoo-LICENSE.txt package/
+          sysroot="$(realpath banana-out/staging)"
+          for binary in package/rgds64-*; do
+            file "$binary"
+            readelf -h -l -d -V "$binary"
+            qemu-aarch64 -L "$sysroot" -E LD_TRACE_LOADED_OBJECTS=1 "$binary"
+          done | tee package/elf-audit.txt
+          qemu-aarch64 -L "$sysroot" package/rgds64-oot-replay --fixture /tmp/synthetic.cap
+          test -s /tmp/synthetic.cap
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rgds64-bananaos-sdk
+          path: package/

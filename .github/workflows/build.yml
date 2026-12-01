@@ -32,7 +32,7 @@ jobs:
           ldd build/rgds64-oot-replay > package/dependencies.txt
           file package/rgds64-* > package/elf.txt
           cp tools/device-check.sh package/
-          cp LICENSE package/
+          cp third_party/oot-miyoo-LICENSE.txt package/
       - uses: actions/upload-artifact@v4
         with:
           name: rgds64-diagnostics-${{ matrix.runner }}
