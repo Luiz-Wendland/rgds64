@@ -50,3 +50,30 @@ support. Synthetic 2x2 texture tests cover both interpolation triangles,
 negative coordinates, shift/scroll, independent tile state and scissor.
 These are decoded texture operations; TMEM upload, FBO aliasing, raw
 RDP coverage and framebuffer blending remain open.
+
+## GPU targets and ordered batching
+
+Color images are RGBA8 textures and depth images are independent DEPTH24
+renderbuffers. The same depth image can be attached to multiple color images
+of equal size (needed by N64 SETCIMG/SETZIMG). One draw FBO is retargeted,
+while separate temporary read/draw FBOs provide nearest GPU color blits.
+No implicit readback on target switches, copies or normal draws.
+Sampling the active color image is explicitly rejected: use a snapshot
+copy first. The target registry owns those resources, and active deletion
+is rejected. This is a GPU image API, not yet an emulation of RDRAM aliases,
+N64 depth compression, or exact blender/coverage modes.
+
+Added submit/submit_material and flush. Consecutive compatible draws merge
+up to 1024 triangles without reordering. Vertices/material are copied before
+return; state is compared field-by-field rather than via struct padding.
+Target bind, scissor, clear, copy, readback and texture deletion drain
+pending work. Destruction discards queued work. A failed queued draw latches
+failure so subsequent work cannot silently continue. Counters report GL
+draw calls, triangles, upload bytes, flush reasons, shader cache and targets.
+The new test exercises shared depth, draw ordering, image copies, size
+changes, feedback rejection, scissor and resource lifetime.
+
+Reference: shipwright-rgds dev libultraship/src/fast/backends/gfx_opengl.cpp
+(CreateFramebuffer, UpdateFramebufferParameters, CopyFramebuffer); this
+small C backend uses the same standard GLES framebuffer operations but
+separates color and depth ownership for N64 image-address semantics.

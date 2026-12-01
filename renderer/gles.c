@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <limits.h>
+#include <string.h>
+#include <math.h>
 
 #define PROGRAM_CACHE_SIZE 64
 typedef struct {
@@ -17,6 +19,13 @@ typedef struct {
     unsigned textures;
 } MaterialProgram;
 
+#define BATCH_VERTICES 3072
+typedef struct Image {
+    GLuint id;
+    int width, height;
+    struct Image *next;
+} Image;
+
 struct rg64 {
     EGLDisplay display;
     EGLContext context;
@@ -25,9 +34,22 @@ struct rg64 {
     uint64_t shader_age;
     MaterialProgram shaders[PROGRAM_CACHE_SIZE];
     GLint sampler;
-    int width, height;
+    int width, height, surface_width, surface_height;
     size_t capacity;
+    GLuint target_fbo, copy_read_fbo, copy_draw_fbo;
+    Image *colors, *depths;
+    uint32_t active_color, active_depth;
+    int scissor_enabled;
+    rg64_vertex batch[BATCH_VERTICES];
+    size_t batch_count;
+    rg64_state batch_state;
+    rg64_material batch_material;
+    int batch_has_material;
+    rg64_stats stats;
+    int failed;
 };
+static int flush_pending(rg64 *r, int reason);
+enum { FLUSH_BOUNDARY, FLUSH_STATE, FLUSH_CAPACITY };
 static void err(char *out, size_t n, const char *msg) {
     if (out && n) snprintf(out, n, "%s", msg);
 }
@@ -52,10 +74,11 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m){
     for(unsigned i=0;i<PROGRAM_CACHE_SIZE;++i){
         MaterialProgram *p=&r->shaders[i];
         if(p->program&&p->w0==w0&&p->w1==m->combine_w1&&p->cycles==m->cycles&&p->modes==modes){
-            p->age=++r->shader_age;return p;
+            p->age=++r->shader_age;r->stats.shader_hits++;return p;
         }
         if(!p->program||(slot->program&&p->age<slot->age))slot=p;
     }
+    r->stats.shader_misses++;
     rg64_combiner c;
     char fragment[8192],log[1024]="shader compile failed";
     rg64_decode_combiner(&c,w0,m->combine_w1);
@@ -109,14 +132,18 @@ static int init_gl(rg64 *r, char *out, size_t n) {
     r->white=rg64_texture_create(r,1,1,white);
     const uint8_t black[4]={0,0,0,0};
     r->black=rg64_texture_create(r,1,1,black);
-    return r->white && r->black && glGetError()==GL_NO_ERROR;
+    glGenFramebuffers(1,&r->target_fbo);
+    glGenFramebuffers(1,&r->copy_read_fbo);
+    glGenFramebuffers(1,&r->copy_draw_fbo);
+    return r->white && r->black && r->target_fbo && r->copy_read_fbo &&
+           r->copy_draw_fbo && glGetError()==GL_NO_ERROR;
 }
 rg64 *rg64_create(int w,int h,char *out,size_t n) {
     if(w<=0||h<=0){err(out,n,"invalid dimensions");return NULL;}
     rg64 *r=calloc(1,sizeof *r);
     if(!r){err(out,n,"out of memory");return NULL;}
     r->display=EGL_NO_DISPLAY;r->surface=EGL_NO_SURFACE;r->context=EGL_NO_CONTEXT;
-    r->width=w;r->height=h;
+    r->width=r->surface_width=w;r->height=r->surface_height=h;
     r->display=eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if(r->display==EGL_NO_DISPLAY||!eglInitialize(r->display,NULL,NULL))goto fail;
     if(!eglBindAPI(EGL_OPENGL_ES_API))goto fail;
@@ -137,10 +164,25 @@ fail:
     if(out&&n)snprintf(out,n,"EGL initialization failed: 0x%x",(unsigned)eglGetError());
     rg64_destroy(r);return NULL;
 }
+static void free_images(Image *p,int depth,int destroy_gl){
+    while(p){
+        Image *next=p->next;
+        if(destroy_gl){
+            if(depth)glDeleteRenderbuffers(1,&p->id);
+            else glDeleteTextures(1,&p->id);
+        }
+        free(p);p=next;
+    }
+}
 void rg64_destroy(rg64 *r) {
     if(!r)return;
     if(r->display!=EGL_NO_DISPLAY){
         if(r->context!=EGL_NO_CONTEXT&&eglGetCurrentContext()==r->context){
+            glDeleteFramebuffers(1,&r->target_fbo);
+            glDeleteFramebuffers(1,&r->copy_read_fbo);
+            glDeleteFramebuffers(1,&r->copy_draw_fbo);
+            free_images(r->colors,0,1);r->colors=NULL;
+            free_images(r->depths,1,1);r->depths=NULL;
             glDeleteTextures(1,&r->white);glDeleteTextures(1,&r->black);
             for(unsigned i=0;i<PROGRAM_CACHE_SIZE;++i)if(r->shaders[i].program)glDeleteProgram(r->shaders[i].program);
             glDeleteBuffers(1,&r->vbo);
@@ -151,22 +193,38 @@ void rg64_destroy(rg64 *r) {
         if(r->surface!=EGL_NO_SURFACE)eglDestroySurface(r->display,r->surface);
         eglTerminate(r->display);
     }
+    free_images(r->colors,0,0);free_images(r->depths,1,0);
     free(r);
 }
+int rg64_clear(rg64 *r,unsigned mask,const float rgba[4],float depth){
+    if(!r||!mask||(mask&~3u)||((mask&RG64_CLEAR_COLOR)&&!rgba)||
+       ((mask&RG64_CLEAR_DEPTH)&&(!isfinite(depth)||depth<0.f||depth>1.f||
+          (r->active_color&&!r->active_depth))))return 0;
+    if(!rg64_flush(r))return 0;
+    GLbitfield bits=0;
+    if(mask&RG64_CLEAR_COLOR){
+        glClearColor(rgba[0],rgba[1],rgba[2],rgba[3]);bits|=GL_COLOR_BUFFER_BIT;
+    }
+    if(mask&RG64_CLEAR_DEPTH){
+        glDepthMask(GL_TRUE);glClearDepthf(depth);bits|=GL_DEPTH_BUFFER_BIT;
+    }
+    glClear(bits);return glGetError()==GL_NO_ERROR;
+}
 int rg64_begin(rg64 *r,const float rgba[4]){
-    if(!r||!rgba)return 0;
+    if(!r||!rgba||!rg64_flush(r))return 0;
     glViewport(0,0,r->width,r->height);glDisable(GL_SCISSOR_TEST);glDisable(GL_DITHER);
-    glDepthMask(GL_TRUE);glClearDepthf(1.f);glClearColor(rgba[0],rgba[1],rgba[2],rgba[3]);
-    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);return glGetError()==GL_NO_ERROR;
+    r->scissor_enabled=0;
+    return rg64_clear(r,RG64_CLEAR_COLOR|((!r->active_color||r->active_depth)?RG64_CLEAR_DEPTH:0),rgba,1.f);
 }
 int rg64_scissor(rg64 *r,int x,int y,int w,int h){
     if(!r||x<0||y<0||w<0||h<0||x>r->width||y>r->height||
        w>r->width-x||h>r->height-y)return 0;
-    glEnable(GL_SCISSOR_TEST);glScissor(x,r->height-y-h,w,h);
+    if(!rg64_flush(r))return 0;
+    glEnable(GL_SCISSOR_TEST);glScissor(x,r->height-y-h,w,h);r->scissor_enabled=1;
     return glGetError()==GL_NO_ERROR;
 }
-uint32_t rg64_texture_create(rg64 *r,int w,int h,const void *rgba){
-    if(!r||w<=0||h<=0||!rgba)return 0;
+static GLuint alloc_texture(rg64 *r,int w,int h,const void *rgba){
+    if(!r||r->failed||w<=0||h<=0)return 0;
     GLuint t=0;glGenTextures(1,&t);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,t);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
@@ -176,7 +234,92 @@ uint32_t rg64_texture_create(rg64 *r,int w,int h,const void *rgba){
     if(glGetError()!=GL_NO_ERROR){glDeleteTextures(1,&t);return 0;}
     return t;
 }
-void rg64_texture_delete(rg64 *r,uint32_t t){if(r&&t&&t!=r->white&&t!=r->black){GLuint id=t;glDeleteTextures(1,&id);}}
+
+uint32_t rg64_texture_create(rg64 *r,int w,int h,const void *rgba){
+    return rgba?alloc_texture(r,w,h,rgba):0;
+}
+static Image *find_image(Image *p,uint32_t id){
+    for(;p;p=p->next)if(p->id==id)return p;
+    return NULL;
+}
+int rg64_texture_delete(rg64 *r,uint32_t t){
+    if(!r||!t||t==r->white||t==r->black||find_image(r->colors,t)||!rg64_flush(r))return 0;
+    GLuint id=t;glDeleteTextures(1,&id);return glGetError()==GL_NO_ERROR;
+}
+static uint32_t add_image(rg64 *r,int w,int h,int depth){
+    if(!r||r->failed||w<=0||h<=0)return 0;
+    Image *p=calloc(1,sizeof *p);if(!p)return 0;
+    if(depth){
+        glGenRenderbuffers(1,&p->id);glBindRenderbuffer(GL_RENDERBUFFER,p->id);
+        glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT24,w,h);
+        if(glGetError()!=GL_NO_ERROR){glDeleteRenderbuffers(1,&p->id);p->id=0;}
+    }else p->id=alloc_texture(r,w,h,NULL);
+    if(!p->id){free(p);return 0;}
+    Image **head=depth?&r->depths:&r->colors;
+    p->width=w;p->height=h;p->next=*head;*head=p;
+    return p->id;
+}
+uint32_t rg64_color_create(rg64 *r,int w,int h){return add_image(r,w,h,0);}
+uint32_t rg64_depth_create(rg64 *r,int w,int h){return add_image(r,w,h,1);}
+static void attach_target(rg64 *r,uint32_t color,uint32_t depth){
+    glBindFramebuffer(GL_FRAMEBUFFER,r->target_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,color,0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,depth);
+    if(!color)glBindFramebuffer(GL_FRAMEBUFFER,0);
+}
+int rg64_bind_target(rg64 *r,uint32_t color,uint32_t depth){
+    if(!r||(!color&&depth))return 0;
+    Image *c=color?find_image(r->colors,color):NULL;
+    Image *d=depth?find_image(r->depths,depth):NULL;
+    if((color&&!c)||(depth&&(!d||d->width!=c->width||d->height!=c->height)))return 0;
+    if(!rg64_flush(r))return 0;
+    if(color!=r->active_color||depth!=r->active_depth){
+        attach_target(r,color,depth);
+        if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE||
+           glGetError()!=GL_NO_ERROR){
+            attach_target(r,r->active_color,r->active_depth);return 0;
+        }
+        r->active_color=color;r->active_depth=depth;
+        r->width=c?c->width:r->surface_width;r->height=c?c->height:r->surface_height;
+        r->stats.target_switches++;
+    }
+    glViewport(0,0,r->width,r->height);glDisable(GL_SCISSOR_TEST);glDisable(GL_DITHER);
+    r->scissor_enabled=0;return glGetError()==GL_NO_ERROR;
+}
+static int delete_image(rg64 *r,uint32_t id,int depth){
+    if(!r||!id||id==(depth?r->active_depth:r->active_color)||!rg64_flush(r))return 0;
+    Image **p=depth?&r->depths:&r->colors;
+    while(*p&&(*p)->id!=id)p=&(*p)->next;
+    if(!*p)return 0;
+    Image *gone=*p;*p=gone->next;
+    if(depth)glDeleteRenderbuffers(1,&gone->id);
+    else glDeleteTextures(1,&gone->id);
+    free(gone);return glGetError()==GL_NO_ERROR;
+}
+int rg64_color_delete(rg64 *r,uint32_t id){return delete_image(r,id,0);}
+int rg64_depth_delete(rg64 *r,uint32_t id){return delete_image(r,id,1);}
+int rg64_copy_color(rg64 *r,uint32_t dst,uint32_t src){
+    if(!r||!dst||!src||dst==src)return 0;
+    Image *d=find_image(r->colors,dst),*s=find_image(r->colors,src);
+    if(!d||!s||!rg64_flush(r))return 0;
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,r->copy_read_fbo);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,src,0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,r->copy_draw_fbo);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,dst,0);
+    int ok=glCheckFramebufferStatus(GL_READ_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE&&
+           glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+    glDisable(GL_SCISSOR_TEST);
+    if(ok)glBlitFramebuffer(0,0,s->width,s->height,0,0,d->width,d->height,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+    /* Detach immediately so a deleted image never remains alive via a copy FBO. */
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);
+    glBindFramebuffer(GL_FRAMEBUFFER,r->active_color?r->target_fbo:0);
+    if(r->scissor_enabled)glEnable(GL_SCISSOR_TEST);
+    ok=ok&&glGetError()==GL_NO_ERROR;
+    if(ok)r->stats.color_copies++;
+    return ok;
+}
+
 static int valid_tile(const rg64_tile *t){
     return t->mode==0||(t->mode<=2&&t->cms<=3&&t->cmt<=3&&t->masks<=15&&
         t->maskt<=15&&t->shifts<=15&&t->shiftt<=15&&t->uls<=4095&&t->ult<=4095&&
@@ -195,11 +338,19 @@ static void tile_uniforms(const MaterialProgram *p,const rg64_material *m){
         glUniform2i(p->clipwh[i],t->clip_width,t->clip_height);
     }
 }
-static int draw(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count){
-    if(!r||!s||!v||!count||count%3||count>INT_MAX||count>PTRDIFF_MAX/sizeof *v)return 0;
+
+static int valid_draw(const rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count){
+    if(!r||r->failed||!s||!v||!count||count%3||count>INT_MAX||count>PTRDIFF_MAX/sizeof *v)return 0;
+    if(r->active_color){
+        if(s->texture==r->active_color||(m&&m->texture1==r->active_color))return 0;
+        if(!r->active_depth&&(s->depth_test||s->depth_write))return 0;
+    }
+    return !m||((m->cycles==1||m->cycles==2)&&valid_tile(&m->tile[0])&&valid_tile(&m->tile[1]));
+}
+static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count){
+    if(!valid_draw(r,s,m,v,count))return 0;
     size_t bytes=count*sizeof *v;
     if(m){
-        if((m->cycles!=1&&m->cycles!=2)||!valid_tile(&m->tile[0])||!valid_tile(&m->tile[1]))return 0;
         MaterialProgram *p=material_program(r,m);
         if(!p)return 0;
         glUseProgram(p->program);
@@ -220,17 +371,83 @@ static int draw(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_ve
     if(s->depth_test||s->depth_write)glEnable(GL_DEPTH_TEST);else glDisable(GL_DEPTH_TEST);
     glDepthFunc(s->depth_test?GL_LEQUAL:GL_ALWAYS);glDepthMask(s->depth_write?GL_TRUE:GL_FALSE);
     if(s->blend){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);}else glDisable(GL_BLEND);
-    glDrawArrays(GL_TRIANGLES,0,(GLsizei)count);return glGetError()==GL_NO_ERROR;
+    glDrawArrays(GL_TRIANGLES,0,(GLsizei)count);
+    if(glGetError()!=GL_NO_ERROR)return 0;
+    r->stats.draw_calls++;r->stats.triangles+=count/3;r->stats.upload_bytes+=bytes;
+    return 1;
+}
+/* Compare semantic fields, not struct padding. Never reorder primitives. */
+static int state_equal(const rg64_state *a,const rg64_state *b){
+    return a->depth_test==b->depth_test&&a->depth_write==b->depth_write&&
+           a->blend==b->blend&&a->texture==b->texture;
+}
+static int tile_equal(const rg64_tile *a,const rg64_tile *b){
+    return a->mode==b->mode&&(!a->mode||(a->cms==b->cms&&a->cmt==b->cmt&&
+        a->masks==b->masks&&a->maskt==b->maskt&&a->shifts==b->shifts&&a->shiftt==b->shiftt&&
+        a->uls==b->uls&&a->ult==b->ult&&a->clip_width==b->clip_width&&a->clip_height==b->clip_height));
+}
+static int material_equal(const rg64_material *a,const rg64_material *b){
+    return a->combine_w0==b->combine_w0&&a->combine_w1==b->combine_w1&&
+           a->cycles==b->cycles&&a->texture1==b->texture1&&
+           !memcmp(a->primitive,b->primitive,4)&&!memcmp(a->environment,b->environment,4)&&
+           a->lod_fraction==b->lod_fraction&&a->primitive_lod_fraction==b->primitive_lod_fraction&&
+           a->alpha_compare==b->alpha_compare&&a->alpha_threshold==b->alpha_threshold&&
+           a->coverage_times_alpha==b->coverage_times_alpha&&
+           tile_equal(&a->tile[0],&b->tile[0])&&tile_equal(&a->tile[1],&b->tile[1]);
+}
+static int flush_pending(rg64 *r,int reason){
+    if(!r||r->failed)return 0;
+    if(!r->batch_count)return 1;
+    size_t n=r->batch_count;r->batch_count=0;
+    r->stats.batch_flushes++;
+    if(reason==FLUSH_STATE)r->stats.flush_state++;
+    else if(reason==FLUSH_CAPACITY)r->stats.flush_capacity++;
+    else r->stats.flush_boundary++;
+    if(!draw_now(r,&r->batch_state,r->batch_has_material?&r->batch_material:NULL,r->batch,n)){
+        r->failed=1;return 0;
+    }
+    return 1;
+}
+int rg64_flush(rg64 *r){return flush_pending(r,FLUSH_BOUNDARY);}
+int rg64_get_stats(const rg64 *r,rg64_stats *out){
+    if(!r||!out)return 0;
+    *out=r->stats;return 1;
+}
+static int submit(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count){
+    if(!valid_draw(r,s,m,v,count))return 0;
+    if(r->batch_count&&(!state_equal(s,&r->batch_state)||!!m!=r->batch_has_material||
+       (m&&!material_equal(m,&r->batch_material)))){
+        if(!flush_pending(r,FLUSH_STATE))return 0;
+    }
+    while(count){
+        if(!r->batch_count){
+            r->batch_state=*s;r->batch_has_material=!!m;
+            if(m)r->batch_material=*m;
+        }
+        size_t space=BATCH_VERTICES-r->batch_count,n=count<space?count:space;
+        memcpy(r->batch+r->batch_count,v,n*sizeof *v);
+        r->batch_count+=n;v+=n;count-=n;
+        if(r->batch_count==BATCH_VERTICES&&!flush_pending(r,FLUSH_CAPACITY))return 0;
+    }
+    return 1;
+}
+int rg64_submit(rg64 *r,const rg64_state *s,const rg64_vertex *v,size_t count){
+    return submit(r,s,NULL,v,count);
+}
+int rg64_submit_material(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count){
+    return m&&submit(r,s,m,v,count);
 }
 int rg64_draw(rg64 *r,const rg64_state *s,const rg64_vertex *v,size_t count){
-    return draw(r,s,NULL,v,count);
+    return valid_draw(r,s,NULL,v,count)&&rg64_flush(r)&&draw_now(r,s,NULL,v,count);
 }
 int rg64_draw_material(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count){
-    if(!m)return 0;
-    return draw(r,s,m,v,count);
+    return m&&valid_draw(r,s,m,v,count)&&rg64_flush(r)&&draw_now(r,s,m,v,count);
 }
 int rg64_read_rgba(rg64 *r,void *pixels,size_t size){
     if(!r||!pixels||(size_t)r->width>SIZE_MAX/4/(size_t)r->height||size<(size_t)r->width*r->height*4)return 0;
-    glReadPixels(0,0,r->width,r->height,GL_RGBA,GL_UNSIGNED_BYTE,pixels);return glGetError()==GL_NO_ERROR;
+    if(!rg64_flush(r))return 0;
+    glReadPixels(0,0,r->width,r->height,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+    if(glGetError()!=GL_NO_ERROR)return 0;
+    r->stats.readbacks++;return 1;
 }
 const char *rg64_gpu_name(rg64 *r){return r?(const char *)glGetString(GL_RENDERER):NULL;}

@@ -25,3 +25,8 @@ add_executable(rgds64-tiles tests/tiles.c)
 target_link_libraries(rgds64-tiles PRIVATE rgds64)
 add_test(NAME n64-tiles COMMAND rgds64-tiles)
 set_tests_properties(n64-tiles PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
+
+add_executable(rgds64-targets tests/targets.c)
+target_link_libraries(rgds64-targets PRIVATE rgds64)
+add_test(NAME resident-targets COMMAND rgds64-targets)
+set_tests_properties(resident-targets PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")

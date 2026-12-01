@@ -6,7 +6,7 @@ The goal is to reuse the CPU-efficient native game runtimes and display-list int
 
 ## Status
 
-Early development. The dev branch contains an offscreen GLES3/EGL renderer, N64 combiner shader generation and N64 tile sampling with synthetic tests. OOTCAP1 replay and native game integration are next. No game compatibility or device FPS is claimed yet.
+Early development. The dev branch contains an offscreen GLES3/EGL renderer, N64 combiner shader generation and N64 tile sampling, GPU-resident color/depth targets and ordered batching with synthetic tests. OOTCAP1 replay and native game integration are next. No game compatibility or device FPS is claimed yet.
 
 - [oot-rgds-test](https://github.com/Luiz-Wendland/oot-rgds-test): reference runtime and capture/replay.
 - [Miyoo64](https://github.com/mr-finster/miyoo64): shared Fast3D backend interface across its game ports.

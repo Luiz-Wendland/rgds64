@@ -43,12 +43,46 @@ typedef struct {
 rg64 *rg64_create(int width, int height, char *error, size_t error_size);
 void rg64_destroy(rg64 *r);
 int rg64_begin(rg64 *r, const float rgba[4]);
+
+/* GPU-resident images. Color IDs can also be used as texture IDs.
+ * Depth IDs are separate; never use them as textures.
+ * A color image may share a same-sized depth image with another color image.
+ * (0,0) selects the original pbuffer; a nonzero color and zero depth
+ * selects a color-only target. Images start with undefined contents.
+ * Bind resets viewport and scissor. Clear/copy/bind flush queued draws.
+ * All functions are for the renderer's single context-owner thread. */
+uint32_t rg64_color_create(rg64 *r, int width, int height);
+uint32_t rg64_depth_create(rg64 *r, int width, int height);
+int rg64_color_delete(rg64 *r, uint32_t color);
+int rg64_depth_delete(rg64 *r, uint32_t depth);
+int rg64_bind_target(rg64 *r, uint32_t color, uint32_t depth);
+enum { RG64_CLEAR_COLOR=1, RG64_CLEAR_DEPTH=2 };
+/* Clear respects current scissor, unlike begin. Depth is GL normalized depth. */
+int rg64_clear(rg64 *r, unsigned mask, const float rgba[4], float depth);
+/* Whole-image nearest GPU blit; IDs must be distinct nonzero color images.
+ * The current target and scissor are preserved. */
+int rg64_copy_color(rg64 *r, uint32_t dst, uint32_t src);
+
+/* Ordered batching: adjacent draws with identical state/material are merged.
+ * The caller retains no vertex or material lifetime obligations after submit.
+ * Flush returns failure if queued work failed; draw remains immediate.
+ * Do not sample the currently bound color image (use a separate copy). */
+typedef struct {
+    uint64_t draw_calls, triangles, upload_bytes, batch_flushes;
+    uint64_t flush_state, flush_capacity, flush_boundary, target_switches;
+    uint64_t color_copies, readbacks, shader_hits, shader_misses;
+} rg64_stats;
+int rg64_submit(rg64 *r, const rg64_state *state, const rg64_vertex *vertices, size_t count);
+int rg64_submit_material(rg64 *r, const rg64_state *state, const rg64_material *material,
+                         const rg64_vertex *vertices, size_t count);
+int rg64_flush(rg64 *r);
+int rg64_get_stats(const rg64 *r, rg64_stats *out);
 /* Scissor in top-left pixel coordinates of the current target. Zero-sized
  * rectangles reject all fragments. Begin resets scissor to full target. */
 int rg64_scissor(rg64 *r, int x, int y, int width, int height);
-/* Returns zero on failure. Textures are owned by the renderer. */
+/* Returns zero on failure. Textures are owned by the renderer. Use color_delete for render targets. */
 uint32_t rg64_texture_create(rg64 *r, int width, int height, const void *rgba);
-void rg64_texture_delete(rg64 *r, uint32_t texture);
+int rg64_texture_delete(rg64 *r, uint32_t texture);
 int rg64_draw(rg64 *r, const rg64_state *state, const rg64_vertex *vertices, size_t count);
 int rg64_draw_material(rg64 *r, const rg64_state *state, const rg64_material *material,
                        const rg64_vertex *vertices, size_t count);
