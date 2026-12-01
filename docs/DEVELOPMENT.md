@@ -1,22 +1,18 @@
 # Development
 
-## First milestone
+See [roadmap](../ROADMAP.md) for priorities and acceptance gates and [architecture](ARCHITECTURE.md) for component boundaries. This document describes implementation and known limitations.
 
-The initial GLES3/EGL pbuffer backend draws textured clip-space triangles with depth and basic alpha blending. This is an executable foundation, not an RDP implementation. The synthetic smoke test checks texture sampling, depth rejection and clear pixels. Host CI uses Mesa software rendering only; that is not a performance measurement.
+## Build and test
 
-Build: `cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build --output-on-failure`.
+Dependencies: C compiler, CMake, Ninja, pkg-config, EGL and GLES development libraries, Mesa software driver for host tests. Python 3 is required for optional OOT replay.
 
-## Next integration
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
 
-1. Import and audit the relevant Fast3D shader/combiner implementation from the SM64 PC renderer and shipwright-rgds, preserving upstream notices. The initial smoke shader is original minimal code, not a port of an N64 combiner.
-2. Add an OOT adapter at gx_draw_tri, gx_texrect, gx_fillrect and gx_rdp_cmd in oot-rgds-test (reference fea05984f4ba56a80c3554409e8fe21583e864d1). Preserve the interpreter and software reference. Use OOTCAP1 for differential replay with local-only captures.
-3. Keep color and depth targets GPU-resident; handle SETCIMG/SETZIMG, framebuffer aliases, selective CPU reads and texture feedback explicitly.
-4. Add a fixed-width ARM32/AArch64 shared-memory command protocol only after replay works. No raw pointers or GL handles cross processes. Validate bounds and ownership; use batched wakeups and backpressure.
-5. Integrate EGL/GBM/KMS presentation using the actual BananaOS driver and a single DRM owner. Probe the device first. No readback in ordinary presentation.
-6. Implement the Miyoo64 GfxRenderingAPI adapter (reference 68202e05001b6acb6ba7a9ca5b88d3e769955161). Its identical headers do not imply identical vertex formats or semantics. Audit direct gfx_soft_* calls and per-game layouts. Start with SM64 and MK64, then MM and the other games.
-7. Add retained geometry and GPU transforms with correct fallback for vertex modifications, lighting and CPU consumers.
-
-No hardware compatibility, FPS, or complete RDP support has been validated. Keep main stable. No ROM-derived assets or captures in git.
+Host tests force surfaceless EGL and software Mesa. Native ARM64 and x86-64 tests and packaging passed in [CI 46748593011](https://github.com/Luiz-Wendland/rgds64/actions/runs/46748593011). BananaOS SDK validation is separate. Do not treat host tests as GPU benchmarks.
 
 ## N64 combiner milestone
 
@@ -32,11 +28,10 @@ threshold rejection. A 64-entry bounded program cache avoids recompiling on
 ordinary state reuse. The reference C evaluator is for differential tests,
 not the rendering hot path. This reproduces the donor's simplified combiner:
 noise is constant, unsupported selectors resolve to zero, and full RDP
-coverage, blender, dither, texture tile sampling and independent UVs are
-not yet implemented. No claim of hardware or bit-exact RDP performance.
+coverage, blender and dither are not yet implemented. Tile sampling and independent tile state were added in the following milestone. No claim of hardware or bit-exact RDP performance.
 
 The first offscreen build passed GitHub Actions run 46743814732.
-The new combiner test is pending CI confirmation.
+The combiner test subsequently passed on both native CI architectures.
 
 ## Tile sampling milestone
 
@@ -110,12 +105,11 @@ Depth initially clears to far instead of importing arbitrary compressed
 depth, and fog, blending, shade interpolation, RDP coverage and dither
 are not exact yet. The adapter reports approximation counters. It does
 not implement game integration, presentation, or measured device FPS.
-Native AArch64 replay and driver ABI validation are still required before
-requesting a physical device test.
+Native AArch64 synthetic replay passed; BananaOS driver ABI validation is still required before requesting a physical device test.
 
 ## Native ARM64 CI
 
-The synthetic replay CI passed in run 46747196697. CI now runs the same tests on native x86-64 and AArch64 Ubuntu runners, with software Mesa, and packages diagnostic executables and dependency metadata. The device-check script deliberately removes LIBGL_ALWAYS_SOFTWARE and uses surfaceless EGL. Ubuntu-linked binaries are not yet certified for BananaOS: check the loader, glibc and EGL/GLES dependencies before attempting a device run. No physical device test or hardware acceleration claim follows from software Mesa CI.
+The synthetic replay CI passed in run 46747196697. CI runs the same tests on native x86-64 and AArch64 Ubuntu runners, with software Mesa, and packages diagnostic executables and dependency metadata. Both jobs passed in run 46748593011. The device-check script deliberately removes LIBGL_ALWAYS_SOFTWARE and uses surfaceless EGL. Ubuntu-linked binaries are not yet certified for BananaOS: check the loader, glibc and EGL/GLES dependencies before attempting a device run. No physical device test or hardware acceleration claim follows from software Mesa CI.
 
 ## BananaOS compatibility CI
 

@@ -1,0 +1,36 @@
+# Architecture
+
+## Boundaries
+
+```text
+Native game runtime (prefer AArch64)
+  -> display-list interpreter / game frontend
+  -> game or Fast3D adapter
+  -> shared RGDS64 renderer
+  -> GLES3 / EGL
+  -> platform presentation (planned)
+```
+
+Implemented: public C API in include/rgds64.h; GLES backend and combiner in renderer/; optional OOTCAP1 interpreter adapter in adapters/oot/; synthetic tests in tests/. The Miyoo64 adapter and native presentation layer are planned, not implemented.
+
+The core consumes clip-space triangles, decoded textures, material and target state. Adapters own game-specific display-list interpretation, native addresses, vertex conversion and RDP semantics. The platform layer will own EGL context and presentation lifecycle. No game-specific policy belongs in the core unless it expresses a reusable graphics operation.
+
+## CPU and GPU responsibilities
+
+Keep game simulation and the optimized native interpreter on CPU. Move rasterization, texture sampling, combiner and render-target operations to GPU. Initial vertices are CPU-transformed; GPU transforms and retained geometry are later optimizations with explicit eligibility and fallback.
+
+Batch only consecutive compatible draws; preserve ordering and state semantics. Keep targets resident. Explicitly handle texture feedback and CPU consumers; no ordinary per-frame glReadPixels. Avoid synchronous GL queries, redundant uploads, unnecessary state changes and per-command IPC. Measure before changing algorithms.
+
+## Portability
+
+AArch64/Cortex-A55 is the primary target; x86-64 is a development and correctness platform. Use standard GLES3 operations, not Mali-only extensions unless gated and measured. The BananaOS toolchain and sysroot define the deployment ABI. A successful Ubuntu ARM64 build is not proof of BananaOS compatibility.
+
+Prefer a single native process. If a legacy ARM32 runtime must be retained temporarily, use fixed-width shared-memory commands with validated offsets, resource IDs, ownership, batched notifications and backpressure. Never pass raw pointers or GL handles across processes.
+
+## Fidelity and diagnostics
+
+N64 combiner, depth compression, coverage, blending, TMEM and framebuffer alias semantics are not interchangeable with ordinary GLES state. Unsupported operations must be reported, not silently ignored. Preserve software reference and use differential replay. Separate correctness, compatibility and performance evidence.
+
+## Donor boundaries
+
+OOT Miyoo is the first interpreter donor; Miyoo64 is the general adapter reference. Identical GfxRenderingAPI headers do not imply identical vertex layouts or behavior. Audit per-game direct software backend calls. Shipwright and other ports are references, not dependencies of the shared core. Preserve applicable upstream notices.

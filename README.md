@@ -1,17 +1,39 @@
 # RGDS64
 
-Shared GPU renderer for native Nintendo 64 ports on Anbernic RG DS / RG DS Plus running BananaOS.
+Shared GPU renderer for native Nintendo 64 ports on low-power ARM64 Linux handhelds. The reference platform is the Anbernic RG DS Plus running BananaOS.
 
-The goal is to reuse the CPU-efficient native game runtimes and display-list interpreters of [Miyoo64](https://github.com/mr-finster/miyoo64) and [OOT Miyoo](https://github.com/cacuracaptors/oot-miyoomini), while moving rasterization and pixel operations to the Mali GPU. This is not a Nintendo 64 emulator, a fork of Shipwright, or a game distribution.
+RGDS64 combines CPU-efficient native game runtimes and display-list interpreters with GPU rasterization. It is not an emulator, a game distribution, or a fork of Shipwright.
 
 ## Status
 
-Early development. The dev branch contains an offscreen GLES3/EGL renderer, N64 combiner shader generation and N64 tile sampling, GPU-resident color/depth targets and ordered batching with synthetic tests. Synthetic OOTCAP1 replay has passed CI; native ARM64 CI and diagnostic packages are being added. Real capture validation and native game integration remain pending. No game compatibility or device FPS is claimed yet.
+Early development. The GLES3 renderer and synthetic OOTCAP1 replay pass native x86-64 and AArch64 CI. The BananaOS-specific SDK build is pending validation. No game is integrated or certified playable yet.
 
-- [oot-rgds-test](https://github.com/Luiz-Wendland/oot-rgds-test): reference runtime and capture/replay.
-- [Miyoo64](https://github.com/mr-finster/miyoo64): shared Fast3D backend interface across its game ports.
-- [shipwright-rgds](https://github.com/Luiz-Wendland/shipwright-rgds): reference for BananaOS GPU integration.
+- [Renderer CI](https://github.com/Luiz-Wendland/rgds64/actions/workflows/build.yml)
+- [BananaOS SDK CI](https://github.com/Luiz-Wendland/rgds64/actions/workflows/bananaos.yml)
 
-Development takes place on `dev`. Keep original ports and software rendering intact until the accelerated path is validated.
+## Design
 
-No ROMs, extracted assets, capture files containing game data, or saves belong in this repository.
+- ARM64 first; Cortex-A55 and Mali-G52/Panfrost are the reference CPU and GPU.
+- Reuse efficient native interpreters rather than emulate the N64 CPU.
+- Keep rasterization and render targets on the GPU; minimize CPU submission overhead and synchronization.
+- Share the renderer across games through adapters, not game-specific renderer forks.
+- Prefer a native single-process runtime. ARM32 bridges are transitional, only if necessary.
+
+Ocarina of Time is the first validation workload. The target is 320x240 at 60 presented FPS with normal game speed, not a demonstrated result.
+
+## Documentation
+
+- [Roadmap](ROADMAP.md) — scope, priorities and acceptance gates.
+- [Architecture](docs/ARCHITECTURE.md) — component boundaries and performance rules.
+- [Development](docs/DEVELOPMENT.md) — build instructions, implementation details and limitations.
+- [Contributing](CONTRIBUTING.md) — workflow, tests and provenance.
+
+## References
+
+- [OOT Miyoo](https://github.com/cacuracaptors/oot-miyoomini) — first interpreter adapter.
+- [Miyoo64](https://github.com/mr-finster/miyoo64) — shared Fast3D interface and native ports.
+- [oot-rgds-test](https://github.com/Luiz-Wendland/oot-rgds-test) — reference runtime and capture/replay.
+- [shipwright-rgds](https://github.com/Luiz-Wendland/shipwright-rgds) — reference for GPU integration and profiling.
+- [BananaLinux](https://github.com/JorreFog/BananaLinux) — target system.
+
+Development takes place on `dev`. No ROMs, extracted assets, game-data captures or saves belong in this repository. See [donor license](third_party/oot-miyoo-LICENSE.txt) for reused code.
