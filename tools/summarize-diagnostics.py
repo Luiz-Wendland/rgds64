@@ -16,7 +16,7 @@ import sys
 
 SIZE = (320, 240)
 HEADER = b"P6\n320 240\n255\n"
-EXPERIMENTS = ("decal-no-depth", "decal-no-alpha", "skip-blended-fill")
+EXPERIMENTS = ("decal-no-depth", "decal-no-alpha", "skip-blended-fill", "decal-tolerance")
 REQUIRED = {"normal", "timing", "repeat", "profile", "resident", "resident-profile", "inspect",
             *("experiment-" + name for name in EXPERIMENTS)}
 KEY_VALUE = re.compile(r"([A-Za-z_][A-Za-z_0-9]*)=([^\s]+)")

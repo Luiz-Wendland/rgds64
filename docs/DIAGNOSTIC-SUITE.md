@@ -24,6 +24,7 @@ The new modes are pending native and hardware validation; the previous
 | --inspect | Bounded histogram of raw N64 geometry, other-mode and combiner state, mapped GL depth/blend state, primitive kind, display-list opcodes and target counts |
 | --probe X,Y | Top-left pixel history with candidate draw state and RGBA before/after; up to 512 events per invocation |
 | --experiment decal-no-depth | Disable depth testing only for decal triangles whose depth writes are disabled; preserve target selection |
+| --experiment decal-tolerance | Candidate bounded depth tolerance for read-only decal triangles, based on the donor fixed-point depth gradient; keeps depth comparison and disables no additional tests |
 | --experiment decal-no-alpha | Disable supported alpha-threshold/coverage rejection for decal triangles |
 | --experiment skip-blended-fill | Omit blended combiner fill draws; preserve normal material/target preparation |
 
@@ -173,3 +174,7 @@ The hardware batch at 384f4c6 reported 47–74 ms warm submission while re-creat
 ## Submission optimization gate
 
 The core caches actual program/texture bindings, per-program uniform values and depth/blend state, and appends vertices to a reusable stream with buffer orphaning at wrap. Repeat logs also count program_binds, texture_binds, uniform_updates and vertex_orphans. Compare the same capture and output across all modes; reduced state traffic is an implementation metric, not a measured FPS gain. The smoke test exercises wrap, depth-mask restoration after clear, and texture deletion/recreation; combiner tests verify that repeating an unchanged material sends no redundant uniform, program or texture binding calls. The complete real-capture regression remains required on Mali-G52.
+
+## Candidate decal correction
+
+Issue #2 found that bypassing decal depth comparison moved the shadow sample toward the software reference, while bypassing alpha rejection did not. The new decal-tolerance variant instead offsets the normalized clip depth of read-only decal triangles by a constant derived from the donor's quarter-pixel coordinate and fixed-point depth gradients, including its default disappearing-path multiplier and 16-unit Z18 allowance. It limits the normalized offset to 1/256 and to the nearest vertex's distance from the near plane. It does not bypass depth comparison, enable depth writes, or alter the normal renderer. This is a bounded approximation: GPU linear Z24 differs from the donor's compressed Z14, and coverage/quantization may differ. The synthetic --selftest-decal runs flat and sloped floors, verifying that a close decal becomes visible but a genuinely farther decal is still rejected. Compare this candidate against paired software references across all six captures; do not promote it as the default until validated. The device can execute the selftest directly with the same diagnostic binary.

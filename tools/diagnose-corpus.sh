@@ -102,7 +102,7 @@ for input do
     run_mode resident --resident "$repeat"
     run_mode resident-profile --resident-profile "$profile"
     run_mode inspect --inspect
-    for experiment in decal-no-depth decal-no-alpha skip-blended-fill; do
+    for experiment in decal-no-depth decal-no-alpha skip-blended-fill decal-tolerance; do
         run_mode "experiment-$experiment" --experiment "$experiment"
     done
     if [ -n "$probe_file" ]; then

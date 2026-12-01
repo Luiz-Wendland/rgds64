@@ -133,7 +133,9 @@ static int parse_repeat(const char *s,unsigned *count){
     if(end==s||*end||n<2||n>100)return 0;
     *count=(unsigned)n;return 1;
 }
+int oot_gpu_decal_selftest(void);
 int main(int argc,char **argv){
+    if(argc==2&&!strcmp(argv[1],"--selftest-decal"))return oot_gpu_decal_selftest()?0:1;
     if(argc==3&&!strcmp(argv[1],"--fixture"))return fixture(argv[2])?0:1;
     int arg=1,px=-1,py=-1,timing=0;
     unsigned repeat=0;
@@ -154,6 +156,7 @@ int main(int argc,char **argv){
         if(!strcmp(argv[2],"decal-no-depth"))experiment=OOT_DIAG_DECAL_NO_DEPTH;
         else if(!strcmp(argv[2],"decal-no-alpha"))experiment=OOT_DIAG_DECAL_NO_ALPHA;
         else if(!strcmp(argv[2],"skip-blended-fill"))experiment=OOT_DIAG_SKIP_BLENDED_FILL;
+        else if(!strcmp(argv[2],"decal-tolerance"))experiment=OOT_DIAG_DECAL_TOLERANCE;
         else{fprintf(stderr,"unknown diagnostic experiment\n");return 2;}
         arg=3;
     }

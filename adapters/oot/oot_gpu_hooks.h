@@ -13,7 +13,7 @@ double oot_gpu_now_ms(void);
 int oot_gpu_set_probe(int x,int y);
 /* A/B experiments intentionally change output, never normal gameplay. */
 enum { OOT_DIAG_NORMAL, OOT_DIAG_DECAL_NO_DEPTH, OOT_DIAG_DECAL_NO_ALPHA,
-       OOT_DIAG_SKIP_BLENDED_FILL };
+       OOT_DIAG_SKIP_BLENDED_FILL, OOT_DIAG_DECAL_TOLERANCE };
 int oot_gpu_diagnostics(int profile,int inspect,int experiment);
 /* Finish the display list, expose its GPU-resident color image, and do
  * not wait/read pixels. The ID is valid until task reset/destruction;

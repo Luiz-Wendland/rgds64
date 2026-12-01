@@ -289,6 +289,36 @@ static rg64_vertex vertex(float x,float y,float z,float w,float s,float t,const 
     rg64_vertex v={.position={(x*(2.f/W)-1.f)*w,(1.f-y*(2.f/H))*w,(2.f*z-1.f)*w,w},.uv={s,t}};
     memcpy(v.rgba,rgba,4);return v;
 }
+/* Software donor's decal compare permits z <= stored z + zTol. Its
+ * zTol uses quarter-pixel screen coordinates, fixed-point slope sum,
+ * optional disappearing-path multiplier and 16 units of Z18. Map that
+ * tolerance to a bounded constant clip-depth offset on read-only decals.
+ * GPU depth is not the donor's compressed Z14; this remains a candidate,
+ * not an exact implementation. No coverage or depth-write state changes. */
+extern int gx_fix_vanishing_paths;
+static float decal_tolerance(const GxVtx *p,const GxVtx *q,const GxVtx *r){
+    const GxVtx *v[3]={p,q,r};
+    double x[3],y[3],zmin=1.0;
+    for(int i=0;i<3;++i){
+        x[i]=floor((double)v[i]->sx*4.0+0.5)*0.25;
+        y[i]=floor((double)v[i]->sy*4.0+0.5)*0.25;
+        zmin=fmin(zmin,fmax(0.0,fmin(1.0,v[i]->sz)));
+    }
+    double rx1=x[1]-x[0],ry1=y[1]-y[0],rx2=x[2]-x[0],ry2=y[2]-y[0];
+    double area=rx1*ry2-rx2*ry1;
+    if(!isfinite(area)||fabs(area)<1.0/64.0)return 0.f;
+    double dz1=(double)q->sz-p->sz,dz2=(double)r->sz-p->sz;
+    double dx=(dz1*ry2-dz2*ry1)/area,dy=(dz2*rx1-dz1*rx2)/area;
+    if(!isfinite(dx)||!isfinite(dy))return 0.f;
+    const double scale=(double)GX_Z18_SCALE*256.0;
+    uint32_t fx=(uint32_t)llround(fmin(4194304.0,fabs(dx)*scale));
+    uint32_t fy=(uint32_t)llround(fmin(4194304.0,fabs(dy)*scale));
+    unsigned tol=(fx+fy)>>8;
+    if(gx_fix_vanishing_paths)tol*=2;
+    /* Conservative preview bound prevents a steep/near-degenerate
+       triangle from receiving an arbitrarily large visibility change. */
+    return (float)fmin(zmin,fmin(1.0/256.0,(tol+16.0)/GX_Z18_SCALE));
+}
 void oot_gpu_tri(const GxVtx *p,const GxVtx *q,const GxVtx *r){
     if(a.failed)return;
     rg64_state s;rg64_material m;
@@ -303,6 +333,17 @@ void oot_gpu_tri(const GxVtx *p,const GxVtx *q,const GxVtx *r){
         float w=(gx.omH&GX_OMH_PERSP)?x->w:1.f;
         float z=fmaxf(0.f,fminf(1.f,x->sz));
         v[i]=vertex(x->sx,x->sy,z,w,x->s,x->t,col);
+    }
+    if(a.experiment==OOT_DIAG_DECAL_TOLERANCE&&s.depth_test&&!s.depth_write&&
+       (gx.omL&GX_RM_ZMODE_MASK)==GX_RM_ZMODE_DEC){
+        float bias=decal_tolerance(p,q,r);
+        if(bias>0.f){
+            for(int i=0;i<3;++i){
+                float z=fmaxf(0.f,fminf(1.f,in[i]->sz))-bias;
+                v[i].position[2]=(2.f*fmaxf(0.f,z)-1.f)*v[i].position[3];
+            }
+            a.experiment_changes++;
+        }
     }
     Probe probe={0};
     float zmin=0.f,zmax=0.f;
@@ -418,7 +459,7 @@ int oot_gpu_set_probe(int x,int y){
     a.probe_x=x;a.probe_y=y;return 1;
 }
 int oot_gpu_diagnostics(int profile,int inspect,int experiment){
-    if(!a.r||experiment<OOT_DIAG_NORMAL||experiment>OOT_DIAG_SKIP_BLENDED_FILL)return 0;
+    if(!a.r||experiment<OOT_DIAG_NORMAL||experiment>OOT_DIAG_DECAL_TOLERANCE)return 0;
     a.profile=!!profile;a.inspect=!!inspect;a.experiment=experiment;
     return !profile||rg64_profile_begin(a.r);
 }

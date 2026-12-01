@@ -106,7 +106,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert "Inspect summary: states=" in proc.stdout and "overflow=0" in proc.stdout
     assert "Inspect state: kind=0" in proc.stdout and "Inspect opcode: opcode=" in proc.stdout
 
-    for experiment in ("decal-no-depth", "decal-no-alpha", "skip-blended-fill"):
+    for experiment in ("decal-no-depth", "decal-no-alpha", "skip-blended-fill", "decal-tolerance"):
         changed = Path(directory) / (experiment + ".ppm")
         proc = subprocess.run([sys.argv[1], "--experiment", experiment, str(cap), str(changed)],
                               check=True, capture_output=True, text=True)
@@ -137,4 +137,5 @@ with tempfile.TemporaryDirectory() as directory:
     assert "modified_primitives=1 non_reference=1" in proc.stdout
     assert subprocess.run([sys.argv[1], "--experiment", "unknown", str(cap), str(skipped)],
                           capture_output=True).returncode == 2
+    subprocess.run([sys.argv[1], "--selftest-decal"], check=True)
     print("synthetic OOTCAP1 replay, profiling, inspection and controlled experiments passed")

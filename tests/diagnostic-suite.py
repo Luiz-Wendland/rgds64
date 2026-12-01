@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory() as tmp:
     data = summary["cases"][0]
     assert data["errors"] == [], data
     assert data["previous_byte_identical"]
-    assert len(data["modes"]) == 12, data["modes"].keys()
+    assert len(data["modes"]) == 13, data["modes"].keys()
     assert data["probes"]["probe-160,120"]["normal_rgb"] == [0,255,0]
     assert data["probes"]["probe-5,5"]["normal_rgb"] == [255,0,0]
     assert data["modes"]["repeat"]["repeat_wall"]["warm_count"] == 1

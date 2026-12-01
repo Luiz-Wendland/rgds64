@@ -73,3 +73,5 @@ The [batched hardware report](https://github.com/Luiz-Wendland/rgds64/issues/2#i
 ### Runtime boundary progress
 
 Implemented reusable OOT interpreter/adapter library, borrowed EGL context ownership, GPU-only default-drawable presentation and readback-free task completion. These are foundations for phase 5, not a playable game. Synthetic borrowed-context/letterbox/ownership tests are added; native CI and hardware verification remain pending. See [native runtime integration](docs/NATIVE-RUNTIME.md) for the remaining ABI, VI, framebuffer and physical presentation gates.
+
+The decal-tolerance candidate implements the donor-inspired bounded depth offset for read-only decals and adds synthetic flat/sloped near-versus-far tests. It remains opt-in under the A/B suite until compared on hardware; no global depth bypass is accepted. Kakariko's fog/blend root cause remains open pending upstream color/reference investigation.
