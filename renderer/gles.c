@@ -37,7 +37,7 @@ struct rg64 {
     EGLSurface surface;
     int owns_egl;
     GLuint program, vao, vbo, white, black;
-    GLuint present_program,present_sampler[2];
+    GLuint present_program,present_sampler[2],present_vao;
     int present_mode;
     uint64_t shader_age;
     MaterialProgram shaders[PROGRAM_CACHE_SIZE];
@@ -352,6 +352,7 @@ void rg64_destroy(rg64 *r) {
             glUseProgram(0);
             glDeleteProgram(r->present_program);
             glDeleteSamplers(2,r->present_sampler);
+            glDeleteVertexArrays(1,&r->present_vao);
             for(unsigned i=0;i<PROGRAM_CACHE_SIZE;++i)if(r->shaders[i].program)glDeleteProgram(r->shaders[i].program);
             glDeleteBuffers(1,&r->vbo);
             glDeleteVertexArrays(1,&r->vao);glDeleteProgram(r->program);
@@ -556,6 +557,7 @@ static int init_present(rg64 *r){
     r->present_program=program;
     use_program(r,program);
     uniform1(r,glGetUniformLocation(program,"image"),0);
+    glGenVertexArrays(1,&r->present_vao);
     glGenSamplers(2,r->present_sampler);
     for(int i=0;i<2;i++){
         glSamplerParameteri(r->present_sampler[i],GL_TEXTURE_MIN_FILTER,i?GL_LINEAR:GL_NEAREST);
@@ -563,7 +565,7 @@ static int init_present(rg64 *r){
         glSamplerParameteri(r->present_sampler[i],GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
         glSamplerParameteri(r->present_sampler[i],GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     }
-    return r->present_sampler[0]&&r->present_sampler[1]&&gl_ok("initialize present shader");
+    return r->present_vao&&r->present_sampler[0]&&r->present_sampler[1]&&gl_ok("initialize present shader");
 }
 int rg64_set_present_mode(rg64 *r,int mode){
     if(!r||(mode!=RG64_PRESENT_BLIT&&mode!=RG64_PRESENT_TEXTURE)||!rg64_flush(r))return 0;
@@ -587,9 +589,11 @@ static int present_texture(rg64 *r,uint32_t src,int x,int y,int w,int h,int line
     use_program(r,r->present_program);
     sample_texture(r,0,src);
     glBindSampler(0,r->present_sampler[linear]);
-    /* Dedicated shader uses gl_VertexID; the existing VAO remains bound.
+    /* Dedicated shader uses gl_VertexID and an empty VAO.
        No vertex upload or mutation of game texture sampling parameters. */
+    glBindVertexArray(r->present_vao);
     glDrawArrays(GL_TRIANGLES,0,3);
+    glBindVertexArray(r->vao);
     glBindSampler(0,0);
     glBindFramebuffer(GL_FRAMEBUFFER,r->active_color?r->target_fbo:0);
     glViewport(0,0,r->width,r->height);

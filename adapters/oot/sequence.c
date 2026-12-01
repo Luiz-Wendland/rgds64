@@ -50,25 +50,36 @@ static int fit(int w,int h,int rect[4]){
 static int draw_scene(rg64 *r,void *memory,const GxState *initial,Scene *s,
                       int resident,uint32_t *id,uint32_t *address,Sample *sample){
     double t=oot_gpu_now_ms();
-    if(!oot_gpu_release_frame(resident))return 0;
+    if(!oot_gpu_release_frame(resident)){
+        fprintf(stderr,"Sequence task: resource reset failed\n");return 0;
+    }
     if(!resident)gx_tex_flush();
-    if(!oot_capture_restore(memory,&s->capture))return 0;
+    if(!oot_capture_restore(memory,&s->capture)){
+        fprintf(stderr,"Sequence task: guest restore failed\n");return 0;
+    }
     gx=*initial;
     gx_ram_end=s->capture.end;
     oot_gpu_reset_cpu_texture_memo();
     gx_cap_load(&s->capture.state);gx_hr_pass_begin();
-    if(!oot_gpu_start(r))return 0;
+    if(!oot_gpu_start(r)){fprintf(stderr,"Sequence task: adapter start failed\n");return 0;}
     if(sample){sample->reset=oot_gpu_now_ms()-t;t=oot_gpu_now_ms();}
-    if(gx_render(s->capture.dl,NULL)!=0||gx.nBad||
-       !oot_gpu_complete_task(id,address))return 0;
+    int rc=gx_render(s->capture.dl,NULL);
+    if(rc||gx.nBad){
+        fprintf(stderr,"Sequence task: interpreter rc=%d bad=%u\n",rc,(unsigned)gx.nBad);return 0;
+    }
+    if(!oot_gpu_complete_task(id,address)){
+        fprintf(stderr,"Sequence task: GPU completion failed\n");return 0;
+    }
     if(sample)sample->submit=oot_gpu_now_ms()-t;
     return 1;
 }
 static int verify_scene(rg64 *r,void *memory,const GxState *initial,Scene *s,
                         int resident,int reference,uint8_t *pixels){
     uint32_t id,address;
-    if(!draw_scene(r,memory,initial,s,resident,&id,&address,NULL)||
-       !rg64_read_rgba(r,pixels,RGBA_BYTES))return 0;
+    if(!draw_scene(r,memory,initial,s,resident,&id,&address,NULL))return 0;
+    if(!rg64_read_rgba(r,pixels,RGBA_BYTES)){
+        fprintf(stderr,"Sequence task: reference RGBA read failed\n");return 0;
+    }
     if(reference){
         memcpy(s->reference,pixels,RGBA_BYTES);s->address=address;
         return 1;
@@ -87,19 +98,23 @@ int oot_sequence_run(rg64 *r,int width,int height,unsigned frames,
     uint8_t *pixels=NULL;
     void *memory=NULL;
     int ok=0,started=0;
-    unsigned completed=0,over_budget=0;
+    const char *stage="arguments";
+    unsigned scene_index=0,completed=0,over_budget=0;
     size_t total_bytes=0;
     if(!r)return 0;
     if(!frames||frames>MAX_FRAMES||!count||count>MAX_CASES||!paths||
        width<=0||height<=0||(platform&&platform->hz>240))goto done;
+    stage="adapter start";
     if(!oot_gpu_start(r))goto done;
-    started=1;
+    started=1;stage="allocate corpus";
     scenes=calloc(count,sizeof *scenes);
     samples=calloc(frames,sizeof *samples);
     values=calloc(frames,sizeof *values);
     pixels=malloc(RGBA_BYTES);
     if(!scenes||!samples||!values||!pixels)goto done;
+    stage="load corpus";
     for(unsigned i=0;i<count;i++){
+        scene_index=i;
         if(!oot_capture_read(paths[i],&scenes[i].capture))goto done;
         total_bytes+=(size_t)scenes[i].capture.count*sizeof(oot_capture_page)+RGBA_BYTES;
         if(total_bytes>128u*1024u*1024u){
@@ -108,6 +123,7 @@ int oot_sequence_run(rg64 *r,int width,int height,unsigned frames,
         scenes[i].reference=malloc(RGBA_BYTES);
         if(!scenes[i].reference)goto done;
     }
+    stage="map guest memory";
     memory=oot_capture_map();if(!memory)goto done;
     gx_ram_end=OOT_CAPTURE_BASE+OOT_CAPTURE_SPAN;
     gx_hr_max=gx_hr_max_opt=320;gx_hr_fixo=1;
@@ -118,10 +134,17 @@ int oot_sequence_run(rg64 *r,int width,int height,unsigned frames,
         count,frames,total_bytes,platform?platform->hz:0u);
     /* Baseline each scene with cold texture/target caches. Re-run mixed
        scenes with retained resources, including changed TMEM and addresses. */
-    for(unsigned i=0;i<count;i++)
+    stage="cold reference";
+    for(unsigned i=0;i<count;i++){
+        scene_index=i;
         if(!verify_scene(r,memory,&initial,&scenes[i],0,1,pixels))goto done;
-    for(unsigned i=0;i<count;i++)
+    }
+    stage="resident warmup";
+    for(unsigned i=0;i<count;i++){
+        scene_index=i;
         if(!verify_scene(r,memory,&initial,&scenes[i],1,0,pixels))goto done;
+    }
+    stage="warmup drain";
     if(!rg64_wait_idle(r))goto done;
     rg64_stats before,after;
     if(!rg64_get_stats(r,&before))goto done;
@@ -130,20 +153,23 @@ int oot_sequence_run(rg64 *r,int width,int height,unsigned frames,
     const unsigned hz=platform?platform->hz:0;
     for(unsigned i=0;i<frames;i++){
         Sample *s=&samples[i];double start=oot_gpu_now_ms(),t;
+        scene_index=i%count;stage="poll window";
         if(platform&&platform->poll){
             int w=width,h=height;
             int result=platform->poll(platform->user,&w,&h);
             if(result<0)goto done;
             if(!result)break;
-            if(w!=width||h!=height){
-                if(!rg64_resize_drawable(r,w,h))goto done;
-                width=w;height=h;
-            }
+            /* SDL KMSDRM may recreate the EGL surface on a swap even
+               when the drawable dimensions have not changed. */
+            stage="refresh drawable";
+            if(!rg64_refresh_drawable(r,&width,&height))goto done;
         }
+        stage="draw measured scene";
         uint32_t id,address;
         Scene *scene=&scenes[i%count];
         if(!draw_scene(r,memory,&initial,scene,1,&id,&address,s)||
            address!=scene->address)goto done;
+        stage="fit presentation region";
         int rect[4],rw=width,rh=height,rx=0,ry=0;
         if(platform&&platform->region[2]){
             rx=platform->region[0];ry=platform->region[1];
@@ -155,10 +181,22 @@ int oot_sequence_run(rg64 *r,int width,int height,unsigned frames,
         }
         if(!fit(rw,rh,rect))goto done;
         rect[0]+=rx;rect[1]+=ry;
-        t=oot_gpu_now_ms();
+        t=oot_gpu_now_ms();stage="present to drawable";
         if(!rg64_present_color(r,id,rect[0],rect[1],rect[2],rect[3],0))goto done;
+        if(platform&&platform->swap){
+            /* The SDL offscreen fallback may read the current framebuffer
+               itself. Always hand it the default framebuffer, not the
+               game's offscreen FBO. */
+            stage="bind default before swap";
+            if(!rg64_bind_target(r,0,0))goto done;
+        }
         s->present=oot_gpu_now_ms()-t;t=oot_gpu_now_ms();
-        if(platform&&platform->swap&&!platform->swap(platform->user))goto done;
+        if(platform&&platform->swap){
+            stage="SDL swap";
+            if(!platform->swap(platform->user))goto done;
+            stage="refresh after swap";
+            if(!rg64_refresh_drawable(r,&width,&height))goto done;
+        }
         s->swap=oot_gpu_now_ms()-t;
         s->total=oot_gpu_now_ms()-start;
         completed++;
@@ -169,18 +207,21 @@ int oot_sequence_run(rg64 *r,int width,int height,unsigned frames,
             else pace(deadline);
         }
     }
-    double enqueue_end=oot_gpu_now_ms();
+    double enqueue_end=oot_gpu_now_ms();stage="final drain";
     if(!rg64_wait_idle(r)||!rg64_get_stats(r,&after))goto done;
     double end=oot_gpu_now_ms();
-    if(after.readbacks!=before.readbacks||after.present_blits-before.present_blits!=completed){
-        fprintf(stderr,"unexpected readback or missing presentation blit\n");goto done;
+    stage="validate counters";
+    if(after.readbacks!=before.readbacks||
+       (after.present_blits-before.present_blits)+(after.present_draws-before.present_draws)!=completed){
+        fprintf(stderr,"unexpected readback or missing presentation\n");goto done;
     }
     printf("Sequence measured: cases=%u frames=%u elapsed_ms=%.3f enqueue_ms=%.3f "
-        "drain_ms=%.3f readbacks=%llu present_blits=%llu shader_hits=%llu shader_misses=%llu "
+        "drain_ms=%.3f readbacks=%llu present_blits=%llu present_draws=%llu shader_hits=%llu shader_misses=%llu "
         "draws=%llu upload_bytes=%llu cpu_texture_decodes=%u deadline_misses=%u\n",
         count,completed,end-begin,enqueue_end-begin,end-enqueue_end,
         (unsigned long long)(after.readbacks-before.readbacks),
         (unsigned long long)(after.present_blits-before.present_blits),
+        (unsigned long long)(after.present_draws-before.present_draws),
         (unsigned long long)(after.shader_hits-before.shader_hits),
         (unsigned long long)(after.shader_misses-before.shader_misses),
         (unsigned long long)(after.draw_calls-before.draw_calls),
@@ -193,11 +234,15 @@ int oot_sequence_run(rg64 *r,int width,int height,unsigned frames,
     }
     /* Verify after draining the measured workload; these readbacks are not
        included above. This samples each scene, not every measured frame. */
-    for(unsigned i=0;i<count;i++)
+    stage="post-run reference";
+    for(unsigned i=0;i<count;i++){
+        scene_index=i;
         if(!verify_scene(r,memory,&initial,&scenes[i],1,0,pixels))goto done;
+    }
     printf("Sequence validation: cases=%u before_after_rgba_match=1 gameplay=0\n",count);
     ok=1;
 done:
+    if(!ok)fprintf(stderr,"Sequence first failure: stage=%s case=%u completed=%u\n",stage,scene_index+1,completed);
     if(started){gx_tex_flush();oot_gpu_stop();}else rg64_destroy(r);
     oot_capture_unmap(memory);
     if(scenes){for(unsigned i=0;i<count;i++){
