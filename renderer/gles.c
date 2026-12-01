@@ -1,4 +1,5 @@
 #include "rgds64.h"
+#include "combiner.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
@@ -6,11 +7,22 @@
 #include <stdlib.h>
 #include <limits.h>
 
+#define PROGRAM_CACHE_SIZE 64
+typedef struct {
+    uint32_t w0,w1,cycles;
+    GLuint program;
+    GLint tex0,tex1,prim,envc,lod,plod,alpha_ref,alpha_mode,coverage_alpha;
+    uint64_t age;
+    unsigned textures;
+} MaterialProgram;
+
 struct rg64 {
     EGLDisplay display;
     EGLContext context;
     EGLSurface surface;
-    GLuint program, vao, vbo, white;
+    GLuint program, vao, vbo, white, black;
+    uint64_t shader_age;
+    MaterialProgram shaders[PROGRAM_CACHE_SIZE];
     GLint sampler;
     int width, height;
     size_t capacity;
@@ -31,10 +43,43 @@ static GLuint shader(GLenum type, const char *source, char *out, size_t n) {
     }
     return s;
 }
+static const char *vertex_source = "#version 300 es\nlayout(location=0) in vec4 p;layout(location=1) in vec2 uv;layout(location=2) in vec4 c;out vec2 t;out vec4 shade;void main(){gl_Position=p;t=uv;shade=c;}\n";
+static MaterialProgram *material_program(rg64 *r,const rg64_material *m){
+    uint32_t w0=m->combine_w0&0xffffffu;
+    MaterialProgram *slot=&r->shaders[0];
+    for(unsigned i=0;i<PROGRAM_CACHE_SIZE;++i){
+        MaterialProgram *p=&r->shaders[i];
+        if(p->program&&p->w0==w0&&p->w1==m->combine_w1&&p->cycles==m->cycles){
+            p->age=++r->shader_age;return p;
+        }
+        if(!p->program||(slot->program&&p->age<slot->age))slot=p;
+    }
+    rg64_combiner c;
+    char fragment[4096],log[1024]="shader compile failed";
+    rg64_decode_combiner(&c,w0,m->combine_w1);
+    if(!rg64_combiner_fragment(&c,m->cycles,fragment,sizeof fragment))return NULL;
+    GLuint v=shader(GL_VERTEX_SHADER,vertex_source,log,sizeof log);
+    if(!v){fprintf(stderr,"rgds64: %s\n",log);return NULL;}
+    GLuint f=shader(GL_FRAGMENT_SHADER,fragment,log,sizeof log);
+    if(!f){fprintf(stderr,"rgds64: %s\n",log);glDeleteShader(v);return NULL;}
+    GLuint program=glCreateProgram();
+    glAttachShader(program,v);glAttachShader(program,f);glLinkProgram(program);
+    glDeleteShader(v);glDeleteShader(f);
+    GLint ok=0;glGetProgramiv(program,GL_LINK_STATUS,&ok);
+    if(!ok){glGetProgramInfoLog(program,sizeof log,NULL,log);fprintf(stderr,"rgds64: %s\n",log);glDeleteProgram(program);return NULL;}
+    if(slot->program)glDeleteProgram(slot->program);
+    *slot=(MaterialProgram){.w0=w0,.w1=m->combine_w1,.cycles=m->cycles,.program=program,
+        .age=++r->shader_age,.textures=rg64_combiner_textures(&c,m->cycles)};
+#define LOC(name) slot->name=glGetUniformLocation(program,#name)
+    LOC(tex0);LOC(tex1);LOC(prim);LOC(envc);LOC(lod);LOC(plod);
+    LOC(alpha_ref);LOC(alpha_mode);LOC(coverage_alpha);
+#undef LOC
+    glUseProgram(program);glUniform1i(slot->tex0,0);glUniform1i(slot->tex1,1);
+    return slot;
+}
 static int init_gl(rg64 *r, char *out, size_t n) {
-    const char *vs = "#version 300 es\nlayout(location=0) in vec4 p;layout(location=1) in vec2 uv;layout(location=2) in vec4 c;out vec2 t;out vec4 shade;void main(){gl_Position=p;t=uv;shade=c;}\n";
     const char *fs = "#version 300 es\nprecision highp float;in vec2 t;in vec4 shade;uniform sampler2D tex;out vec4 frag;void main(){frag=texture(tex,t)*shade;}\n";
-    GLuint v=shader(GL_VERTEX_SHADER,vs,out,n);
+    GLuint v=shader(GL_VERTEX_SHADER,vertex_source,out,n);
     if (!v) return 0;
     GLuint f=shader(GL_FRAGMENT_SHADER,fs,out,n);
     if (!f) {glDeleteShader(v);return 0;}
@@ -54,7 +99,9 @@ static int init_gl(rg64 *r, char *out, size_t n) {
     for (GLuint i=0;i<3;i++) glEnableVertexAttribArray(i);
     const uint8_t white[4]={255,255,255,255};
     r->white=rg64_texture_create(r,1,1,white);
-    return r->white && glGetError()==GL_NO_ERROR;
+    const uint8_t black[4]={0,0,0,0};
+    r->black=rg64_texture_create(r,1,1,black);
+    return r->white && r->black && glGetError()==GL_NO_ERROR;
 }
 rg64 *rg64_create(int w,int h,char *out,size_t n) {
     if(w<=0||h<=0){err(out,n,"invalid dimensions");return NULL;}
@@ -86,7 +133,9 @@ void rg64_destroy(rg64 *r) {
     if(!r)return;
     if(r->display!=EGL_NO_DISPLAY){
         if(r->context!=EGL_NO_CONTEXT&&eglGetCurrentContext()==r->context){
-            glDeleteTextures(1,&r->white);glDeleteBuffers(1,&r->vbo);
+            glDeleteTextures(1,&r->white);glDeleteTextures(1,&r->black);
+            for(unsigned i=0;i<PROGRAM_CACHE_SIZE;++i)if(r->shaders[i].program)glDeleteProgram(r->shaders[i].program);
+            glDeleteBuffers(1,&r->vbo);
             glDeleteVertexArrays(1,&r->vao);glDeleteProgram(r->program);
             eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
         }
@@ -113,18 +162,39 @@ uint32_t rg64_texture_create(rg64 *r,int w,int h,const void *rgba){
     if(glGetError()!=GL_NO_ERROR){glDeleteTextures(1,&t);return 0;}
     return t;
 }
-void rg64_texture_delete(rg64 *r,uint32_t t){if(r&&t&&t!=r->white){GLuint id=t;glDeleteTextures(1,&id);}}
-int rg64_draw(rg64 *r,const rg64_state *s,const rg64_vertex *v,size_t count){
+void rg64_texture_delete(rg64 *r,uint32_t t){if(r&&t&&t!=r->white&&t!=r->black){GLuint id=t;glDeleteTextures(1,&id);}}
+static int draw(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count){
     if(!r||!s||!v||!count||count%3||count>INT_MAX||count>PTRDIFF_MAX/sizeof *v)return 0;
     size_t bytes=count*sizeof *v;
-    glUseProgram(r->program);glBindVertexArray(r->vao);glBindBuffer(GL_ARRAY_BUFFER,r->vbo);
+    if(m){
+        if(m->cycles!=1&&m->cycles!=2)return 0;
+        MaterialProgram *p=material_program(r,m);
+        if(!p)return 0;
+        glUseProgram(p->program);
+        glUniform4i(p->prim,m->primitive[0],m->primitive[1],m->primitive[2],m->primitive[3]);
+        glUniform4i(p->envc,m->environment[0],m->environment[1],m->environment[2],m->environment[3]);
+        glUniform1i(p->lod,m->lod_fraction);glUniform1i(p->plod,m->primitive_lod_fraction);
+        glUniform1i(p->alpha_ref,m->alpha_threshold);glUniform1i(p->alpha_mode,m->alpha_compare);
+        glUniform1i(p->coverage_alpha,m->coverage_times_alpha);
+        if(p->textures&1){glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,s->texture?s->texture:r->black);}
+        if(p->textures&2){glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,m->texture1?m->texture1:r->black);}
+    }else{
+        glUseProgram(r->program);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,s->texture?s->texture:r->white);
+    }
+    glBindVertexArray(r->vao);glBindBuffer(GL_ARRAY_BUFFER,r->vbo);
     if(bytes>r->capacity){glBufferData(GL_ARRAY_BUFFER,(GLsizeiptr)bytes,NULL,GL_STREAM_DRAW);r->capacity=bytes;}
     glBufferSubData(GL_ARRAY_BUFFER,0,(GLsizeiptr)bytes,v);
     if(s->depth_test)glEnable(GL_DEPTH_TEST);else glDisable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);glDepthMask(s->depth_write?GL_TRUE:GL_FALSE);
     if(s->blend){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);}else glDisable(GL_BLEND);
-    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,s->texture?s->texture:r->white);
     glDrawArrays(GL_TRIANGLES,0,(GLsizei)count);return glGetError()==GL_NO_ERROR;
+}
+int rg64_draw(rg64 *r,const rg64_state *s,const rg64_vertex *v,size_t count){
+    return draw(r,s,NULL,v,count);
+}
+int rg64_draw_material(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count){
+    if(!m)return 0;
+    return draw(r,s,m,v,count);
 }
 int rg64_read_rgba(rg64 *r,void *pixels,size_t size){
     if(!r||!pixels||(size_t)r->width>SIZE_MAX/4/(size_t)r->height||size<(size_t)r->width*r->height*4)return 0;

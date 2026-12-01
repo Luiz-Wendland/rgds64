@@ -1,0 +1,69 @@
+#include "rgds64.h"
+#include "combiner.h"
+#include <stdio.h>
+#include <string.h>
+
+typedef struct {uint32_t a,b,c,d,aa,ab,ac,ad;} Cycle;
+static void pack(rg64_material *m,Cycle x,Cycle y){
+    m->combine_w0=(x.a<<20)|(x.c<<15)|(x.aa<<12)|(x.ac<<9)|(y.a<<5)|y.c;
+    m->combine_w1=(x.b<<28)|(y.b<<24)|(y.aa<<21)|(y.ac<<18)|
+        (x.d<<15)|(x.ab<<12)|(x.ad<<9)|(y.d<<6)|(y.ab<<3)|y.ad;
+}
+static int test(rg64 *r,rg64_state *s,rg64_material *m,const uint8_t t0[4],
+                const uint8_t t1[4],const uint8_t expected[4],int rejected){
+    const uint8_t shade[4]={128,128,128,255};
+    const float clear[4]={0,0,0,0};
+    rg64_vertex v[3]={{{-1,-1,0,1},{0,0},{128,128,128,255}},
+                      {{1,-1,0,1},{1,0},{128,128,128,255}},
+                      {{0,1,0,1},{0.5f,1},{128,128,128,255}}};
+    uint8_t cpu[4],pixels[8*8*4];
+    if(!rg64_combiner_eval(m,t0,t1,shade,cpu)||memcmp(cpu,expected,4)){
+        fprintf(stderr,"CPU combiner mismatch\n");return 0;
+    }
+    if(!rg64_begin(r,clear)||!rg64_draw_material(r,s,m,v,3)||!rg64_read_rgba(r,pixels,sizeof pixels)){
+        fprintf(stderr,"draw failed\n");return 0;
+    }
+    const uint8_t black[4]={0};
+    const uint8_t *want=rejected?black:expected,*got=pixels+(4*8+4)*4;
+    if(memcmp(got,want,4)){
+        fprintf(stderr,"GPU mismatch: got %u %u %u %u expected %u %u %u %u\n",
+            got[0],got[1],got[2],got[3],want[0],want[1],want[2],want[3]);return 0;
+    }
+    return 1;
+}
+int main(void){
+    char error[1024];
+    rg64 *r=rg64_create(8,8,error,sizeof error);
+    if(!r){fprintf(stderr,"%s\n",error);return 1;}
+    const uint8_t t0[4]={200,100,50,200},t1[4]={128,128,128,255};
+    uint32_t a=rg64_texture_create(r,1,1,t0),b=rg64_texture_create(r,1,1,t1);
+    int ok=a&&b;
+    rg64_state s={.texture=a};
+    rg64_material m={.cycles=1,.texture1=b};
+    Cycle copy={15,15,31,1,7,7,7,1};
+    pack(&m,copy,copy);
+    ok=ok&&test(r,&s,&m,t0,t1,t0,0);
+    m.alpha_compare=1;m.alpha_threshold=201;
+    ok=ok&&test(r,&s,&m,t0,t1,t0,1);
+    m.alpha_compare=0;m.cycles=2;
+    /* cycle 0 = TEXEL0*SHADE, alpha TEXEL0. Cycle 1 = COMBINED*TEXEL0+ENV.
+       The donor remaps cycle-1 TEXEL0 to tile 1. */
+    Cycle first={1,15,4,7,7,7,7,1},second={0,15,1,5,7,7,7,0};
+    pack(&m,first,second);
+    m.environment[0]=10;m.environment[1]=20;m.environment[2]=30;
+    const uint8_t dual[4]={60,45,43,200};
+    ok=ok&&test(r,&s,&m,t0,t1,dual,0);
+    m.environment[0]=20;
+    const uint8_t changed[4]={70,45,43,200};
+    ok=ok&&test(r,&s,&m,t0,t1,changed,0);
+    /* Negative intermediate: (0-TEXEL0)*SHADE + ENV. */
+    m.cycles=1;
+    Cycle negative={15,1,4,5,7,7,7,6};
+    pack(&m,copy,negative);
+    m.environment[0]=120;m.environment[1]=70;m.environment[2]=25;
+    const uint8_t neg[4]={20,20,0,255};
+    ok=ok&&test(r,&s,&m,t0,t1,neg,0);
+    rg64_texture_delete(r,a);rg64_texture_delete(r,b);rg64_destroy(r);
+    if(ok)puts("N64 selector, dual-cycle remap, alpha threshold, uniform reuse and signed math passed");
+    return ok?0:1;
+}

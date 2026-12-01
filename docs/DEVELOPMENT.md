@@ -17,3 +17,23 @@ Build: `cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir 
 7. Add retained geometry and GPU transforms with correct fallback for vertex modifications, lighting and CPU consumers.
 
 No hardware compatibility, FPS, or complete RDP support has been validated. Keep main stable. No ROM-derived assets or captures in git.
+
+## N64 combiner milestone
+
+`renderer/combiner.c` directly adapts the MIT selector decoder from
+oot-rgds-test at fea05984f4ba56a80c3554409e8fe21583e864d1, port/gfx/gfx_tri.c
+(idx_rgb, idx_a, comb_decode, uses_tex and cc_calc semantics), originally by
+cacuracaptors. See third_party/oot-miyoo-LICENSE.txt.
+
+The GPU generates specialized GLSL for the raw N64 combine words, with
+quantized signed integer arithmetic, one/two-cycle selection, the donor's
+second-cycle texture remapping, primitive/environment/shade/LOD inputs and
+threshold rejection. A 64-entry bounded program cache avoids recompiling on
+ordinary state reuse. The reference C evaluator is for differential tests,
+not the rendering hot path. This reproduces the donor's simplified combiner:
+noise is constant, unsupported selectors resolve to zero, and full RDP
+coverage, blender, dither, texture tile sampling and independent UVs are
+not yet implemented. No claim of hardware or bit-exact RDP performance.
+
+The first offscreen build passed GitHub Actions run 46743814732.
+The new combiner test is pending CI confirmation.

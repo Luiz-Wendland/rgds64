@@ -1,0 +1,232 @@
+/* Selector decoder adapted directly from cacuracaptors' OOT Miyoo renderer,
+ * port/gfx/gfx_tri.c, via oot-rgds-test fea05984f4ba56a80c3554409e8fe21583e864d1.
+ * Copyright (c) 2026 cacuracaptors. MIT; see third_party/oot-miyoo-LICENSE.txt.
+ * GPU code generation and context-independent API are RGDS64 adaptations. */
+#include "combiner.h"
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+static uint8_t idx_rgb(int kind, int sel, int ch) {
+    switch (kind) {
+        case 0: /* a */
+            switch (sel) {
+                case 0: return (uint8_t)(V_COMB + ch);
+                case 1: return (uint8_t)(V_T0 + ch);
+                case 2: return (uint8_t)(V_T1 + ch);
+                case 3: return (uint8_t)(V_PRIM + ch);
+                case 4: return (uint8_t)(V_SHADE + ch);
+                case 5: return (uint8_t)(V_ENV + ch);
+                case 6: return V_ONE;
+                case 7: return V_NOISE;
+                default: return V_ZERO;
+            }
+        case 1: /* b */
+            switch (sel) {
+                case 0: return (uint8_t)(V_COMB + ch);
+                case 1: return (uint8_t)(V_T0 + ch);
+                case 2: return (uint8_t)(V_T1 + ch);
+                case 3: return (uint8_t)(V_PRIM + ch);
+                case 4: return (uint8_t)(V_SHADE + ch);
+                case 5: return (uint8_t)(V_ENV + ch);
+                default: return V_ZERO;
+            }
+        case 2: /* c */
+            switch (sel) {
+                case 0: return (uint8_t)(V_COMB + ch);
+                case 1: return (uint8_t)(V_T0 + ch);
+                case 2: return (uint8_t)(V_T1 + ch);
+                case 3: return (uint8_t)(V_PRIM + ch);
+                case 4: return (uint8_t)(V_SHADE + ch);
+                case 5: return (uint8_t)(V_ENV + ch);
+                case 7: return V_COMB + 3;
+                case 8: return V_T0 + 3;
+                case 9: return V_T1 + 3;
+                case 10: return V_PRIM + 3;
+                case 11: return V_SHADE + 3;
+                case 12: return V_ENV + 3;
+                case 13: return V_LODF;
+                case 14: return V_PLODF;
+                default: return V_ZERO;
+            }
+        default: /* d */
+            switch (sel) {
+                case 0: return (uint8_t)(V_COMB + ch);
+                case 1: return (uint8_t)(V_T0 + ch);
+                case 2: return (uint8_t)(V_T1 + ch);
+                case 3: return (uint8_t)(V_PRIM + ch);
+                case 4: return (uint8_t)(V_SHADE + ch);
+                case 5: return (uint8_t)(V_ENV + ch);
+                case 6: return V_ONE;
+                default: return V_ZERO;
+            }
+    }
+}
+
+static uint8_t idx_a(int kind, int sel) {
+    if (kind == 2) { /* c alfa */
+        switch (sel) {
+            case 0: return V_LODF;
+            case 1: return V_T0 + 3;
+            case 2: return V_T1 + 3;
+            case 3: return V_PRIM + 3;
+            case 4: return V_SHADE + 3;
+            case 5: return V_ENV + 3;
+            case 6: return V_PLODF;
+            default: return V_ZERO;
+        }
+    }
+    switch (sel) {
+        case 0: return V_COMB + 3;
+        case 1: return V_T0 + 3;
+        case 2: return V_T1 + 3;
+        case 3: return V_PRIM + 3;
+        case 4: return V_SHADE + 3;
+        case 5: return V_ENV + 3;
+        case 6: return V_ONE;
+        default: return V_ZERO;
+    }
+}
+
+static int uses_tex(const uint8_t *idx, int n, int lo);
+void rg64_decode_combiner(rg64_combiner *comb, uint32_t w0, uint32_t w1) {
+    int sa[2], sb[2], sc[2], sd[2], aa[2], ab[2], ac[2], ad[2], ch, k;
+    sa[0] = (int)((w0 >> 20) & 15);
+    sc[0] = (int)((w0 >> 15) & 31);
+    aa[0] = (int)((w0 >> 12) & 7);
+    ac[0] = (int)((w0 >> 9) & 7);
+    sb[0] = (int)((w1 >> 28) & 15);
+    sd[0] = (int)((w1 >> 15) & 7);
+    ab[0] = (int)((w1 >> 12) & 7);
+    ad[0] = (int)((w1 >> 9) & 7);
+    sa[1] = (int)((w0 >> 5) & 15);
+    sc[1] = (int)(w0 & 31);
+    sb[1] = (int)((w1 >> 24) & 15);
+    aa[1] = (int)((w1 >> 21) & 7);
+    ac[1] = (int)((w1 >> 18) & 7);
+    sd[1] = (int)((w1 >> 6) & 7);
+    ab[1] = (int)((w1 >> 3) & 7);
+    ad[1] = (int)(w1 & 7);
+    for (k = 0; k < 2; k++) {
+        for (ch = 0; ch < 3; ch++) {
+            comb->cy[k].rgb[ch][0] = idx_rgb(0, sa[k], ch);
+            comb->cy[k].rgb[ch][1] = idx_rgb(1, sb[k], ch);
+            comb->cy[k].rgb[ch][2] = idx_rgb(2, sc[k], ch);
+            comb->cy[k].rgb[ch][3] = idx_rgb(3, sd[k], ch);
+        }
+        comb->cy[k].a[0] = idx_a(0, aa[k]);
+        comb->cy[k].a[1] = idx_a(1, ab[k]);
+        comb->cy[k].a[2] = idx_a(2, ac[k]);
+        comb->cy[k].a[3] = idx_a(3, ad[k]);
+    }
+    for (k = 0; k < 2; k++) {
+        const CombCycle *c = &comb->cy[k];
+        int ch, t;
+        for (t = 0; t < 2; t++) {
+            int u = uses_tex(c->a, 4, t ? V_T1 : V_T0);
+            for (ch = 0; ch < 3; ch++) {
+                u |= uses_tex(c->rgb[ch], 4, t ? V_T1 : V_T0);
+            }
+            comb->useTex[k][t] = u;
+        }
+    }
+}
+
+static int uses_tex(const uint8_t *idx, int n, int lo) {
+    int i;
+    for (i = 0; i < n; i++) {
+        if (idx[i] >= lo && idx[i] < lo + 4) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+
+unsigned rg64_combiner_textures(const rg64_combiner *c, unsigned cycles) {
+    if (cycles == 1) return (unsigned)c->useTex[1][0] | ((unsigned)c->useTex[1][1] << 1);
+    if (cycles == 2) return (unsigned)c->useTex[0][0] |
+        ((unsigned)(c->useTex[0][1] | c->useTex[1][0] | c->useTex[1][1]) << 1);
+    return 0;
+}
+
+/* Same rounding/clamping as Miyoo cc_calc, expressed without implementation-
+ * defined negative signed shifts in the C reference. */
+static int calc(const uint8_t idx[4], const int v[V_N]) {
+    int x = (v[idx[0]] - v[idx[1]]) * v[idx[2]] + 128;
+    int r = (x >= 0 ? x / 256 : -((-x + 255) / 256)) + v[idx[3]];
+    return r < 0 ? 0 : r > 255 ? 255 : r;
+}
+static void evaluate_cycle(const CombCycle *c, const int v[V_N], int result[4]) {
+    for (int ch=0; ch<3; ++ch) result[ch]=calc(c->rgb[ch],v);
+    result[3]=calc(c->a,v);
+}
+int rg64_combiner_eval(const rg64_material *m, const uint8_t t0[4],
+                       const uint8_t t1[4], const uint8_t shade[4], uint8_t out[4]) {
+    if (!m || !shade || !out || (m->cycles!=1 && m->cycles!=2)) return 0;
+    rg64_combiner c;
+    int v[V_N]={0}, result[4];
+    rg64_decode_combiner(&c,m->combine_w0,m->combine_w1);
+    for (int i=0;i<4;++i) {
+        v[V_T0+i]=t0?t0[i]:0; v[V_T1+i]=t1?t1[i]:0;
+        v[V_PRIM+i]=m->primitive[i]; v[V_ENV+i]=m->environment[i]; v[V_SHADE+i]=shade[i];
+    }
+    v[V_LODF]=m->lod_fraction; v[V_PLODF]=m->primitive_lod_fraction;
+    v[V_ONE]=255; v[V_NOISE]=128;
+    if(m->cycles==2){
+        evaluate_cycle(&c.cy[0],v,result);
+        for(int i=0;i<4;++i){v[V_COMB+i]=result[i];v[V_T0+i]=v[V_T1+i];}
+    }
+    evaluate_cycle(&c.cy[1],v,result);
+    for(int i=0;i<4;++i)out[i]=(uint8_t)result[i];
+    return 1;
+}
+
+typedef struct { char *p; size_t left; int ok; } Source;
+static void emit(Source *s, const char *fmt, ...) {
+    if(!s->ok)return;
+    va_list ap;va_start(ap,fmt);
+    int n=vsnprintf(s->p,s->left,fmt,ap);va_end(ap);
+    if(n<0||(size_t)n>=s->left){s->ok=0;return;}
+    s->p+=n;s->left-=(size_t)n;
+}
+static const char *value(unsigned idx, int second) {
+    static const char *const names[V_N]={
+        "comb.r","comb.g","comb.b","comb.a",
+        "t0.r","t0.g","t0.b","t0.a",
+        "t1.r","t1.g","t1.b","t1.a",
+        "prim.r","prim.g","prim.b","prim.a",
+        "sh.r","sh.g","sh.b","sh.a",
+        "envc.r","envc.g","envc.b","envc.a",
+        "lod","plod","255","0","128","0","0","0"
+    };
+    if(second&&idx>=V_T0&&idx<V_T0+4)idx+=4;
+    return idx<V_N?names[idx]:"0";
+}
+static void expression(Source *s,const uint8_t idx[4],int second){
+    emit(s,"cc(%s,%s,%s,%s)",value(idx[0],second),value(idx[1],second),
+         value(idx[2],second),value(idx[3],second));
+}
+static void cycle(Source *s,const CombCycle *c,int second,const char *target){
+    emit(s,"%s=ivec4(",target);
+    for(int i=0;i<3;++i){expression(s,c->rgb[i],second);emit(s,",");}
+    expression(s,c->a,second);emit(s,");\n");
+}
+int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,char *out,size_t n){
+    if(!c||!out||!n||(cycles!=1&&cycles!=2))return 0;
+    Source s={out,n,1};
+    unsigned mask=rg64_combiner_textures(c,cycles);
+    emit(&s,"#version 300 es\nprecision highp float;precision highp int;\n"
+         "in vec2 t;in vec4 shade;out vec4 frag;\n"
+         "uniform sampler2D tex0;uniform sampler2D tex1;\n"
+         "uniform ivec4 prim,envc;uniform int lod,plod,alpha_ref,alpha_mode,coverage_alpha;\n"
+         "int cc(int a,int b,int c,int d){return clamp((((a-b)*c+128)>>8)+d,0,255);}\n"
+         "void main(){ivec4 comb=ivec4(0);ivec4 sh=ivec4(floor(clamp(shade,0.0,1.0)*255.0+0.5));\n");
+    emit(&s,"ivec4 t0=%s;\n",mask&1?"ivec4(floor(texture(tex0,t)*255.0+0.5))":"ivec4(0)");
+    emit(&s,"ivec4 t1=%s;\n",mask&2?"ivec4(floor(texture(tex1,t)*255.0+0.5))":"ivec4(0)");
+    if(cycles==2)cycle(&s,&c->cy[0],0,"comb");
+    cycle(&s,&c->cy[1],cycles==2,"ivec4 result");
+    emit(&s,"if((alpha_mode!=0&&result.a<alpha_ref)||(coverage_alpha!=0&&result.a<32))discard;\n"
+         "frag=vec4(result)/255.0;}\n");
+    return s.ok;
+}
