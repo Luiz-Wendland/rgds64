@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include "rgds64.h"
 #include "combiner.h"
 #include <EGL/egl.h>
@@ -8,6 +9,7 @@
 #include <limits.h>
 #include <string.h>
 #include <math.h>
+#include <time.h>
 
 #define PROGRAM_CACHE_SIZE 64
 typedef struct {
@@ -46,9 +48,29 @@ struct rg64 {
     rg64_material batch_material;
     int batch_has_material;
     rg64_stats stats;
-    int failed;
+    rg64_profile profile;
+    int profiling, failed;
 };
 static int flush_pending(rg64 *r, int reason);
+static uint64_t profile_clock(void){
+    struct timespec ts;
+    if(clock_gettime(CLOCK_MONOTONIC,&ts)!=0)return 0;
+    return (uint64_t)ts.tv_sec*1000000000u+(uint64_t)ts.tv_nsec;
+}
+static uint64_t profile_start(const rg64 *r){return r->profiling?profile_clock():0;}
+static uint64_t profile_elapsed(uint64_t start){
+    if(!start)return 0;
+    uint64_t end=profile_clock();
+    return end>=start?end-start:0;
+}
+int rg64_profile_begin(rg64 *r){
+    if(!r||r->failed||r->batch_count)return 0;
+    memset(&r->profile,0,sizeof r->profile);r->profiling=1;return 1;
+}
+int rg64_get_profile(const rg64 *r,rg64_profile *out){
+    if(!r||!r->profiling||!out)return 0;
+    *out=r->profile;return 1;
+}
 enum { FLUSH_BOUNDARY, FLUSH_STATE, FLUSH_CAPACITY };
 static void err(char *out, size_t n, const char *msg) {
     if (out && n) snprintf(out, n, "%s", msg);
@@ -79,6 +101,8 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m){
         if(!p->program||(slot->program&&p->age<slot->age))slot=p;
     }
     r->stats.shader_misses++;
+    uint64_t started=profile_start(r);
+    if(r->profiling&&slot->program)r->profile.shader_evictions++;
     rg64_combiner c;
     char fragment[8192],log[1024]="shader compile failed";
     rg64_decode_combiner(&c,w0,m->combine_w1);
@@ -106,6 +130,7 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m){
     slot->clipwh[0]=glGetUniformLocation(program,"clipwh0");
     slot->clipwh[1]=glGetUniformLocation(program,"clipwh1");
     glUseProgram(program);glUniform1i(slot->tex0,0);glUniform1i(slot->tex1,1);
+    if(r->profiling){r->profile.shader_builds++;r->profile.shader_build_ns+=profile_elapsed(started);}
     return slot;
 }
 static int init_gl(rg64 *r, char *out, size_t n) {
@@ -202,6 +227,7 @@ int rg64_clear(rg64 *r,unsigned mask,const float rgba[4],float depth){
        ((mask&RG64_CLEAR_DEPTH)&&(!isfinite(depth)||depth<0.f||depth>1.f||
           (r->active_color&&!r->active_depth))))return 0;
     if(!rg64_flush(r))return 0;
+    uint64_t started=profile_start(r);
     GLbitfield bits=0;
     if(mask&RG64_CLEAR_COLOR){
         glClearColor(rgba[0],rgba[1],rgba[2],rgba[3]);bits|=GL_COLOR_BUFFER_BIT;
@@ -209,7 +235,9 @@ int rg64_clear(rg64 *r,unsigned mask,const float rgba[4],float depth){
     if(mask&RG64_CLEAR_DEPTH){
         glDepthMask(GL_TRUE);glClearDepthf(depth);bits|=GL_DEPTH_BUFFER_BIT;
     }
-    glClear(bits);return glGetError()==GL_NO_ERROR;
+    glClear(bits);int ok=glGetError()==GL_NO_ERROR;
+    if(r->profiling)r->profile.clear_ns+=profile_elapsed(started);
+    return ok;
 }
 int rg64_begin(rg64 *r,const float rgba[4]){
     if(!r||!rgba||!rg64_flush(r))return 0;
@@ -237,7 +265,15 @@ static GLuint alloc_texture(rg64 *r,int w,int h,const void *rgba){
 }
 
 uint32_t rg64_texture_create(rg64 *r,int w,int h,const void *rgba){
-    return rgba?alloc_texture(r,w,h,rgba):0;
+    if(!r||!rgba)return 0;
+    uint64_t started=profile_start(r);
+    uint32_t id=alloc_texture(r,w,h,rgba);
+    if(id&&r->profiling){
+        r->profile.texture_creates++;
+        r->profile.texture_bytes+=(uint64_t)w*(uint64_t)h*4u;
+        r->profile.texture_create_ns+=profile_elapsed(started);
+    }
+    return id;
 }
 static Image *find_image(Image *p,uint32_t id){
     for(;p;p=p->next)if(p->id==id)return p;
@@ -249,6 +285,7 @@ int rg64_texture_delete(rg64 *r,uint32_t t){
 }
 static uint32_t add_image(rg64 *r,int w,int h,int depth){
     if(!r||r->failed||w<=0||h<=0)return 0;
+    uint64_t started=profile_start(r);
     Image *p=calloc(1,sizeof *p);if(!p)return 0;
     if(depth){
         glGenRenderbuffers(1,&p->id);glBindRenderbuffer(GL_RENDERBUFFER,p->id);
@@ -258,6 +295,7 @@ static uint32_t add_image(rg64 *r,int w,int h,int depth){
     if(!p->id){free(p);return 0;}
     Image **head=depth?&r->depths:&r->colors;
     p->width=w;p->height=h;p->next=*head;*head=p;
+    if(r->profiling){r->profile.target_allocs++;r->profile.target_alloc_ns+=profile_elapsed(started);}
     return p->id;
 }
 uint32_t rg64_color_create(rg64 *r,int w,int h){return add_image(r,w,h,0);}
@@ -265,9 +303,15 @@ int rg64_color_upload(rg64 *r,uint32_t id,const void *rgba,size_t size){
     Image *p=r?find_image(r->colors,id):NULL;
     if(!p||!rgba||(size_t)p->width>SIZE_MAX/4/(size_t)p->height||
        size<(size_t)p->width*p->height*4||!rg64_flush(r))return 0;
+    uint64_t started=profile_start(r);
     glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,id);
     glTexSubImage2D(GL_TEXTURE_2D,0,0,0,p->width,p->height,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
-    return glGetError()==GL_NO_ERROR;
+    int ok=glGetError()==GL_NO_ERROR;
+    if(ok&&r->profiling){
+        r->profile.color_upload_bytes+=(uint64_t)p->width*(uint64_t)p->height*4u;
+        r->profile.color_upload_ns+=profile_elapsed(started);
+    }
+    return ok;
 }
 uint32_t rg64_depth_create(rg64 *r,int w,int h){return add_image(r,w,h,1);}
 static void attach_target(rg64 *r,uint32_t color,uint32_t depth){
@@ -282,6 +326,7 @@ int rg64_bind_target(rg64 *r,uint32_t color,uint32_t depth){
     Image *d=depth?find_image(r->depths,depth):NULL;
     if((color&&!c)||(depth&&(!d||d->width!=c->width||d->height!=c->height)))return 0;
     if(!rg64_flush(r))return 0;
+    uint64_t started=profile_start(r);
     if(color!=r->active_color||depth!=r->active_depth){
         attach_target(r,color,depth);
         if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE||
@@ -293,7 +338,9 @@ int rg64_bind_target(rg64 *r,uint32_t color,uint32_t depth){
         r->stats.target_switches++;
     }
     glViewport(0,0,r->width,r->height);glDisable(GL_SCISSOR_TEST);glDisable(GL_DITHER);
-    r->scissor_enabled=0;return glGetError()==GL_NO_ERROR;
+    r->scissor_enabled=0;int ok=glGetError()==GL_NO_ERROR;
+    if(r->profiling)r->profile.target_bind_ns+=profile_elapsed(started);
+    return ok;
 }
 static int delete_image(rg64 *r,uint32_t id,int depth){
     if(!r||!id||id==(depth?r->active_depth:r->active_color)||!rg64_flush(r))return 0;
@@ -359,9 +406,10 @@ static int valid_draw(const rg64 *r,const rg64_state *s,const rg64_material *m,c
 static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count){
     if(!valid_draw(r,s,m,v,count))return 0;
     size_t bytes=count*sizeof *v;
+    MaterialProgram *p=m?material_program(r,m):NULL;
+    if(m&&!p)return 0;
+    uint64_t started=profile_start(r);
     if(m){
-        MaterialProgram *p=material_program(r,m);
-        if(!p)return 0;
         glUseProgram(p->program);
         glUniform1i(p->affine_shade,!!s->affine_shade);
         glUniform4i(p->prim,m->primitive[0],m->primitive[1],m->primitive[2],m->primitive[3]);
@@ -385,6 +433,7 @@ static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
     glDrawArrays(GL_TRIANGLES,0,(GLsizei)count);
     if(glGetError()!=GL_NO_ERROR)return 0;
     r->stats.draw_calls++;r->stats.triangles+=count/3;r->stats.upload_bytes+=bytes;
+    if(r->profiling)r->profile.draw_driver_ns+=profile_elapsed(started);
     return 1;
 }
 /* Compare semantic fields, not struct padding. Never reorder primitives. */

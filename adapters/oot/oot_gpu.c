@@ -6,7 +6,11 @@
 
 /* Initial native-resolution replay, not a full RDP emulator. The interpreter
  * keeps its original TMEM and CPU geometry. Only the pixel path is replaced. */
-enum { W=320,H=240,MAX_IMAGES=16,MAX_TEX=128,PROBE_LIMIT=512 };
+enum { W=320,H=240,MAX_IMAGES=16,MAX_TEX=128,PROBE_LIMIT=512,STATE_LIMIT=256 };
+typedef struct {
+    uint32_t geom,omH,omL,comb0,comb1;
+    unsigned kind,depth_test,depth_write,blend,count;
+} ModeCount;
 typedef struct { uintptr_t addr; uint32_t id; int initialized; } Img;
 typedef struct { uint64_t key,age; int w,h; uint32_t id; } Tex;
 static struct {
@@ -20,6 +24,11 @@ static struct {
     int probe_x,probe_y,probe_truncated;
     unsigned probe_events;
     uint32_t output_addr;
+    int profile,inspect,experiment;
+    unsigned experiment_changes,mode_count,mode_overflow;
+    uint64_t texture_hits,texture_evictions,texture_resolves;
+    double resolve_ms;
+    ModeCount modes[STATE_LIMIT];
     uint8_t pixels[W*H*4];
 } a;
 
@@ -127,11 +136,15 @@ static uint32_t texture(const GxTex *t){
     for(unsigned i=0;i<MAX_TEX;++i){
         Tex *e=&a.tex[i];
         if(e->id&&e->key==t->key&&e->w==t->w&&e->h==t->h){
+            if(a.profile)a.texture_hits++;
             e->age=++a.age;return e->id;
         }
         if(!e->id||(slot->id&&e->age<slot->age))slot=e;
     }
-    if(slot->id&&!rg64_texture_delete(a.r,slot->id)){fail("texture eviction");return 0;}
+    if(slot->id){
+        if(!rg64_texture_delete(a.r,slot->id)){fail("texture eviction");return 0;}
+        if(a.profile)a.texture_evictions++;
+    }
     slot->id=0;
     uint32_t id=rg64_texture_create(a.r,t->w,t->h,t->px);
     if(!id){fail("texture upload");return 0;}
@@ -189,7 +202,24 @@ static int probe_end(const Probe *p,const char *kind,const rg64_state *s,float z
         memcmp(p->before,after,4)!=0);
     return 1;
 }
-static int material(rg64_state *s,rg64_material *m,int is_rect,int copy){
+static void count_mode(unsigned kind,const rg64_state *s){
+    if(!a.inspect)return;
+    ModeCount key={.geom=gx.geom,.omH=gx.omH,.omL=gx.omL,.comb0=gx.combW0,
+        .comb1=gx.combW1,.kind=kind,.depth_test=s->depth_test,.depth_write=s->depth_write,
+        .blend=s->blend,.count=1};
+    for(unsigned i=0;i<a.mode_count;i++){
+        ModeCount *p=&a.modes[i];
+        if(p->geom==key.geom&&p->omH==key.omH&&p->omL==key.omL&&
+           p->comb0==key.comb0&&p->comb1==key.comb1&&p->kind==key.kind&&
+           p->depth_test==key.depth_test&&p->depth_write==key.depth_write&&p->blend==key.blend){
+            p->count++;return;
+        }
+    }
+    if(a.mode_count==STATE_LIMIT){a.mode_overflow++;return;}
+    a.modes[a.mode_count++]=key;
+}
+static int material(rg64_state *s,rg64_material *m,int kind,int copy){
+    int is_rect=kind!=0;
     unsigned cyc=(gx.omH>>GX_CYC_SHIFT)&3u;
     if(!copy&&cyc>GX_CYC_2)return fail("unsupported combiner cycle");
     memset(s,0,sizeof *s);memset(m,0,sizeof *m);
@@ -215,7 +245,20 @@ static int material(rg64_state *s,rg64_material *m,int is_rect,int copy){
         m->coverage_times_alpha=0;
     }
     if(!target(s->depth_test||s->depth_write))return 0;
+    /* Preserve target selection and all normal material preparation in A/B
+     * modes; change only the explicitly selected test, never depth writes. */
+    count_mode((unsigned)kind,s);
+    if(!is_rect&&(gx.omL&GX_RM_ZMODE_MASK)==GX_RM_ZMODE_DEC){
+        if(a.experiment==OOT_DIAG_DECAL_NO_DEPTH&&s->depth_test&&!s->depth_write){
+            s->depth_test=0;a.experiment_changes++;
+        }
+        if(a.experiment==OOT_DIAG_DECAL_NO_ALPHA&&(m->alpha_compare||m->coverage_times_alpha)){
+            m->alpha_compare=0;m->coverage_times_alpha=0;a.experiment_changes++;
+        }
+    }
+    double started=a.profile?oot_gpu_now_ms():0;
     gx_tex_resolve();
+    if(a.profile){a.resolve_ms+=oot_gpu_now_ms()-started;a.texture_resolves++;}
     int filter=!copy&&((gx.omH>>12)&3)!=0;
     s->texture=texture(gx.rtex[0]);m->texture1=texture(gx.rtex[1]);
     tile(&m->tile[0],&gx.tile[gx.texTile&7],gx.rtex[0],filter);
@@ -305,6 +348,9 @@ void oot_gpu_fill(uint32_t w0,uint32_t w1){
     }else{
         rg64_state s;rg64_material m;rg64_vertex v[6];const uint8_t col[4]={0,0,0,255};
         if(!material(&s,&m,1,0))return;
+        if(a.experiment==OOT_DIAG_SKIP_BLENDED_FILL&&s.blend){
+            a.experiment_changes++;a.rectangles++;return;
+        }
         if(rect_vertices(v,b,col,0,0,0,0,0,0,0)){
             Probe probe;
             if(!probe_begin(&probe,b[0],b[1],b[2],b[3]))return;
@@ -322,7 +368,7 @@ void oot_gpu_rect(uint32_t w0,uint32_t w1,uint32_t h1,uint32_t h2,int flip){
     if(gx.texTile!=ti){gx.texTile=ti;gx.texDirty=1;}
     rg64_state s;rg64_material m;rg64_vertex v[6];const uint8_t col[4]={255,255,255,255};
     int copy=cyc==GX_CYC_COPY;
-    if(!material(&s,&m,1,copy))return;
+    if(!material(&s,&m,2,copy))return;
     float ds=(float)(int16_t)(h2>>16)/32.f,dt=(float)(int16_t)h2/32.f;
     if(copy)ds*=0.25f;
     float fx=(float)((w1>>12)&4095)*0.25f,fy=(float)(w1&4095)*0.25f;
@@ -351,6 +397,11 @@ int oot_gpu_start(rg64 *r){
 int oot_gpu_set_probe(int x,int y){
     if(!a.r||x<0||y<0||x>=W||y>=H)return 0;
     a.probe_x=x;a.probe_y=y;return 1;
+}
+int oot_gpu_diagnostics(int profile,int inspect,int experiment){
+    if(!a.r||experiment<OOT_DIAG_NORMAL||experiment>OOT_DIAG_SKIP_BLENDED_FILL)return 0;
+    a.profile=!!profile;a.inspect=!!inspect;a.experiment=experiment;
+    return !profile||rg64_profile_begin(a.r);
 }
 int oot_gpu_release_frame(void){
     if(!a.r||a.failed||!rg64_bind_target(a.r,0,0))return fail("reset target");
@@ -395,7 +446,39 @@ int oot_gpu_finish(const char *path,oot_gpu_timing *timing){
     if(!rg64_read_rgba(a.r,a.pixels,sizeof a.pixels))return fail("output read");
     if(timing){timing->readback_ms=oot_gpu_now_ms()-t;t=oot_gpu_now_ms();}
     a.output_addr=(uint32_t)c->addr;
+    if(a.profile){
+        rg64_profile p;
+        if(!rg64_get_profile(a.r,&p))return fail("profile unavailable");
+        printf("Profile host ms: shader_build=%.3f draw_driver=%.3f texture_create=%.3f "
+            "target_alloc=%.3f color_upload=%.3f target_bind=%.3f clear=%.3f tex_resolve=%.3f "
+            "shader_builds=%llu shader_evictions=%llu texture_creates=%llu texture_bytes=%llu "
+            "color_upload_bytes=%llu target_allocs=%llu texture_hits=%llu texture_evictions=%llu "
+            "tex_resolve_calls=%llu\n",
+            p.shader_build_ns/1e6,p.draw_driver_ns/1e6,p.texture_create_ns/1e6,
+            p.target_alloc_ns/1e6,p.color_upload_ns/1e6,p.target_bind_ns/1e6,p.clear_ns/1e6,a.resolve_ms,
+            (unsigned long long)p.shader_builds,(unsigned long long)p.shader_evictions,
+            (unsigned long long)p.texture_creates,(unsigned long long)p.texture_bytes,
+            (unsigned long long)p.color_upload_bytes,(unsigned long long)p.target_allocs,
+            (unsigned long long)a.texture_hits,(unsigned long long)a.texture_evictions,
+            (unsigned long long)a.texture_resolves);
+    }
+    if(a.inspect){
+        printf("Inspect summary: states=%u overflow=%u color_targets=%u depth_targets=%u commands=%u bad=%u\n",
+            a.mode_count,a.mode_overflow,a.nc,a.nd,(unsigned)gx.nCmd,(unsigned)gx.nBad);
+        for(unsigned i=0;i<a.mode_count;i++){
+            const ModeCount *p=&a.modes[i];
+            printf("Inspect state: kind=%u geom=%08x omH=%08x omL=%08x comb=%08x/%08x "
+                "depth_test=%u depth_write=%u blend=%u count=%u\n",
+                p->kind,(unsigned)p->geom,(unsigned)p->omH,(unsigned)p->omL,
+                (unsigned)p->comb0,(unsigned)p->comb1,p->depth_test,p->depth_write,p->blend,p->count);
+        }
+        for(unsigned i=0;i<256;i++)if(gx.opHist[i])
+            printf("Inspect opcode: opcode=%02x count=%u\n",i,(unsigned)gx.opHist[i]);
+    }
+    if(a.experiment)printf("Experiment: id=%d modified_primitives=%u non_reference=1\n",
+        a.experiment,a.experiment_changes);
     printf("Output color target: %08x\n",(unsigned)c->addr);
+    if(timing)t=oot_gpu_now_ms();
     if(path&&!oot_gpu_write_ppm(path))return 0;
     if(timing)timing->write_ms=oot_gpu_now_ms()-t;
     if(a.probe_x>=0)fprintf(stderr,"Probe summary: events=%u truncated=%d output_target=%08x\n",

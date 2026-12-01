@@ -72,7 +72,7 @@ static int parse_probe(const char *s,int *x,int *y){
  * program and buffer caches warm; re-create textures and targets, reset
  * captured RAM and donor state. Never interpret this as gameplay FPS. */
 static int repeat_capture(rg64 *renderer,void *mem,const GxCapState *st,uint32_t dl,
-                          unsigned repeat,const char *output){
+                          unsigned repeat,int profile,const char *output){
     uint8_t *ram=malloc(SPAN),*reference=malloc(FRAME_BYTES);
     if(!ram||!reference){free(ram);free(reference);return 0;}
     memcpy(ram,mem,SPAN);
@@ -93,7 +93,8 @@ static int repeat_capture(rg64 *renderer,void *mem,const GxCapState *st,uint32_t
         if(!oot_gpu_start(renderer)){ok=0;break;}
         double reset_ms=oot_gpu_now_ms()-t;
         rg64_stats before={0},after={0};
-        if(!rg64_get_stats(renderer,&before)){ok=0;break;}
+        if(!rg64_get_stats(renderer,&before)||
+           !oot_gpu_diagnostics(profile,0,OOT_DIAG_NORMAL)){ok=0;break;}
         t=oot_gpu_now_ms();
         ok=gx_render(dl,NULL)==0&&gx.nBad==0;
         double submit_ms=oot_gpu_now_ms()-t;
@@ -130,15 +131,27 @@ int main(int argc,char **argv){
     if(argc==3&&!strcmp(argv[1],"--fixture"))return fixture(argv[2])?0:1;
     int arg=1,px=-1,py=-1,timing=0;
     unsigned repeat=0;
+    int profile=0,inspect=0,experiment=OOT_DIAG_NORMAL;
     if(argc>1&&!strcmp(argv[1],"--probe")){
         if(argc!=5||!parse_probe(argv[2],&px,&py)){fprintf(stderr,"invalid probe: expected X,Y within 320x240\n");return 2;}
         arg=3;
     }else if(argc>1&&!strcmp(argv[1],"--timing")){arg=2;timing=1;}
-    else if(argc>1&&!strcmp(argv[1],"--repeat")){
+    else if(argc>1&&(!strcmp(argv[1],"--repeat")||!strcmp(argv[1],"--profile"))){
         if(argc!=5||!parse_repeat(argv[2],&repeat)){fprintf(stderr,"invalid repeat: expected 2..100\n");return 2;}
+        profile=!strcmp(argv[1],"--profile");arg=3;
+    }else if(argc>1&&!strcmp(argv[1],"--inspect")){
+        inspect=1;arg=2;
+    }else if(argc>1&&!strcmp(argv[1],"--experiment")){
+        if(argc!=5){fprintf(stderr,"experiment requires a name, capture and output\n");return 2;}
+        if(!strcmp(argv[2],"decal-no-depth"))experiment=OOT_DIAG_DECAL_NO_DEPTH;
+        else if(!strcmp(argv[2],"decal-no-alpha"))experiment=OOT_DIAG_DECAL_NO_ALPHA;
+        else if(!strcmp(argv[2],"skip-blended-fill"))experiment=OOT_DIAG_SKIP_BLENDED_FILL;
+        else{fprintf(stderr,"unknown diagnostic experiment\n");return 2;}
         arg=3;
     }
-    if(argc-arg!=2||argv[arg][0]=='-'){fprintf(stderr,"usage: %s [--probe X,Y | --timing | --repeat N] trusted-local.cap output.ppm\n",argv[0]);return 2;}
+    if(argc-arg!=2||argv[arg][0]=='-'){
+        fprintf(stderr,"usage: %s [--probe X,Y | --timing | --repeat N | --profile N | --inspect | --experiment NAME] trusted-local.cap output.ppm\n",argv[0]);return 2;
+    }
     double t=timing?oot_gpu_now_ms():0,load_ms=0,egl_ms=0,setup_ms=0,submit_ms=0;
     /* The capture reader bounds its own allocations and page writes. The
        inherited interpreter is not a sandbox: only run trusted local captures. */
@@ -179,14 +192,16 @@ int main(int argc,char **argv){
     if(repeat){
         /* Register ownership even if snapshot allocation fails. */
         oot_gpu_start(r);
-        ok=repeat_capture(r,mem,&st,dl,repeat,argv[arg+1]);
+        ok=repeat_capture(r,mem,&st,dl,repeat,profile,argv[arg+1]);
         oot_gpu_stop();munmap(mem,SPAN);
         if(!ok)fprintf(stderr,"repeat replay failed; no validated output\n");
         return ok?0:1;
     }
     gx_rdp_init();gx_cap_load(&st);gx_hr_pass_begin();
     oot_gpu_start(r);
-    if(px>=0&&!oot_gpu_set_probe(px,py)){oot_gpu_stop();munmap(mem,SPAN);return 2;}
+    if(!oot_gpu_diagnostics(0,inspect,experiment)||(px>=0&&!oot_gpu_set_probe(px,py))){
+        oot_gpu_stop();munmap(mem,SPAN);return 2;
+    }
     if(timing){setup_ms=oot_gpu_now_ms()-t;t=oot_gpu_now_ms();}
     ok=gx_render(dl,NULL)==0&&gx.nBad==0;
     if(timing)submit_ms=oot_gpu_now_ms()-t;

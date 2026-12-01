@@ -1,4 +1,5 @@
 import os
+import struct
 from pathlib import Path
 import subprocess
 import sys
@@ -61,4 +62,56 @@ with tempfile.TemporaryDirectory() as directory:
     for count in ("0", "1", "101", "2x"):
         assert subprocess.run([sys.argv[1], "--repeat", count, str(cap), str(repeated)],
                               capture_output=True).returncode == 2, count
-    print("synthetic OOTCAP1 replay, pixel probe, cold timing and warm shader replay passed")
+    profiled = Path(directory) / "profiled.ppm"
+    proc = subprocess.run([sys.argv[1], "--profile", "3", str(cap), str(profiled)],
+                          check=True, capture_output=True, text=True)
+    assert profiled.read_bytes() == data, "profile changed output"
+    profiles = [dict(field.split("=") for field in line.split(": ", 1)[1].split())
+                for line in proc.stdout.splitlines() if line.startswith("Profile host ms:")]
+    assert len(profiles) == 3, proc.stdout
+    assert int(profiles[0]["shader_builds"]) > 0, profiles
+    assert all(p["shader_builds"] == "0" for p in profiles[1:]), profiles
+    assert all(int(p["target_allocs"]) >= 1 and int(p["tex_resolve_calls"]) >= 1 for p in profiles), profiles
+    assert all(float(p[key]) >= 0 for p in profiles for key in
+               ("shader_build", "draw_driver", "texture_create", "target_alloc",
+                "color_upload", "target_bind", "clear", "tex_resolve")), profiles
+
+    inspected = Path(directory) / "inspected.ppm"
+    proc = subprocess.run([sys.argv[1], "--inspect", str(cap), str(inspected)],
+                          check=True, capture_output=True, text=True)
+    assert inspected.read_bytes() == data
+    assert "Inspect summary: states=" in proc.stdout and "overflow=0" in proc.stdout
+    assert "Inspect state: kind=0" in proc.stdout and "Inspect opcode: opcode=" in proc.stdout
+
+    for experiment in ("decal-no-depth", "decal-no-alpha", "skip-blended-fill"):
+        changed = Path(directory) / (experiment + ".ppm")
+        proc = subprocess.run([sys.argv[1], "--experiment", experiment, str(cap), str(changed)],
+                              check=True, capture_output=True, text=True)
+        assert changed.read_bytes() == data
+        assert "modified_primitives=0 non_reference=1" in proc.stdout
+
+    # Independent synthetic experiment: insert a blended black fill after the
+    # green triangle. Removing only that fill must recover the original PPM.
+    content = bytearray(cap.read_bytes())
+    state_size = struct.unpack_from("<I", content, 16)[0]
+    dl_offset = 24 + state_size + 4
+    end_offset = dl_offset + 12 * 4
+    assert struct.unpack_from("<I", content, end_offset)[0] == 0xdf000000
+    struct.pack_into("<6I", content, end_offset,
+                     0xef000000, 0x4000, 0xf6000000 | (319 * 4 << 12) | (239 * 4), 0,
+                     0xdf000000, 0)
+    blended_cap = Path(directory) / "blended.cap"
+    blended_cap.write_bytes(content)
+    blended = Path(directory) / "blended.ppm"
+    subprocess.run([sys.argv[1], str(blended_cap), str(blended)], check=True)
+    assert blended.read_bytes() != data
+    assert blended.read_bytes()[len(header) + (120 * 320 + 160) * 3:
+                                len(header) + (120 * 320 + 160) * 3 + 3] == b"\x00\x00\x00"
+    skipped = Path(directory) / "skipped.ppm"
+    proc = subprocess.run([sys.argv[1], "--experiment", "skip-blended-fill", str(blended_cap), str(skipped)],
+                          check=True, capture_output=True, text=True)
+    assert skipped.read_bytes() == data, "skip-blended-fill changed unrelated output"
+    assert "modified_primitives=1 non_reference=1" in proc.stdout
+    assert subprocess.run([sys.argv[1], "--experiment", "unknown", str(cap), str(skipped)],
+                          capture_output=True).returncode == 2
+    print("synthetic OOTCAP1 replay, profiling, inspection and controlled experiments passed")

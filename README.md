@@ -27,6 +27,7 @@ Ocarina of Time is the first validation workload. The target is 320x240 at 60 pr
 - [Architecture](docs/ARCHITECTURE.md) — component boundaries and performance rules.
 - [Development](docs/DEVELOPMENT.md) — build instructions, implementation details and limitations.
 - [OOT replay validation](docs/OOT-REPLAY.md) — private corpus comparison with existing software and GPU binaries.
+- [Batched diagnostic suite](docs/DIAGNOSTIC-SUITE.md) — one device session for correctness, profiling, probes, controlled experiments and system telemetry.
 - [Contributing](CONTRIBUTING.md) — workflow, tests and provenance.
 
 ## References

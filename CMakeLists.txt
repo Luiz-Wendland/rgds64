@@ -92,4 +92,9 @@ if(RG64_OOT_SOURCE)
     add_test(NAME ootcap1-replay COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/adapters/oot/test_replay.py" $<TARGET_FILE:rgds64-oot-replay>)
     set_tests_properties(ootcap1-replay PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
+    add_test(NAME oot-diagnostic-suite COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/diagnostic-suite.py" $<TARGET_FILE:rgds64-oot-replay>)
+    set_tests_properties(oot-diagnostic-suite PROPERTIES
+        ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1"
+        TIMEOUT 120)
 endif()

@@ -81,6 +81,19 @@ int rg64_submit_material(rg64 *r, const rg64_state *state, const rg64_material *
                          const rg64_vertex *vertices, size_t count);
 int rg64_flush(rg64 *r);
 int rg64_get_stats(const rg64 *r, rg64_stats *out);
+
+/* Opt-in host wall-time profiling. Reset between completed frames.
+ * These are timings of GL calls and CPU work, not GPU timer queries.
+ * Categories exclude explicit preceding batch flushes; driver work can
+ * be deferred to other calls. Disabled by default. */
+typedef struct {
+    uint64_t shader_build_ns, draw_driver_ns, texture_create_ns;
+    uint64_t target_alloc_ns, color_upload_ns, target_bind_ns, clear_ns;
+    uint64_t shader_builds, shader_evictions, texture_creates, texture_bytes;
+    uint64_t target_allocs, color_upload_bytes;
+} rg64_profile;
+int rg64_profile_begin(rg64 *r);
+int rg64_get_profile(const rg64 *r, rg64_profile *out);
 /* Scissor in top-left pixel coordinates of the current target. Zero-sized
  * rectangles reject all fragments. Begin resets scissor to full target. */
 int rg64_scissor(rg64 *r, int x, int y, int width, int height);
