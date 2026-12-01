@@ -19,6 +19,7 @@ static struct {
     uint64_t age,triangles,rectangles,uploads;
     int probe_x,probe_y,probe_truncated;
     unsigned probe_events;
+    uint32_t output_addr;
     uint8_t pixels[W*H*4];
 } a;
 
@@ -351,6 +352,33 @@ int oot_gpu_set_probe(int x,int y){
     if(!a.r||x<0||y<0||x>=W||y>=H)return 0;
     a.probe_x=x;a.probe_y=y;return 1;
 }
+int oot_gpu_release_frame(void){
+    if(!a.r||a.failed||!rg64_bind_target(a.r,0,0))return fail("reset target");
+    for(unsigned i=0;i<MAX_TEX;++i)
+        if(a.tex[i].id&&!rg64_texture_delete(a.r,a.tex[i].id))return fail("reset texture");
+    for(unsigned i=0;i<a.nc;++i)
+        if(!rg64_color_delete(a.r,a.color[i].id))return fail("reset color");
+    for(unsigned i=0;i<a.nd;++i)
+        if(!rg64_depth_delete(a.r,a.depth[i].id))return fail("reset depth");
+    if(a.scratch&&!rg64_color_delete(a.r,a.scratch))return fail("reset scratch");
+    rg64 *r=a.r;
+    memset(&a,0,sizeof a);a.r=r;a.sc[0]=-1;a.probe_x=-1;
+    return 1;
+}
+const uint8_t *oot_gpu_frame(size_t *size,uint32_t *target){
+    if(a.failed||!a.output_addr||!size||!target)return NULL;
+    *size=sizeof a.pixels;*target=a.output_addr;return a.pixels;
+}
+int oot_gpu_write_ppm(const char *path){
+    if(a.failed||!a.output_addr||!path)return fail("no completed image");
+    FILE *f=fopen(path,"wb");
+    if(!f)return fail("open PPM");
+    if(fprintf(f,"P6\n%d %d\n255\n",W,H)<0){fclose(f);return fail("write PPM header");}
+    for(int y=H-1;y>=0;--y)for(int x=0;x<W;++x)
+        if(fwrite(a.pixels+4*(y*W+x),1,3,f)!=3){fclose(f);return fail("write PPM");}
+    if(fclose(f)!=0)return fail("close PPM");
+    return 1;
+}
 int oot_gpu_finish(const char *path,oot_gpu_timing *timing){
     double t=timing?oot_gpu_now_ms():0;
     if(a.failed||!a.nc||!rg64_flush(a.r))return fail("no completed color image");
@@ -366,15 +394,9 @@ int oot_gpu_finish(const char *path,oot_gpu_timing *timing){
     }
     if(!rg64_read_rgba(a.r,a.pixels,sizeof a.pixels))return fail("output read");
     if(timing){timing->readback_ms=oot_gpu_now_ms()-t;t=oot_gpu_now_ms();}
+    a.output_addr=(uint32_t)c->addr;
     printf("Output color target: %08x\n",(unsigned)c->addr);
-    FILE *f=path?fopen(path,"wb"):NULL;
-    if(path&&!f)return fail("open PPM");
-    if(f){
-        fprintf(f,"P6\n%d %d\n255\n",W,H);
-        for(int y=H-1;y>=0;--y)for(int x=0;x<W;++x)
-            if(fwrite(a.pixels+4*(y*W+x),1,3,f)!=3){fclose(f);return fail("write PPM");}
-        if(fclose(f)!=0)return fail("close PPM");
-    }
+    if(path&&!oot_gpu_write_ppm(path))return 0;
     if(timing)timing->write_ms=oot_gpu_now_ms()-t;
     if(a.probe_x>=0)fprintf(stderr,"Probe summary: events=%u truncated=%d output_target=%08x\n",
         a.probe_events,a.probe_truncated,(unsigned)c->addr);

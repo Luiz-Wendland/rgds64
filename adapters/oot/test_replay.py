@@ -40,4 +40,25 @@ with tempfile.TemporaryDirectory() as directory:
     assert set(fields) == {"capture_load", "egl_create", "setup", "interpret_submit",
                            "flush_target", "gpu_wait", "readback", "ppm_write"}, fields
     assert all(float(value) >= 0 for value in fields.values()), fields
-    print("synthetic OOTCAP1 display-list replay, pixel probe and cold timing passed")
+    repeated = Path(directory) / "repeated.ppm"
+    proc = subprocess.run([sys.argv[1], "--repeat", "4", str(cap), str(repeated)],
+                          check=True, capture_output=True, text=True)
+    assert repeated.read_bytes() == data, "repeated replay changed output"
+    samples = [dict(field.split("=") for field in line.split(": ", 1)[1].split())
+               for line in proc.stdout.splitlines() if line.startswith("Repeat wall ms:")]
+    assert len(samples) == 4, proc.stdout
+    assert int(samples[0]["shader_misses"]) > 0, samples
+    for i, sample in enumerate(samples):
+        assert sample["iteration"] == str(i + 1), sample
+        assert sample["phase"] == ("warm" if i else "cold"), sample
+        assert sample["rgba_match"] == "1" and sample["readbacks"] == "1", sample
+        assert sample["draws"] == samples[0]["draws"], sample
+        assert sample["upload_bytes"] == samples[0]["upload_bytes"], sample
+        if i:
+            assert sample["shader_misses"] == "0" and int(sample["shader_hits"]) > 0, sample
+        assert all(float(sample[key]) >= 0 for key in
+                   ("reset", "interpret_submit", "flush_target", "gpu_wait", "readback")), sample
+    for count in ("0", "1", "101", "2x"):
+        assert subprocess.run([sys.argv[1], "--repeat", count, str(cap), str(repeated)],
+                              capture_output=True).returncode == 2, count
+    print("synthetic OOTCAP1 replay, pixel probe, cold timing and warm shader replay passed")

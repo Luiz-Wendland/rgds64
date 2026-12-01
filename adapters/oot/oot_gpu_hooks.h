@@ -12,6 +12,12 @@ typedef struct {
 double oot_gpu_now_ms(void);
 int oot_gpu_set_probe(int x,int y);
 int oot_gpu_finish(const char *ppm_path,oot_gpu_timing *timing);
+/* Replay-only lifecycle: release all per-capture resources, keep EGL and
+ * compiled programs. The next capture must call oot_gpu_start again. */
+int oot_gpu_release_frame(void);
+/* Valid only after successful finish and until the next capture starts. */
+const uint8_t *oot_gpu_frame(size_t *size,uint32_t *target);
+int oot_gpu_write_ppm(const char *path);
 void oot_gpu_stop(void);
 void oot_gpu_tri(const GxVtx *a,const GxVtx *b,const GxVtx *c);
 void oot_gpu_fill(uint32_t w0,uint32_t w1);
