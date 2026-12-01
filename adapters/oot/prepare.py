@@ -30,6 +30,19 @@ for name, replacements in hooks.items():
         if code.count(anchor) != 1:
             raise SystemExit(f"unsupported donor revision: {name}: {anchor}")
         code = code.replace(anchor, anchor + "\n    " + body)
+    if name == "gfx_rdp.c":
+        # A restored tmemGen can equal a prior task's generation even when
+        # its TMEM content differs. Drop only the fast per-tile memo, not
+        # the donor's content-keyed cache or its valid hash hints.
+        if code.count("} g_memo[8];") != 1:
+            raise SystemExit("unsupported donor texture memo")
+        code += """
+void oot_gpu_reset_cpu_texture_memo(void) {
+    memset(g_memo, 0, sizeof g_memo);
+    gx.rtex[0] = gx.rtex[1] = NULL;
+    gx.texDirty = 1;
+}
+"""
     (out / name).write_text(code, encoding="utf-8")
 # The original gx_render initializes RDP on first call, AFTER the replay has
 # restored capture state. Initialize explicitly before gx_cap_load instead.

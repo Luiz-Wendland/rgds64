@@ -19,6 +19,8 @@ The new modes are pending native and hardware validation; the previous
 | --timing | Cold EGL setup, interpretation/submission, final flush, remaining GL wait, readback and output writing |
 | --repeat N | Persistent EGL/program/vertex-buffer context with restored capture RAM, interpreter state and re-created GPU texture/target resources; per-iteration cache and wall-time counters |
 | --profile N | Same repeat workload, plus opt-in host wall time for shader generation/compile/link, GL draw work, texture resolution/creation, target allocation/binding, color uploads and clears; shader/texture cache counters and byte counts |
+| --resident N | Same restored capture, but retains CPU decoded textures, GPU textures and target storage across repetitions |
+| --resident-profile N | Resident replay with category timers and cache counters; includes per-iteration CPU texture decode count/time |
 | --inspect | Bounded histogram of raw N64 geometry, other-mode and combiner state, mapped GL depth/blend state, primitive kind, display-list opcodes and target counts |
 | --probe X,Y | Top-left pixel history with candidate draw state and RGBA before/after; up to 512 events per invocation |
 | --experiment decal-no-depth | Disable depth testing only for decal triangles whose depth writes are disabled; preserve target selection |
@@ -38,8 +40,7 @@ Host profiles are not GPU timer queries. They include CPU/driver work and
 possible implicit waits. Categories exclude preceding explicit batch flushes
 where measured separately; uninstrumented work remains. Shader compilation
 can also be deferred by the driver. Do not sum these measurements as if
-they were independent GPU stages. Repeat's warm samples retain programs,
-not decoded textures or render targets. Neither cold nor warm replay timing
+they were independent GPU stages. Legacy repeat's warm samples retain programs, not decoded textures or render targets. Resident replay retains those allocations too; it invalidates donor tile-generation memoization when restoring TMEM, and reuploads initial color and initializes depth on first target use. This deliberately does not preserve logical framebuffer contents between captured tasks. All modes validate identical RGBA and output identity. The resident modes provide the implementation's resource-reuse control, not continuous gameplay. Neither cold nor warm replay timing
 can be converted into gameplay FPS. Probe and profile overhead is isolated
 from ordinary repeat measurements by separate invocations.
 
@@ -164,3 +165,7 @@ evidence in issue #2.
 Future batches should group related instrumentation and tests before
 dispatching the deployment build. Keep the ordinary renderer path intact
 until evidence justifies a change.
+
+## Resource-resident optimization gate
+
+The hardware batch at 384f4c6 reported 47–74 ms warm submission while re-creating 79–127 textures per pass, with zero warm shader misses. The resource-lifetime implementation keeps the legacy repeat as a control and adds resident/resident-profile to the same collector. Compare per-iteration decode counts, allocation counts, texture bytes and total host times, not just shader cache hits. A steady capture that fits the cache should show no new decoded textures or GPU texture/target allocations after warmup. Cache identity follows the pinned donor's content-keyed TMEM/palette decoder; the generated donor hook invalidates transient per-tile memoization on state restore. This is tested with a ROM-free fixture before hardware validation.

@@ -68,11 +68,12 @@ static int parse_probe(const char *s,int *x,int *y){
     if(end==ys||*end||py<0||py>=240)return 0;
     *x=(int)px;*y=(int)py;return 1;
 }
-/* Repeat one capture in a single EGL context. Keep only renderer/driver
- * program and buffer caches warm; re-create textures and targets, reset
- * captured RAM and donor state. Never interpret this as gameplay FPS. */
+/* Repeat one capture in a single EGL context. The legacy repeat keeps
+ * programs only; resident also keeps CPU/GPU texture caches and target
+ * storage. Both restore captured RAM and logical framebuffer state.
+ * Neither workload represents gameplay FPS. */
 static int repeat_capture(rg64 *renderer,void *mem,const GxCapState *st,uint32_t dl,
-                          unsigned repeat,int profile,const char *output){
+                          unsigned repeat,int profile,int resident,const char *output){
     uint8_t *ram=malloc(SPAN),*reference=malloc(FRAME_BYTES);
     if(!ram||!reference){free(ram);free(reference);return 0;}
     memcpy(ram,mem,SPAN);
@@ -84,10 +85,11 @@ static int repeat_capture(rg64 *renderer,void *mem,const GxCapState *st,uint32_t
     for(unsigned i=0;i<repeat&&ok;++i){
         double t=oot_gpu_now_ms();
         if(i){
-            if(!oot_gpu_release_frame()){ok=0;break;}
-            gx_tex_flush();
+            if(!oot_gpu_release_frame(resident)){ok=0;break;}
+            if(!resident)gx_tex_flush();
             memcpy(mem,ram,SPAN);
             gx=initial;
+            if(resident)oot_gpu_reset_cpu_texture_memo();
         }
         gx_cap_load(st);gx_hr_pass_begin();
         if(!oot_gpu_start(renderer)){ok=0;break;}
@@ -95,6 +97,8 @@ static int repeat_capture(rg64 *renderer,void *mem,const GxCapState *st,uint32_t
         rg64_stats before={0},after={0};
         if(!rg64_get_stats(renderer,&before)||
            !oot_gpu_diagnostics(profile,0,OOT_DIAG_NORMAL)){ok=0;break;}
+        unsigned decodes_before=gx_stN[0];
+        uint64_t decode_ns_before=gx_stNs[0];
         t=oot_gpu_now_ms();
         ok=gx_render(dl,NULL)==0&&gx.nBad==0;
         double submit_ms=oot_gpu_now_ms()-t;
@@ -110,13 +114,15 @@ static int repeat_capture(rg64 *renderer,void *mem,const GxCapState *st,uint32_t
         }
         printf("Repeat wall ms: iteration=%u phase=%s reset=%.3f interpret_submit=%.3f "
             "flush_target=%.3f gpu_wait=%.3f readback=%.3f shader_hits=%llu shader_misses=%llu "
-            "draws=%llu upload_bytes=%llu readbacks=%llu rgba_match=1\n",
+            "draws=%llu upload_bytes=%llu readbacks=%llu rgba_match=1 "
+            "resident=%d cpu_texture_decodes=%u cpu_texture_decode_ms=%.3f\n",
             i+1,i?"warm":"cold",reset_ms,submit_ms,stages.flush_ms,stages.wait_ms,stages.readback_ms,
             (unsigned long long)(after.shader_hits-before.shader_hits),
             (unsigned long long)(after.shader_misses-before.shader_misses),
             (unsigned long long)(after.draw_calls-before.draw_calls),
             (unsigned long long)(after.upload_bytes-before.upload_bytes),
-            (unsigned long long)(after.readbacks-before.readbacks));
+            (unsigned long long)(after.readbacks-before.readbacks),resident,
+            gx_stN[0]-decodes_before,(gx_stNs[0]-decode_ns_before)/1e6);
     }
     if(ok)ok=oot_gpu_write_ppm(output);
     free(reference);free(ram);
@@ -131,14 +137,16 @@ int main(int argc,char **argv){
     if(argc==3&&!strcmp(argv[1],"--fixture"))return fixture(argv[2])?0:1;
     int arg=1,px=-1,py=-1,timing=0;
     unsigned repeat=0;
-    int profile=0,inspect=0,experiment=OOT_DIAG_NORMAL;
+    int profile=0,resident=0,inspect=0,experiment=OOT_DIAG_NORMAL;
     if(argc>1&&!strcmp(argv[1],"--probe")){
         if(argc!=5||!parse_probe(argv[2],&px,&py)){fprintf(stderr,"invalid probe: expected X,Y within 320x240\n");return 2;}
         arg=3;
     }else if(argc>1&&!strcmp(argv[1],"--timing")){arg=2;timing=1;}
-    else if(argc>1&&(!strcmp(argv[1],"--repeat")||!strcmp(argv[1],"--profile"))){
+    else if(argc>1&&(!strcmp(argv[1],"--repeat")||!strcmp(argv[1],"--profile")||
+                     !strcmp(argv[1],"--resident")||!strcmp(argv[1],"--resident-profile"))){
         if(argc!=5||!parse_repeat(argv[2],&repeat)){fprintf(stderr,"invalid repeat: expected 2..100\n");return 2;}
-        profile=!strcmp(argv[1],"--profile");arg=3;
+        resident=!strcmp(argv[1],"--resident")||!strcmp(argv[1],"--resident-profile");
+        profile=!strcmp(argv[1],"--profile")||!strcmp(argv[1],"--resident-profile");arg=3;
     }else if(argc>1&&!strcmp(argv[1],"--inspect")){
         inspect=1;arg=2;
     }else if(argc>1&&!strcmp(argv[1],"--experiment")){
@@ -150,7 +158,7 @@ int main(int argc,char **argv){
         arg=3;
     }
     if(argc-arg!=2||argv[arg][0]=='-'){
-        fprintf(stderr,"usage: %s [--probe X,Y | --timing | --repeat N | --profile N | --inspect | --experiment NAME] trusted-local.cap output.ppm\n",argv[0]);return 2;
+        fprintf(stderr,"usage: %s [--probe X,Y | --timing | --repeat N | --profile N | --resident N | --resident-profile N | --inspect | --experiment NAME] trusted-local.cap output.ppm\n",argv[0]);return 2;
     }
     double t=timing?oot_gpu_now_ms():0,load_ms=0,egl_ms=0,setup_ms=0,submit_ms=0;
     /* The capture reader bounds its own allocations and page writes. The
@@ -192,7 +200,7 @@ int main(int argc,char **argv){
     if(repeat){
         /* Register ownership even if snapshot allocation fails. */
         oot_gpu_start(r);
-        ok=repeat_capture(r,mem,&st,dl,repeat,profile,argv[arg+1]);
+        ok=repeat_capture(r,mem,&st,dl,repeat,profile,resident,argv[arg+1]);
         oot_gpu_stop();munmap(mem,SPAN);
         if(!ok)fprintf(stderr,"repeat replay failed; no validated output\n");
         return ok?0:1;

@@ -17,7 +17,7 @@ import sys
 SIZE = (320, 240)
 HEADER = b"P6\n320 240\n255\n"
 EXPERIMENTS = ("decal-no-depth", "decal-no-alpha", "skip-blended-fill")
-REQUIRED = {"normal", "timing", "repeat", "profile", "inspect",
+REQUIRED = {"normal", "timing", "repeat", "profile", "resident", "resident-profile", "inspect",
             *("experiment-" + name for name in EXPERIMENTS)}
 KEY_VALUE = re.compile(r"([A-Za-z_][A-Za-z_0-9]*)=([^\s]+)")
 
@@ -93,7 +93,8 @@ def warm_summary(rows):
            r.get("rgba_match") != "1" for i, r in enumerate(rows)):
         raise ValueError("invalid repeat sample sequence")
     keys = ("reset", "interpret_submit", "flush_target", "gpu_wait", "readback",
-            "shader_hits", "shader_misses", "draws", "upload_bytes", "readbacks")
+            "shader_hits", "shader_misses", "draws", "upload_bytes", "readbacks",
+            "cpu_texture_decodes", "cpu_texture_decode_ms")
     cold = {k: float(rows[0][k]) for k in keys}
     warm = {k: [float(row[k]) for row in rows[1:]] for k in keys}
     if any(not math.isfinite(v) or v < 0 for v in cold.values()) or any(
@@ -188,10 +189,13 @@ def inspect_case(case, references, previous):
                 if len(values) != 1:
                     raise ValueError("missing cold timing")
                 result["cold_wall_ms"] = converted(values[0])
-            elif mode in ("repeat", "profile"):
+            elif mode in ("repeat", "profile", "resident", "resident-profile"):
                 repeated = fields(log, "Repeat wall ms:")
                 result["repeat_wall"] = warm_summary(repeated)
-                if mode == "profile":
+                expected_resident = "1" if mode.startswith("resident") else "0"
+                if any(row.get("resident") != expected_resident for row in repeated):
+                    raise ValueError("wrong resource lifetime mode")
+                if mode in ("profile", "resident-profile"):
                     profiled = fields(log, "Profile host ms:")
                     if len(profiled) != len(repeated):
                         raise ValueError("profile and repeat count differ")
@@ -251,13 +255,13 @@ def main():
               "cases": [inspect_case(p, args.references, args.previous) for p in cases]}
     output = args.out or args.corpus / "diagnostics-summary.json"
     output.write_text(json.dumps(report, indent=2) + "\n")
-    print("Case | cold submit ms | warm submit median ms | warm shader misses | errors")
+    print("Case | cold submit ms | warm (programs only) ms | warm (resident) ms | errors")
     for record in report["cases"]:
         data = record["modes"].get("repeat", {}).get("repeat_wall", {})
         cold = data.get("cold", {}).get("interpret_submit")
         warm = data.get("warm_median", {}).get("interpret_submit")
-        misses = data.get("warm_median", {}).get("shader_misses")
-        values = ["-" if value is None else f"{value:.2f}" for value in (cold, warm, misses)]
+        resident = record["modes"].get("resident", {}).get("repeat_wall", {}).get("warm_median", {}).get("interpret_submit")
+        values = ["-" if value is None else f"{value:.2f}" for value in (cold, warm, resident)]
         print(f"{record['case']} | {' | '.join(values)} | {len(record['errors'])}")
     print(f"Private report: {output}")
     return int(any(record["errors"] for record in report["cases"]))

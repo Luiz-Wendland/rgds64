@@ -13,14 +13,20 @@ typedef struct {
 } ModeCount;
 typedef struct { uintptr_t addr; uint32_t id; int initialized; } Img;
 typedef struct { uint64_t key,age; int w,h; uint32_t id; } Tex;
+/* Storage belongs to one renderer context. Logical N64 address mappings
+ * belong to a task; storage slots have no persistent address identity. */
+static struct {
+    Tex tex[MAX_TEX];
+    uint64_t age;
+    uint32_t color[MAX_IMAGES],depth[MAX_IMAGES],scratch;
+} resources;
 static struct {
     rg64 *r;
     Img color[MAX_IMAGES],depth[MAX_IMAGES];
-    Tex tex[MAX_TEX];
     unsigned nc,nd;
-    uint32_t bound_c,bound_d,scratch;
+    uint32_t bound_c,bound_d;
     int sc[4],failed,approx_blend,approx_depth,approx_fog,approx_alpha;
-    uint64_t age,triangles,rectangles,uploads;
+    uint64_t triangles,rectangles,uploads;
     int probe_x,probe_y,probe_truncated;
     unsigned probe_events;
     uint32_t output_addr;
@@ -63,8 +69,13 @@ static Img *image(uintptr_t addr,int depth){
         fail("color/depth alias outside explicit depth clear");return NULL;
     }
     if(*n==MAX_IMAGES){fail("image registry exhausted");return NULL;}
-    uint32_t id=depth?rg64_depth_create(a.r,W,H):rg64_color_create(a.r,W,H);
-    if(!id){fail("GPU image allocation");return NULL;}
+    uint32_t *pool=depth?resources.depth:resources.color;
+    uint32_t id=pool[*n];
+    if(!id){
+        id=depth?rg64_depth_create(a.r,W,H):rg64_color_create(a.r,W,H);
+        if(!id){fail("GPU image allocation");return NULL;}
+        pool[*n]=id;
+    }
     Img *im=&list[(*n)++];*im=(Img){addr,id,0};
     if(!depth){
         const uint8_t *src=(const uint8_t *)addr;
@@ -100,8 +111,8 @@ static int current_scissor(void){
     return scissor(gx.scissorX0,gx.scissorY0,gx.scissorX1,gx.scissorY1);
 }
 static int clear_depth(Img *d,float z,int x0,int y0,int x1,int y1){
-    if(!a.scratch)a.scratch=rg64_color_create(a.r,W,H);
-    if(!a.scratch||!bind(a.scratch,d->id)||!scissor(x0,y0,x1,y1)||
+    if(!resources.scratch)resources.scratch=rg64_color_create(a.r,W,H);
+    if(!resources.scratch||!bind(resources.scratch,d->id)||!scissor(x0,y0,x1,y1)||
        !rg64_clear(a.r,RG64_CLEAR_DEPTH,NULL,z))return fail("depth clear");
     return 1;
 }
@@ -132,12 +143,12 @@ static int target(int use_depth){
 static uint32_t texture(const GxTex *t){
     if(!t||!t->px)return 0;
     if(t->w<=0||t->h<=0||t->w>4096||t->h>4096){fail("texture dimensions");return 0;}
-    Tex *slot=&a.tex[0];
+    Tex *slot=&resources.tex[0];
     for(unsigned i=0;i<MAX_TEX;++i){
-        Tex *e=&a.tex[i];
+        Tex *e=&resources.tex[i];
         if(e->id&&e->key==t->key&&e->w==t->w&&e->h==t->h){
             if(a.profile)a.texture_hits++;
-            e->age=++a.age;return e->id;
+            e->age=++resources.age;return e->id;
         }
         if(!e->id||(slot->id&&e->age<slot->age))slot=e;
     }
@@ -148,7 +159,7 @@ static uint32_t texture(const GxTex *t){
     slot->id=0;
     uint32_t id=rg64_texture_create(a.r,t->w,t->h,t->px);
     if(!id){fail("texture upload");return 0;}
-    *slot=(Tex){t->key,++a.age,t->w,t->h,id};a.uploads++;
+    *slot=(Tex){t->key,++resources.age,t->w,t->h,id};a.uploads++;
     return id;
 }
 static void tile(rg64_tile *out,const GxTile *t,const GxTex *tex,int filter){
@@ -391,7 +402,7 @@ void oot_gpu_reading(const void *p){
     }
 }
 int oot_gpu_start(rg64 *r){
-    if(!r)return 0;
+    if(!r||(a.r&&a.r!=r))return 0;
     memset(&a,0,sizeof a);a.r=r;a.sc[0]=-1;a.probe_x=-1;return 1;
 }
 int oot_gpu_set_probe(int x,int y){
@@ -403,18 +414,21 @@ int oot_gpu_diagnostics(int profile,int inspect,int experiment){
     a.profile=!!profile;a.inspect=!!inspect;a.experiment=experiment;
     return !profile||rg64_profile_begin(a.r);
 }
-int oot_gpu_release_frame(void){
+int oot_gpu_release_frame(int keep_resources){
     if(!a.r||a.failed||!rg64_bind_target(a.r,0,0))return fail("reset target");
-    for(unsigned i=0;i<MAX_TEX;++i)
-        if(a.tex[i].id&&!rg64_texture_delete(a.r,a.tex[i].id))return fail("reset texture");
-    for(unsigned i=0;i<a.nc;++i)
-        if(!rg64_color_delete(a.r,a.color[i].id))return fail("reset color");
-    for(unsigned i=0;i<a.nd;++i)
-        if(!rg64_depth_delete(a.r,a.depth[i].id))return fail("reset depth");
-    if(a.scratch&&!rg64_color_delete(a.r,a.scratch))return fail("reset scratch");
-    rg64 *r=a.r;
-    memset(&a,0,sizeof a);a.r=r;a.sc[0]=-1;a.probe_x=-1;
-    return 1;
+    if(!keep_resources){
+        for(unsigned i=0;i<MAX_TEX;++i)
+            if(resources.tex[i].id&&!rg64_texture_delete(a.r,resources.tex[i].id))
+                return fail("reset texture");
+        for(unsigned i=0;i<MAX_IMAGES;++i){
+            if(resources.color[i]&&!rg64_color_delete(a.r,resources.color[i]))return fail("reset color");
+            if(resources.depth[i]&&!rg64_depth_delete(a.r,resources.depth[i]))return fail("reset depth");
+        }
+        if(resources.scratch&&!rg64_color_delete(a.r,resources.scratch))return fail("reset scratch");
+        memset(&resources,0,sizeof resources);
+    }
+    /* Retained color/depth storage is not retained framebuffer content. */
+    return oot_gpu_start(a.r);
 }
 const uint8_t *oot_gpu_frame(size_t *size,uint32_t *target){
     if(a.failed||!a.output_addr||!size||!target)return NULL;
@@ -492,4 +506,8 @@ int oot_gpu_finish(const char *path,oot_gpu_timing *timing){
         a.approx_blend,a.approx_depth,a.approx_fog,a.approx_alpha);
     return 1;
 }
-void oot_gpu_stop(void){if(a.r){rg64_destroy(a.r);a.r=NULL;}}
+void oot_gpu_stop(void){
+    if(a.r)rg64_destroy(a.r);
+    memset(&resources,0,sizeof resources);
+    memset(&a,0,sizeof a);
+}

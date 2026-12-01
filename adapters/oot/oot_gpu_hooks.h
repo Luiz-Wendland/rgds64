@@ -16,9 +16,14 @@ enum { OOT_DIAG_NORMAL, OOT_DIAG_DECAL_NO_DEPTH, OOT_DIAG_DECAL_NO_ALPHA,
        OOT_DIAG_SKIP_BLENDED_FILL };
 int oot_gpu_diagnostics(int profile,int inspect,int experiment);
 int oot_gpu_finish(const char *ppm_path,oot_gpu_timing *timing);
-/* Replay-only lifecycle: release all per-capture resources, keep EGL and
- * compiled programs. The next capture must call oot_gpu_start again. */
-int oot_gpu_release_frame(void);
+/* Reset task bindings and logical image contents. When keep_resources is
+ * nonzero, retain decoded-texture GPU copies and fixed-size target storage.
+ * The next capture must call oot_gpu_start; first use reloads captured color
+ * and initializes depth. No assumption of continuous game framebuffer state. */
+int oot_gpu_release_frame(int keep_resources);
+/* Generated donor hook: invalidate tile-generation memoization after restoring
+ * captured RAM/state while preserving content-keyed decoded CPU textures. */
+void oot_gpu_reset_cpu_texture_memo(void);
 /* Valid only after successful finish and until the next capture starts. */
 const uint8_t *oot_gpu_frame(size_t *size,uint32_t *target);
 int oot_gpu_write_ppm(const char *path);

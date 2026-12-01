@@ -76,6 +76,29 @@ with tempfile.TemporaryDirectory() as directory:
                ("shader_build", "draw_driver", "texture_create", "target_alloc",
                 "color_upload", "target_bind", "clear", "tex_resolve")), profiles
 
+    # Retain programs, texture storage and decoded CPU textures without
+    # retaining logical framebuffer contents; validate warm allocations.
+    resident = Path(directory) / "resident.ppm"
+    proc = subprocess.run([sys.argv[1], "--resident-profile", "4", str(cap), str(resident)],
+                          check=True, capture_output=True, text=True)
+    assert resident.read_bytes() == data
+    samples = [dict(field.split("=") for field in line.split(": ", 1)[1].split())
+               for line in proc.stdout.splitlines() if line.startswith("Repeat wall ms:")]
+    profiles = [dict(field.split("=") for field in line.split(": ", 1)[1].split())
+                for line in proc.stdout.splitlines() if line.startswith("Profile host ms:")]
+    assert len(samples) == len(profiles) == 4
+    assert int(profiles[0]["target_allocs"]) >= 1
+    assert int(profiles[0]["texture_creates"]) >= 1
+    assert int(samples[0]["cpu_texture_decodes"]) >= 1
+    for sample, profile in zip(samples[1:], profiles[1:]):
+        assert sample["resident"] == "1" and sample["rgba_match"] == "1", sample
+        assert sample["cpu_texture_decodes"] == "0", sample
+        assert profile["target_allocs"] == "0" and profile["texture_creates"] == "0", profile
+        assert int(profile["color_upload_bytes"]) > 0, profile
+    unprofiled = Path(directory) / "resident-unprofiled.ppm"
+    subprocess.run([sys.argv[1], "--resident", "3", str(cap), str(unprofiled)], check=True)
+    assert unprofiled.read_bytes() == data
+
     inspected = Path(directory) / "inspected.ppm"
     proc = subprocess.run([sys.argv[1], "--inspect", str(cap), str(inspected)],
                           check=True, capture_output=True, text=True)
