@@ -94,7 +94,8 @@ def warm_summary(rows):
         raise ValueError("invalid repeat sample sequence")
     keys = ("reset", "interpret_submit", "flush_target", "gpu_wait", "readback",
             "shader_hits", "shader_misses", "draws", "upload_bytes", "readbacks",
-            "cpu_texture_decodes", "cpu_texture_decode_ms")
+            "cpu_texture_decodes", "cpu_texture_decode_ms",
+            "program_binds", "texture_binds", "uniform_updates", "vertex_orphans")
     cold = {k: float(rows[0][k]) for k in keys}
     warm = {k: [float(row[k]) for row in rows[1:]] for k in keys}
     if any(not math.isfinite(v) or v < 0 for v in cold.values()) or any(

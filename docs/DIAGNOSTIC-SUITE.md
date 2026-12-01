@@ -169,3 +169,7 @@ until evidence justifies a change.
 ## Resource-resident optimization gate
 
 The hardware batch at 384f4c6 reported 47–74 ms warm submission while re-creating 79–127 textures per pass, with zero warm shader misses. The resource-lifetime implementation keeps the legacy repeat as a control and adds resident/resident-profile to the same collector. Compare per-iteration decode counts, allocation counts, texture bytes and total host times, not just shader cache hits. A steady capture that fits the cache should show no new decoded textures or GPU texture/target allocations after warmup. Cache identity follows the pinned donor's content-keyed TMEM/palette decoder; the generated donor hook invalidates transient per-tile memoization on state restore. This is tested with a ROM-free fixture before hardware validation.
+
+## Submission optimization gate
+
+The core caches actual program/texture bindings, per-program uniform values and depth/blend state, and appends vertices to a reusable stream with buffer orphaning at wrap. Repeat logs also count program_binds, texture_binds, uniform_updates and vertex_orphans. Compare the same capture and output across all modes; reduced state traffic is an implementation metric, not a measured FPS gain. The smoke test exercises wrap, depth-mask restoration after clear, and texture deletion/recreation; combiner tests verify that repeating an unchanged material sends no redundant uniform, program or texture binding calls. The complete real-capture regression remains required on Mali-G52.

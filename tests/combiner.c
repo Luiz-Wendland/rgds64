@@ -43,6 +43,10 @@ int main(void){
     Cycle copy={15,15,31,1,7,7,7,1};
     pack(&m,copy,copy);
     ok=ok&&test(r,&s,&m,t0,t1,t0,0);
+    rg64_stats before,after;
+    ok=ok&&rg64_get_stats(r,&before)&&test(r,&s,&m,t0,t1,t0,0)&&rg64_get_stats(r,&after);
+    ok=ok&&before.uniform_updates==after.uniform_updates&&before.program_binds==after.program_binds&&
+       before.texture_binds==after.texture_binds;
     m.alpha_compare=1;m.alpha_threshold=201;
     ok=ok&&test(r,&s,&m,t0,t1,t0,1);
     m.alpha_compare=0;m.cycles=2;

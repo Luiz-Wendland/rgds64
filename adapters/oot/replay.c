@@ -115,14 +115,19 @@ static int repeat_capture(rg64 *renderer,void *mem,const GxCapState *st,uint32_t
         printf("Repeat wall ms: iteration=%u phase=%s reset=%.3f interpret_submit=%.3f "
             "flush_target=%.3f gpu_wait=%.3f readback=%.3f shader_hits=%llu shader_misses=%llu "
             "draws=%llu upload_bytes=%llu readbacks=%llu rgba_match=1 "
-            "resident=%d cpu_texture_decodes=%u cpu_texture_decode_ms=%.3f\n",
+            "resident=%d cpu_texture_decodes=%u cpu_texture_decode_ms=%.3f "
+            "program_binds=%llu texture_binds=%llu uniform_updates=%llu vertex_orphans=%llu\n",
             i+1,i?"warm":"cold",reset_ms,submit_ms,stages.flush_ms,stages.wait_ms,stages.readback_ms,
             (unsigned long long)(after.shader_hits-before.shader_hits),
             (unsigned long long)(after.shader_misses-before.shader_misses),
             (unsigned long long)(after.draw_calls-before.draw_calls),
             (unsigned long long)(after.upload_bytes-before.upload_bytes),
             (unsigned long long)(after.readbacks-before.readbacks),resident,
-            gx_stN[0]-decodes_before,(gx_stNs[0]-decode_ns_before)/1e6);
+            gx_stN[0]-decodes_before,(gx_stNs[0]-decode_ns_before)/1e6,
+            (unsigned long long)(after.program_binds-before.program_binds),
+            (unsigned long long)(after.texture_binds-before.texture_binds),
+            (unsigned long long)(after.uniform_updates-before.uniform_updates),
+            (unsigned long long)(after.vertex_orphans-before.vertex_orphans));
     }
     if(ok)ok=oot_gpu_write_ppm(output);
     free(reference);free(ram);

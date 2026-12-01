@@ -19,9 +19,12 @@ typedef struct {
     GLint transform[2],cm[2],clipwh[2];
     uint64_t age;
     unsigned textures;
+    int uniforms_valid, last_affine;
+    rg64_material last;
 } MaterialProgram;
 
 #define BATCH_VERTICES 3072
+#define STREAM_VERTICES 32768u
 typedef struct Image {
     GLuint id;
     int width, height;
@@ -37,7 +40,13 @@ struct rg64 {
     MaterialProgram shaders[PROGRAM_CACHE_SIZE];
     GLint sampler, affine_shade;
     int width, height, surface_width, surface_height;
-    size_t capacity;
+    size_t capacity, stream_used;
+    /* This context is exclusively owned by RGDS64. All mutations of these
+     * GL states must go through the helpers below. */
+    GLuint current_program, bound_textures[2];
+    unsigned active_unit;
+    int depth_enabled, depth_write, depth_func, blend_enabled, blend_func_set;
+    int basic_affine;
     GLuint target_fbo, copy_read_fbo, copy_draw_fbo;
     Image *colors, *depths;
     uint32_t active_color, active_depth;
@@ -52,6 +61,54 @@ struct rg64 {
     int profiling, failed;
 };
 static int flush_pending(rg64 *r, int reason);
+static int tile_equal(const rg64_tile *a,const rg64_tile *b);
+static void use_program(rg64 *r,GLuint program){
+    if(r->current_program!=program){
+        glUseProgram(program);r->current_program=program;r->stats.program_binds++;
+    }
+}
+static void activate_unit(rg64 *r,unsigned unit){
+    if(r->active_unit!=unit){glActiveTexture(GL_TEXTURE0+unit);r->active_unit=unit;}
+}
+static void bind_texture(rg64 *r,unsigned unit,GLuint id){
+    activate_unit(r,unit);
+    if(r->bound_textures[unit]!=id){
+        glBindTexture(GL_TEXTURE_2D,id);r->bound_textures[unit]=id;r->stats.texture_binds++;
+    }
+}
+static void sample_texture(rg64 *r,unsigned unit,GLuint id){
+    if(r->bound_textures[unit]!=id)bind_texture(r,unit,id);
+}
+static void delete_texture(rg64 *r,GLuint id){
+    glDeleteTextures(1,&id);
+    for(unsigned i=0;i<2;++i)if(r->bound_textures[i]==id)r->bound_textures[i]=0;
+}
+static void depth_mask(rg64 *r,int enabled){
+    if(r->depth_write!=enabled){glDepthMask(enabled?GL_TRUE:GL_FALSE);r->depth_write=enabled;}
+}
+static void apply_draw_state(rg64 *r,const rg64_state *s){
+    int depth=!!(s->depth_test||s->depth_write),func=s->depth_test?GL_LEQUAL:GL_ALWAYS;
+    int blend=!!s->blend;
+    if(r->depth_enabled!=depth){
+        if(depth)glEnable(GL_DEPTH_TEST);else glDisable(GL_DEPTH_TEST);
+        r->depth_enabled=depth;
+    }
+    if(r->depth_func!=func){glDepthFunc((GLenum)func);r->depth_func=func;}
+    depth_mask(r,!!s->depth_write);
+    if(r->blend_enabled!=blend){
+        if(blend)glEnable(GL_BLEND);else glDisable(GL_BLEND);
+        r->blend_enabled=blend;
+    }
+    if(blend&&!r->blend_func_set){
+        glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);r->blend_func_set=1;
+    }
+}
+static void uniform1(rg64 *r,GLint loc,GLint value){
+    if(loc>=0){glUniform1i(loc,value);r->stats.uniform_updates++;}
+}
+static void uniform_color(rg64 *r,GLint loc,const uint8_t v[4]){
+    if(loc>=0){glUniform4i(loc,v[0],v[1],v[2],v[3]);r->stats.uniform_updates++;}
+}
 static uint64_t profile_clock(void){
     struct timespec ts;
     if(clock_gettime(CLOCK_MONOTONIC,&ts)!=0)return 0;
@@ -129,7 +186,7 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m){
     slot->cm[1]=glGetUniformLocation(program,"cm1");
     slot->clipwh[0]=glGetUniformLocation(program,"clipwh0");
     slot->clipwh[1]=glGetUniformLocation(program,"clipwh1");
-    glUseProgram(program);glUniform1i(slot->tex0,0);glUniform1i(slot->tex1,1);
+    use_program(r,program);uniform1(r,slot->tex0,0);uniform1(r,slot->tex1,1);
     if(r->profiling){r->profile.shader_builds++;r->profile.shader_build_ns+=profile_elapsed(started);}
     return slot;
 }
@@ -144,10 +201,10 @@ static int init_gl(rg64 *r, char *out, size_t n) {
     glLinkProgram(r->program);glDeleteShader(v);glDeleteShader(f);
     GLint ok=0;glGetProgramiv(r->program,GL_LINK_STATUS,&ok);
     if (!ok) {char log[1024];glGetProgramInfoLog(r->program,sizeof log,NULL,log);err(out,n,log);return 0;}
-    glUseProgram(r->program);
+    use_program(r,r->program);
     r->sampler=glGetUniformLocation(r->program,"tex");
     r->affine_shade=glGetUniformLocation(r->program,"affine_shade");
-    glUniform1i(r->sampler,0);
+    uniform1(r,r->sampler,0);
     glGenVertexArrays(1,&r->vao);glBindVertexArray(r->vao);
     glGenBuffers(1,&r->vbo);glBindBuffer(GL_ARRAY_BUFFER,r->vbo);
     glVertexAttribPointer(0,4,GL_FLOAT,GL_FALSE,sizeof(rg64_vertex),(void *)offsetof(rg64_vertex,position));
@@ -170,6 +227,7 @@ rg64 *rg64_create(int w,int h,char *out,size_t n) {
     if(!r){err(out,n,"out of memory");return NULL;}
     r->display=EGL_NO_DISPLAY;r->surface=EGL_NO_SURFACE;r->context=EGL_NO_CONTEXT;
     r->width=r->surface_width=w;r->height=r->surface_height=h;
+    r->depth_enabled=r->depth_write=r->depth_func=r->blend_enabled=r->basic_affine=-1;
     r->display=eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if(r->display==EGL_NO_DISPLAY||!eglInitialize(r->display,NULL,NULL))goto fail;
     if(!eglBindAPI(EGL_OPENGL_ES_API))goto fail;
@@ -233,7 +291,7 @@ int rg64_clear(rg64 *r,unsigned mask,const float rgba[4],float depth){
         glClearColor(rgba[0],rgba[1],rgba[2],rgba[3]);bits|=GL_COLOR_BUFFER_BIT;
     }
     if(mask&RG64_CLEAR_DEPTH){
-        glDepthMask(GL_TRUE);glClearDepthf(depth);bits|=GL_DEPTH_BUFFER_BIT;
+        depth_mask(r,1);glClearDepthf(depth);bits|=GL_DEPTH_BUFFER_BIT;
     }
     glClear(bits);int ok=glGetError()==GL_NO_ERROR;
     if(r->profiling)r->profile.clear_ns+=profile_elapsed(started);
@@ -254,13 +312,13 @@ int rg64_scissor(rg64 *r,int x,int y,int w,int h){
 }
 static GLuint alloc_texture(rg64 *r,int w,int h,const void *rgba){
     if(!r||r->failed||w<=0||h<=0)return 0;
-    GLuint t=0;glGenTextures(1,&t);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,t);
+    GLuint t=0;glGenTextures(1,&t);if(!t)return 0;bind_texture(r,0,t);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
-    if(glGetError()!=GL_NO_ERROR){glDeleteTextures(1,&t);return 0;}
+    if(glGetError()!=GL_NO_ERROR){delete_texture(r,t);return 0;}
     return t;
 }
 
@@ -281,7 +339,7 @@ static Image *find_image(Image *p,uint32_t id){
 }
 int rg64_texture_delete(rg64 *r,uint32_t t){
     if(!r||!t||t==r->white||t==r->black||find_image(r->colors,t)||!rg64_flush(r))return 0;
-    GLuint id=t;glDeleteTextures(1,&id);return glGetError()==GL_NO_ERROR;
+    delete_texture(r,t);return glGetError()==GL_NO_ERROR;
 }
 static uint32_t add_image(rg64 *r,int w,int h,int depth){
     if(!r||r->failed||w<=0||h<=0)return 0;
@@ -304,7 +362,7 @@ int rg64_color_upload(rg64 *r,uint32_t id,const void *rgba,size_t size){
     if(!p||!rgba||(size_t)p->width>SIZE_MAX/4/(size_t)p->height||
        size<(size_t)p->width*p->height*4||!rg64_flush(r))return 0;
     uint64_t started=profile_start(r);
-    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,id);
+    bind_texture(r,0,id);
     glTexSubImage2D(GL_TEXTURE_2D,0,0,0,p->width,p->height,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
     int ok=glGetError()==GL_NO_ERROR;
     if(ok&&r->profiling){
@@ -349,7 +407,7 @@ static int delete_image(rg64 *r,uint32_t id,int depth){
     if(!*p)return 0;
     Image *gone=*p;*p=gone->next;
     if(depth)glDeleteRenderbuffers(1,&gone->id);
-    else glDeleteTextures(1,&gone->id);
+    else delete_texture(r,gone->id);
     free(gone);return glGetError()==GL_NO_ERROR;
 }
 int rg64_color_delete(rg64 *r,uint32_t id){return delete_image(r,id,0);}
@@ -384,14 +442,17 @@ static int valid_tile(const rg64_tile *t){
 static float shift_scale(unsigned sh){
     return sh<=10?1.0f/(float)(1u<<sh):(float)(1u<<(16-sh));
 }
-static void tile_uniforms(const MaterialProgram *p,const rg64_material *m){
+static void tile_uniforms(rg64 *r,const MaterialProgram *p,const rg64_material *m){
     for(unsigned i=0;i<2;++i){
         const rg64_tile *t=&m->tile[i];
         if(!(p->textures&(1u<<i))||!t->mode)continue;
-        glUniform4f(p->transform[i],shift_scale(t->shifts),shift_scale(t->shiftt),
-                   (float)t->uls*8.f,(float)t->ult*8.f);
-        glUniform4i(p->cm[i],t->cms,t->cmt,t->masks,t->maskt);
-        glUniform2i(p->clipwh[i],t->clip_width,t->clip_height);
+        if(p->uniforms_valid&&tile_equal(t,&p->last.tile[i]))continue;
+        if(p->transform[i]>=0){
+            glUniform4f(p->transform[i],shift_scale(t->shifts),shift_scale(t->shiftt),
+                       (float)t->uls*8.f,(float)t->ult*8.f);r->stats.uniform_updates++;
+        }
+        if(p->cm[i]>=0){glUniform4i(p->cm[i],t->cms,t->cmt,t->masks,t->maskt);r->stats.uniform_updates++;}
+        if(p->clipwh[i]>=0){glUniform2i(p->clipwh[i],t->clip_width,t->clip_height);r->stats.uniform_updates++;}
     }
 }
 
@@ -410,27 +471,47 @@ static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
     if(m&&!p)return 0;
     uint64_t started=profile_start(r);
     if(m){
-        glUseProgram(p->program);
-        glUniform1i(p->affine_shade,!!s->affine_shade);
-        glUniform4i(p->prim,m->primitive[0],m->primitive[1],m->primitive[2],m->primitive[3]);
-        glUniform4i(p->envc,m->environment[0],m->environment[1],m->environment[2],m->environment[3]);
-        glUniform1i(p->lod,m->lod_fraction);glUniform1i(p->plod,m->primitive_lod_fraction);
-        glUniform1i(p->alpha_ref,m->alpha_threshold);glUniform1i(p->alpha_mode,m->alpha_compare);
-        glUniform1i(p->coverage_alpha,m->coverage_times_alpha);
-        tile_uniforms(p,m);
-        if(p->textures&1){glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,s->texture?s->texture:r->black);}
-        if(p->textures&2){glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,m->texture1?m->texture1:r->black);}
+        use_program(r,p->program);
+        int affine=!!s->affine_shade;
+        if(!p->uniforms_valid||p->last_affine!=affine)uniform1(r,p->affine_shade,affine);
+        if(!p->uniforms_valid||memcmp(p->last.primitive,m->primitive,4))
+            uniform_color(r,p->prim,m->primitive);
+        if(!p->uniforms_valid||memcmp(p->last.environment,m->environment,4))
+            uniform_color(r,p->envc,m->environment);
+        if(!p->uniforms_valid||p->last.lod_fraction!=m->lod_fraction)uniform1(r,p->lod,m->lod_fraction);
+        if(!p->uniforms_valid||p->last.primitive_lod_fraction!=m->primitive_lod_fraction)
+            uniform1(r,p->plod,m->primitive_lod_fraction);
+        if(!p->uniforms_valid||p->last.alpha_threshold!=m->alpha_threshold)uniform1(r,p->alpha_ref,m->alpha_threshold);
+        if(!p->uniforms_valid||p->last.alpha_compare!=m->alpha_compare)uniform1(r,p->alpha_mode,m->alpha_compare);
+        if(!p->uniforms_valid||p->last.coverage_times_alpha!=m->coverage_times_alpha)
+            uniform1(r,p->coverage_alpha,m->coverage_times_alpha);
+        tile_uniforms(r,p,m);
+        p->last=*m;p->last_affine=affine;p->uniforms_valid=1;
+        if(p->textures&1)sample_texture(r,0,s->texture?s->texture:r->black);
+        if(p->textures&2)sample_texture(r,1,m->texture1?m->texture1:r->black);
     }else{
-        glUseProgram(r->program);glUniform1i(r->affine_shade,!!s->affine_shade);
-        glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,s->texture?s->texture:r->white);
+        use_program(r,r->program);
+        int affine=!!s->affine_shade;
+        if(r->basic_affine!=affine){uniform1(r,r->affine_shade,affine);r->basic_affine=affine;}
+        sample_texture(r,0,s->texture?s->texture:r->white);
     }
-    glBindVertexArray(r->vao);glBindBuffer(GL_ARRAY_BUFFER,r->vbo);
-    if(bytes>r->capacity){glBufferData(GL_ARRAY_BUFFER,(GLsizeiptr)bytes,NULL,GL_STREAM_DRAW);r->capacity=bytes;}
-    glBufferSubData(GL_ARRAY_BUFFER,0,(GLsizeiptr)bytes,v);
-    if(s->depth_test||s->depth_write)glEnable(GL_DEPTH_TEST);else glDisable(GL_DEPTH_TEST);
-    glDepthFunc(s->depth_test?GL_LEQUAL:GL_ALWAYS);glDepthMask(s->depth_write?GL_TRUE:GL_FALSE);
-    if(s->blend){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);}else glDisable(GL_BLEND);
-    glDrawArrays(GL_TRIANGLES,0,(GLsizei)count);
+    /* Only init_gl binds this VAO/VBO. Append instead of overwriting range
+     * zero while queued draws may still consume it. Orphan on wrap/growth;
+     * the driver retains old stores until pending draws finish. */
+    if(bytes>r->capacity){
+        const size_t minimum=STREAM_VERTICES*sizeof *v;
+        r->capacity=bytes>minimum?bytes:minimum;r->stream_used=0;
+        glBufferData(GL_ARRAY_BUFFER,(GLsizeiptr)r->capacity,NULL,GL_STREAM_DRAW);
+        r->stats.vertex_orphans++;
+    }else if(bytes>r->capacity-r->stream_used||
+             r->stream_used/sizeof *v>(size_t)INT_MAX-count){
+        glBufferData(GL_ARRAY_BUFFER,(GLsizeiptr)r->capacity,NULL,GL_STREAM_DRAW);
+        r->stream_used=0;r->stats.vertex_orphans++;
+    }
+    glBufferSubData(GL_ARRAY_BUFFER,(GLintptr)r->stream_used,(GLsizeiptr)bytes,v);
+    apply_draw_state(r,s);
+    glDrawArrays(GL_TRIANGLES,(GLint)(r->stream_used/sizeof *v),(GLsizei)count);
+    r->stream_used+=bytes;
     if(glGetError()!=GL_NO_ERROR)return 0;
     r->stats.draw_calls++;r->stats.triangles+=count/3;r->stats.upload_bytes+=bytes;
     if(r->profiling)r->profile.draw_driver_ns+=profile_elapsed(started);

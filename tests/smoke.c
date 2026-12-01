@@ -33,7 +33,42 @@ int main(void){
     CHECK(!rg64_read_pixel(r,-1,0,sample));
     CHECK(!rg64_read_pixel(r,0,64,sample));
     CHECK(!rg64_read_pixel(r,0,0,NULL));
-    rc=0;puts("texture, triangle, depth and clear smoke passed");
+    /* Repeated draws must not overwrite in-flight vertex storage. Force
+       stream wrap with degenerate geometry, then verify a visible draw. */
+    rg64_stats before,after;
+    CHECK(rg64_get_stats(r,&before));
+    s=(rg64_state){0};
+    rg64_vertex degenerate[3072]={0};
+    for(unsigned i=0;i<3072;i++)degenerate[i].position[3]=1;
+    for(unsigned i=0;i<12;i++)CHECK(rg64_draw(r,&s,degenerate,3072));
+    CHECK(rg64_get_stats(r,&after));
+    CHECK(after.vertex_orphans>before.vertex_orphans);
+    CHECK(after.program_binds==before.program_binds);
+    CHECK(after.uniform_updates==before.uniform_updates);
+    CHECK(rg64_begin(r,clear));
+    for(int i=0;i<3;i++){
+        v[i].position[2]=0;
+        v[i].rgba[0]=0;v[i].rgba[1]=0;v[i].rgba[2]=255;v[i].rgba[3]=255;
+    }
+    CHECK(rg64_draw(r,&s,v,3));CHECK(rg64_read_pixel(r,32,32,sample));
+    CHECK(sample[0]==0&&sample[1]==0&&sample[2]==255);
+    /* Clear enables depth writes. The next read-only depth draw must
+       restore the cached mask, so a later farther triangle still passes. */
+    CHECK(rg64_begin(r,clear));
+    s.depth_test=1;s.depth_write=0;
+    CHECK(rg64_draw(r,&s,v,3));
+    for(int i=0;i<3;i++){v[i].position[2]=0.5f;v[i].rgba[1]=255;v[i].rgba[2]=0;}
+    CHECK(rg64_draw(r,&s,v,3));CHECK(rg64_read_pixel(r,32,32,sample));
+    CHECK(sample[0]==0&&sample[1]==255&&sample[2]==0);
+    /* Texture deletion/recreation must invalidate the binding cache. */
+    CHECK(rg64_texture_delete(r,tex));tex=0;
+    const uint8_t red[4]={255,0,0,255};
+    tex=rg64_texture_create(r,1,1,red);CHECK(tex);
+    s=(rg64_state){.texture=tex};
+    for(int i=0;i<3;i++)memset(v[i].rgba,255,4);
+    CHECK(rg64_draw(r,&s,v,3));CHECK(rg64_read_pixel(r,32,32,sample));
+    CHECK(memcmp(sample,red,4)==0);
+    rc=0;puts("texture, triangle, depth, state cache and vertex stream smoke passed");
 done:
     rg64_texture_delete(r,tex);rg64_destroy(r);return rc;
 }

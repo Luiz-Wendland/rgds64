@@ -75,6 +75,7 @@ typedef struct {
     uint64_t draw_calls, triangles, upload_bytes, batch_flushes;
     uint64_t flush_state, flush_capacity, flush_boundary, target_switches;
     uint64_t color_copies, readbacks, shader_hits, shader_misses;
+    uint64_t program_binds, texture_binds, uniform_updates, vertex_orphans;
 } rg64_stats;
 int rg64_submit(rg64 *r, const rg64_state *state, const rg64_vertex *vertices, size_t count);
 int rg64_submit_material(rg64 *r, const rg64_state *state, const rg64_material *material,

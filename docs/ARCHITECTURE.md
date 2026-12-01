@@ -34,3 +34,7 @@ N64 combiner, depth compression, coverage, blending, TMEM and framebuffer alias 
 ## Donor boundaries
 
 OOT Miyoo is the first interpreter donor; Miyoo64 is the general adapter reference. Identical GfxRenderingAPI headers do not imply identical vertex layouts or behavior. Audit per-game direct software backend calls. Shipwright and other ports are references, not dependencies of the shared core. Preserve applicable upstream notices.
+
+## Resource lifetime and GL submission
+
+The OOT adapter now separates logical N64 image mappings from physical GL storage. The resident replay retains decoded CPU textures by donor content key, GPU textures and bounded color/depth storage; each restored task invalidates transient tile memoization and initializes its logical image contents again. Continuous game framebuffer ownership and read dependencies remain separate integration work. The core owns its GL context exclusively: program, texture binding, per-program uniforms, depth and blend state are cached through tracked helpers. Vertex data is appended to a reusable 32768-vertex stream, orphaning storage on wrap or growth instead of overwriting in-flight ranges. No draw reordering or synchronization assumptions beyond standard GL buffer semantics are introduced. These optimizations require device regression and timing validation.
