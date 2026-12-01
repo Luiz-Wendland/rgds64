@@ -78,7 +78,7 @@ if(RG64_OOT_SOURCE)
         DEPENDS ${oot_inputs} adapters/oot/prepare.py VERBATIM)
     # Reusable interpreter/adapter library. The diagnostic CLI is only one
     # consumer; a native runtime can link the same boundary without main().
-    add_library(rgds64-oot-adapter STATIC adapters/oot/oot_gpu.c
+    add_library(rgds64-oot-adapter STATIC adapters/oot/oot_gpu.c adapters/oot/capture.c
         ${oot_outputs} "${oot_gfx}/gfx_dump.c" "${oot_gfx}/gfx_capture.c" "${oot_gfx}/gfx_ge.c")
     target_include_directories(rgds64-oot-adapter PUBLIC "${oot_gfx}" adapters/oot)
     target_compile_definitions(rgds64-oot-adapter PUBLIC _LANGUAGE_C F3DEX_GBI_2)

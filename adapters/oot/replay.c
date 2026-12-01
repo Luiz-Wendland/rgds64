@@ -1,20 +1,18 @@
 #define _GNU_SOURCE
 #include "oot_gpu_hooks.h"
+#include "capture.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <string.h>
 #include <time.h>
 
-#define BASE 0x80000000u
-#define SPAN (16u<<20)
+#define BASE OOT_CAPTURE_BASE
+#define SPAN OOT_CAPTURE_SPAN
 #define FRAME_BYTES (320u*240u*4u)
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
 #endif
-static uint32_t read32(const uint8_t *p){
-    return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);
-}
 static void write32(FILE *f,uint32_t n){
     uint8_t b[4]={(uint8_t)n,(uint8_t)(n>>8),(uint8_t)(n>>16),(uint8_t)(n>>24)};
     fwrite(b,1,4,f);
@@ -164,38 +162,19 @@ int main(int argc,char **argv){
         fprintf(stderr,"usage: %s [--probe X,Y | --timing | --repeat N | --profile N | --resident N | --resident-profile N | --inspect | --experiment NAME] trusted-local.cap output.ppm\n",argv[0]);return 2;
     }
     double t=timing?oot_gpu_now_ms():0,load_ms=0,egl_ms=0,setup_ms=0,submit_ms=0;
-    /* The capture reader bounds its own allocations and page writes. The
-       inherited interpreter is not a sandbox: only run trusted local captures. */
-    FILE *f=fopen(argv[arg],"rb");uint8_t header[24];
-    if(!f||fread(header,1,sizeof header,f)!=sizeof header||memcmp(header,"OOTCAP1",8)){
-        if(f)fclose(f);fprintf(stderr,"invalid capture\n");return 1;
+    oot_capture capture;
+    if(!oot_capture_read(argv[arg],&capture))return 1;
+    void *mem=oot_capture_map();
+    if(!mem||!oot_capture_restore(mem,&capture)){
+        oot_capture_unmap(mem);oot_capture_free(&capture);return 1;
     }
-    uint32_t dl=read32(header+8),end=read32(header+12),size=read32(header+16),n=read32(header+20);
-    GxCapState st;
-    if(dl<BASE||dl>=end||(dl&7)||end<=BASE||end>BASE+SPAN||n>SPAN/4096||
-       size!=sizeof st||fread(&st,1,sizeof st,f)!=sizeof st){
-        fclose(f);fprintf(stderr,"unsupported capture header/state\n");return 1;
-    }
-    void *mem=mmap((void *)(uintptr_t)BASE,SPAN,PROT_READ|PROT_WRITE,
-                   MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0);
-    if(mem==MAP_FAILED||(uintptr_t)mem!=BASE){
-        if(mem!=MAP_FAILED)munmap(mem,SPAN);fclose(f);
-        fprintf(stderr,"cannot map capture memory\n");return 1;
-    }
-    uint8_t seen[SPAN/4096]={0},addrbuf[4];int ok=1;
-    for(uint32_t i=0;i<n;++i){
-        if(fread(addrbuf,1,4,f)!=4){ok=0;break;}
-        uint32_t addr=read32(addrbuf);
-        if(addr<BASE||addr>BASE+SPAN-4096||(addr&4095)||seen[(addr-BASE)/4096]||
-           fread((void *)(uintptr_t)addr,1,4096,f)!=4096){ok=0;break;}
-        seen[(addr-BASE)/4096]=1;
-    }
-    if(!seen[(dl-BASE)/4096]||fgetc(f)!=EOF)ok=0;
-    fclose(f);
-    if(!ok){fprintf(stderr,"invalid capture pages\n");munmap(mem,SPAN);return 1;}
+    uint32_t dl=capture.dl,end=capture.end;
+    GxCapState st=capture.state;
+    oot_capture_free(&capture);
+    int ok=1;
     if(timing){load_ms=oot_gpu_now_ms()-t;t=oot_gpu_now_ms();}
     char error[1024];rg64 *r=rg64_create(320,240,error,sizeof error);
-    if(!r){fprintf(stderr,"%s\n",error);munmap(mem,SPAN);return 1;}
+    if(!r){fprintf(stderr,"%s\n",error);oot_capture_unmap(mem);return 1;}
     if(timing){egl_ms=oot_gpu_now_ms()-t;t=oot_gpu_now_ms();}
     printf("renderer: %s\n",rg64_gpu_name(r));
     gx_ram_end=end;gx_hr_max=gx_hr_max_opt=320;gx_hr_fixo=1;
@@ -204,14 +183,14 @@ int main(int argc,char **argv){
         /* Register ownership even if snapshot allocation fails. */
         oot_gpu_start(r);
         ok=repeat_capture(r,mem,&st,dl,repeat,profile,resident,argv[arg+1]);
-        oot_gpu_stop();munmap(mem,SPAN);
+        oot_gpu_stop();oot_capture_unmap(mem);
         if(!ok)fprintf(stderr,"repeat replay failed; no validated output\n");
         return ok?0:1;
     }
     gx_rdp_init();gx_cap_load(&st);gx_hr_pass_begin();
     oot_gpu_start(r);
     if(!oot_gpu_diagnostics(0,inspect,experiment)||(px>=0&&!oot_gpu_set_probe(px,py))){
-        oot_gpu_stop();munmap(mem,SPAN);return 2;
+        oot_gpu_stop();oot_capture_unmap(mem);return 2;
     }
     if(timing){setup_ms=oot_gpu_now_ms()-t;t=oot_gpu_now_ms();}
     ok=gx_render(dl,NULL)==0&&gx.nBad==0;
@@ -221,7 +200,7 @@ int main(int argc,char **argv){
     if(ok&&timing)printf("Cold replay wall ms: capture_load=%.3f egl_create=%.3f setup=%.3f "
         "interpret_submit=%.3f flush_target=%.3f gpu_wait=%.3f readback=%.3f ppm_write=%.3f\n",
         load_ms,egl_ms,setup_ms,submit_ms,stages.flush_ms,stages.wait_ms,stages.readback_ms,stages.write_ms);
-    oot_gpu_stop();munmap(mem,SPAN);
+    oot_gpu_stop();oot_capture_unmap(mem);
     if(!ok)fprintf(stderr,"replay failed; no validated output\n");
     return ok?0:1;
 }
