@@ -79,3 +79,16 @@ The decal-tolerance candidate implements the donor-inspired bounded depth offset
 ### Continuous presentation batch
 
 Added a shared bounded sparse capture loader, a mixed-corpus resident sequence with independent cold references, warmup, zero renderer readbacks during measured frames and final drain, and an optional SDL2 borrowed-EGL window harness with 4:3 region presentation and deadline pacing. The package uses the official BananaOS SDL2 DSO and pinned 2.32.10 headers. Native CI will test the full batch once; the final push commit is marked `[banana-build]` so the release-derived cross build is gated on native success. See [native runtime integration](docs/NATIVE-RUNTIME.md) and [ARM64 audit](docs/ARM64-RUNTIME-AUDIT.md). Physical presentation and live game ownership remain unvalidated; the next hardware session should cover the previously implemented resource/state optimizations, candidate decal correction and readback-free sequence in one package. Only launch the window from an isolated display-owning context. No gameplay/FPS claim.
+
+### Ports performance and physical presentation checkpoint
+
+The official Ports launch at 0b6244e confirmed CPU 1992 MHz and GPU 800 MHz
+during the sampled 600-frame replay, reducing average mixed offscreen frame
+time from 33.98 to 26.04 ms. The launcher restored the menu after both failed
+KMSDRM window attempts; the initial cause was not established. The next
+batch adds capture-free visible smoke, selectable GPU texture/blit presentation,
+same-context EGL surface refresh, default-framebuffer swap handoff, and
+first-failure reporting. Validate the window with the minimal pattern first,
+then one synthetic and real capture sequence. Do not repeat the entire 69-mode
+corpus for each physical-window attempt. Continue ARM64 live runtime work
+after the display boundary is verified; no claim of game boot or FPS.

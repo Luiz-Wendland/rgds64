@@ -60,7 +60,7 @@ int rg64_begin(rg64 *r, const float rgba[4]);
 /* GPU-resident images. Color IDs can also be used as texture IDs.
  * Depth IDs are separate; never use them as textures.
  * A color image may share a same-sized depth image with another color image.
- * (0,0) selects the original pbuffer; a nonzero color and zero depth
+ * (0,0) selects the current default drawable; a nonzero color and zero depth
  * selects a color-only target. Images start with undefined contents.
  * Bind resets viewport and scissor. Clear/copy/bind flush queued draws.
  * All functions are for the renderer's single context-owner thread. */

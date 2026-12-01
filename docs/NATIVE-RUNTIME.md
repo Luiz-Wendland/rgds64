@@ -98,3 +98,62 @@ EGL_PLATFORM=surfaceless MESA_SHADER_CACHE_DISABLE=true ./rgds64-oot-replay --se
 Use only trusted local captures; the synthetic fixture can be generated with `--fixture`. Keep output/logs local. For the physical harness, start only through a launch method that has released the menu's DRM ownership. Do not kill the menu, change firmware, or open the window from an arbitrary SSH shell. Preserve the existing port. A desktop test is `./rgds64-oot-window --frames 120 --hz 60 a.cap b.cap`. On BananaOS, the KMSDRM single-panel path can be requested with `SDL_VIDEODRIVER=kmsdrm SDL_KMSDRM_FIRST=DSI-2` and `--fullscreen --display 0` if that connector and launcher are verified. For the patched dual-panel path use `SDL_VIDEODRIVER=offscreen SDL_BANANA_PANELS=stack SDL_BANANA_TRACE=1`, the actual combined drawable dimensions, and an explicit `--region X Y W H` for the game area. Unset a forced `EGL_PLATFORM=surfaceless` before a windowed run. Do not assume equal panel dimensions. The GBM patch can fall back to readback; renderer readback counters do not measure SDL-internal readback. Inspect trace and actual display behavior before claiming zero-copy. The harness leaves non-game regions black and does not implement a second-screen UI or audio. Normal exit destroys the renderer while EGL is current, then releases SDL and the window. A finite frame limit is always enforced.
 
 See [ARM64 runtime audit](ARM64-RUNTIME-AUDIT.md) for the next game integration gates. No installed game executable has been replaced.
+
+## Physical window recovery batch
+
+The [official Ports launcher test](https://github.com/Luiz-Wendland/rgds64/issues/2#issuecomment-7329334815)
+confirmed the display handoff and menu recovery, and 800 MHz GPU / 1992 MHz CPU
+under the normal performance profile. Mixed headless replay averaged 26.04 ms
+including drain for 600 frames, vs 33.98 ms from the menu/SSH session. Both CPU
+and GPU policies changed; this is not gameplay FPS. The two SDL KMSDRM window
+attempts opened a 1024x768 GLES context but returned before a validated sequence.
+The CRTC restoration warning did not identify the initial failure.
+
+This batch keeps the successful headless blit path unchanged and adds a
+separate GPU-only texture pass for the borrowed window (default), selectable
+with `--present texture|blit`. The texture path samples the resident color
+image with a dedicated shader/VAO and nearest/linear sampler, without a CPU
+readback or a vertex upload. Both paths preserve the game target and scissor.
+The window explicitly binds the default framebuffer before SDL swap. The
+borrowed EGL drawable can be replaced while the original context/display stay
+current; its actual size is queried before/after swap. Context loss/replacement
+still fails rather than silently continuing.
+
+SDL 2.32.10 KMSDRM can recreate its EGL surface on swap and reports some swap
+failures only through its video log; see
+[upstream KMSDRM swap code](https://github.com/libsdl-org/SDL/blob/release-2.32.10/src/video/kmsdrm/SDL_kmsdrmopengles.c).
+The application now captures these errors and logs the first failing stage
+before teardown. These are plausible robustness fixes, not a proven root
+cause of the earlier physical failure.
+
+### Minimal controlled launch (one package, no game files)
+
+Use the official Ports launcher, with the same temporary isolated entry as
+the successful launcher test. Do not directly compete with banana-ui for DRM.
+Start with the capture-free visible pattern, which keeps four quadrants on
+screen for a bounded number of swaps. The top-left/top-right are red/green;
+the bottom-left/bottom-right blue/yellow. The intended single-panel command:
+
+```sh
+unset EGL_PLATFORM SDL_BANANA_PANELS
+export SDL_VIDEODRIVER=kmsdrm
+export SDL_KMSDRM_FIRST="${BANANA_TOP:-DSI-2}"
+./rgds64-oot-window --fullscreen --display 0 --hz 60 --frames 600 --smoke
+```
+
+The normal `run-port` environment already sets the connector; preserve any
+verified launcher overrides. Log stdout/stderr and exit status. Do not
+overwrite existing Ports entries. If the smoke passes, run one synthetic
+capture through the same window, then the existing six real captures.
+Only if needed compare the original `--present blit` path. The first-failure
+stage and GL/SDL error are more useful than rerunning the full corpus.
+A success log proves the application completed swaps, not that a physical
+panel was visible; confirm the colored pattern and menu recovery on-device.
+Keep the installed game, saves, firmware and governors untouched.
+
+Native tests cover texture and blit presentation, source scissor/letterbox,
+replacement EGL surface under the same context, capture-free and capture
+window runs via Xvfb, and invalid-region error reporting. Physical KMSDRM
+validation is outstanding. This window-only batch is not a new gameplay
+optimization; no repeated headless benchmark is required unless a regression
+appears.
