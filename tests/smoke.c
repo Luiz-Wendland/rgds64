@@ -1,6 +1,7 @@
 #include "rgds64.h"
 #include <stdio.h>
 #include <stdint.h>
+#include <string.h>
 #define CHECK(x) do {if(!(x)){fprintf(stderr,"failed: %s\n",#x);goto done;}}while(0)
 int main(void){
     char error[1024];
@@ -23,6 +24,15 @@ int main(void){
     CHECK(rg64_draw(r,&s,v,3));CHECK(rg64_read_rgba(r,p,sizeof p));
     CHECK(p[(32*64+32)*4+1]==255&&p[(32*64+32)*4]==0);
     CHECK(p[(60*64+2)*4]==0&&p[(60*64+2)*4+1]==0);
+    uint8_t sample[4];
+    CHECK(rg64_wait_idle(r));
+    CHECK(rg64_read_pixel(r,32,32,sample));
+    CHECK(memcmp(sample,p+4*(31*64+32),4)==0);
+    CHECK(rg64_read_pixel(r,2,3,sample));
+    CHECK(memcmp(sample,p+4*(60*64+2),4)==0);
+    CHECK(!rg64_read_pixel(r,-1,0,sample));
+    CHECK(!rg64_read_pixel(r,0,64,sample));
+    CHECK(!rg64_read_pixel(r,0,0,NULL));
     rc=0;puts("texture, triangle, depth and clear smoke passed");
 done:
     rg64_texture_delete(r,tex);rg64_destroy(r);return rc;

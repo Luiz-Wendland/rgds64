@@ -6,7 +6,7 @@
 
 /* Initial native-resolution replay, not a full RDP emulator. The interpreter
  * keeps its original TMEM and CPU geometry. Only the pixel path is replaced. */
-enum { W=320,H=240,MAX_IMAGES=16,MAX_TEX=128 };
+enum { W=320,H=240,MAX_IMAGES=16,MAX_TEX=128,PROBE_LIMIT=512 };
 typedef struct { uintptr_t addr; uint32_t id; int initialized; } Img;
 typedef struct { uint64_t key,age; int w,h; uint32_t id; } Tex;
 static struct {
@@ -17,6 +17,8 @@ static struct {
     uint32_t bound_c,bound_d,scratch;
     int sc[4],failed,approx_blend,approx_depth,approx_fog,approx_alpha;
     uint64_t age,triangles,rectangles,uploads;
+    int probe_x,probe_y,probe_truncated;
+    unsigned probe_events;
     uint8_t pixels[W*H*4];
 } a;
 
@@ -142,6 +144,50 @@ static void tile(rg64_tile *out,const GxTile *t,const GxTex *tex,int filter){
         .clip_width=(uint16_t)(tex&&tex->clipw>0?tex->clipw:1),
         .clip_height=(uint16_t)(tex&&tex->cliph>0?tex->cliph:1)};
 }
+/* Opt-in local pixel diagnostic. Bounds are conservative, not proof of
+ * coverage. Before/after readbacks force submission and may alter batching.
+ * Unchanged color cannot distinguish rejection from same-color writes. */
+typedef struct { int active; uint8_t before[4]; } Probe;
+static int probe_hits(float x0,float y0,float x1,float y1){
+    if(a.probe_x<0)return 0;
+    float x=a.probe_x+0.5f,y=a.probe_y+0.5f;
+    return x>=x0&&x<=x1&&y>=y0&&y<=y1;
+}
+static int probe_budget(void){
+    if(a.probe_events<PROBE_LIMIT){a.probe_events++;return 1;}
+    if(!a.probe_truncated){
+        fprintf(stderr,"Probe: event limit reached; trace truncated\n");
+        a.probe_truncated=1;
+    }
+    return 0;
+}
+static int probe_begin(Probe *p,float x0,float y0,float x1,float y1){
+    p->active=0;
+    if(!probe_hits(x0,y0,x1,y1)||!probe_hits(a.sc[0],a.sc[1],a.sc[2],a.sc[3])||
+       a.sc[2]<=a.sc[0]||a.sc[3]<=a.sc[1]||!probe_budget())return 1;
+    if(!rg64_read_pixel(a.r,a.probe_x,a.probe_y,p->before))return fail("probe before");
+    p->active=1;return 1;
+}
+static int probe_end(const Probe *p,const char *kind,const rg64_state *s,float zmin,float zmax){
+    if(!p->active)return 1;
+    uint8_t after[4];
+    if(!rg64_read_pixel(a.r,a.probe_x,a.probe_y,after))return fail("probe after");
+    fprintf(stderr,"Probe: event=%u kind=%s xy=%d,%d cmd=%08x color=%08x depth=%08x "
+        "geom=%08x omH=%08x omL=%08x comb=%08x/%08x zmode=%u "
+        "gl_depth_test=%u gl_depth_write=%u gl_blend=%u zrange=%.7g,%.7g "
+        "fog=%u,%u,%u,%u prim_alpha=%u "
+        "before=%u,%u,%u,%u after=%u,%u,%u,%u changed=%d\n",
+        a.probe_events,kind,a.probe_x,a.probe_y,(unsigned)gx.curCmd,
+        (unsigned)(uintptr_t)gx.cimgRaw,(unsigned)(uintptr_t)gx.zimgRaw,
+        (unsigned)gx.geom,(unsigned)gx.omH,(unsigned)gx.omL,
+        (unsigned)gx.combW0,(unsigned)gx.combW1,(unsigned)((gx.omL&GX_RM_ZMODE_MASK)>>10),
+        s?(unsigned)s->depth_test:0u,s?(unsigned)s->depth_write:0u,s?(unsigned)s->blend:0u,zmin,zmax,
+        (unsigned)gx.fogc[0],(unsigned)gx.fogc[1],(unsigned)gx.fogc[2],(unsigned)gx.fogc[3],(unsigned)gx.prim[3],
+        (unsigned)p->before[0],(unsigned)p->before[1],(unsigned)p->before[2],(unsigned)p->before[3],
+        (unsigned)after[0],(unsigned)after[1],(unsigned)after[2],(unsigned)after[3],
+        memcmp(p->before,after,4)!=0);
+    return 1;
+}
 static int material(rg64_state *s,rg64_material *m,int is_rect,int copy){
     unsigned cyc=(gx.omH>>GX_CYC_SHIFT)&3u;
     if(!copy&&cyc>GX_CYC_2)return fail("unsupported combiner cycle");
@@ -195,7 +241,16 @@ void oot_gpu_tri(const GxVtx *p,const GxVtx *q,const GxVtx *r){
         float z=fmaxf(0.f,fminf(1.f,x->sz));
         v[i]=vertex(x->sx,x->sy,z,w,x->s,x->t,col);
     }
+    Probe probe={0};
+    float zmin=0.f,zmax=0.f;
+    if(a.probe_x>=0){
+        float x0=fminf(p->sx,fminf(q->sx,r->sx)),x1=fmaxf(p->sx,fmaxf(q->sx,r->sx));
+        float y0=fminf(p->sy,fminf(q->sy,r->sy)),y1=fmaxf(p->sy,fmaxf(q->sy,r->sy));
+        zmin=fminf(p->sz,fminf(q->sz,r->sz));zmax=fmaxf(p->sz,fmaxf(q->sz,r->sz));
+        if(!probe_begin(&probe,x0,y0,x1,y1))return;
+    }
     if(!rg64_submit_material(a.r,&s,&m,v,3)){fail("triangle submission");return;}
+    if(!probe_end(&probe,"triangle",&s,zmin,zmax))return;
     a.triangles++;
 }
 static void bounds(uint32_t w0,uint32_t w1,int cyc,int b[4]){
@@ -230,20 +285,30 @@ void oot_gpu_fill(uint32_t w0,uint32_t w1){
             if(!d||!init_depth(d))return;
             float z=(float)gx_zdecomp(hi>>2)/262143.f;
             if(!clear_depth(d,fminf(z,1.f),b[0],b[1],b[2],b[3]))return;
+            if(probe_hits(b[0],b[1],b[2],b[3])&&probe_budget())
+                fprintf(stderr,"Probe: event=%u kind=depth-clear xy=%d,%d cmd=%08x depth=%08x z=%.7g\n",
+                    a.probe_events,a.probe_x,a.probe_y,(unsigned)gx.curCmd,
+                    (unsigned)(uintptr_t)gx.zimgRaw,fminf(z,1.f));
         }else{
             if(!target(0))return;
             uint8_t c[4];rgba16(hi,c);float clear[4]={c[0]/255.f,c[1]/255.f,c[2]/255.f,c[3]/255.f};
             if(!scissor(b[0]>(int)gx.scissorX0?b[0]:(int)gx.scissorX0,
                          b[1]>(int)gx.scissorY0?b[1]:(int)gx.scissorY0,
                          b[2]<(int)gx.scissorX1?b[2]:(int)gx.scissorX1,
-                         b[3]<(int)gx.scissorY1?b[3]:(int)gx.scissorY1)||
-               !rg64_clear(a.r,RG64_CLEAR_COLOR,clear,1.f)){fail("fill rectangle");return;}
+                         b[3]<(int)gx.scissorY1?b[3]:(int)gx.scissorY1)){fail("fill scissor");return;}
+            Probe probe;
+            if(!probe_begin(&probe,b[0],b[1],b[2],b[3]))return;
+            if(!rg64_clear(a.r,RG64_CLEAR_COLOR,clear,1.f)){fail("fill rectangle");return;}
+            if(!probe_end(&probe,"color-clear",NULL,0.f,0.f))return;
         }
     }else{
         rg64_state s;rg64_material m;rg64_vertex v[6];const uint8_t col[4]={0,0,0,255};
         if(!material(&s,&m,1,0))return;
-        if(rect_vertices(v,b,col,0,0,0,0,0,0,0)&&!rg64_submit_material(a.r,&s,&m,v,6)){
-            fail("combiner fill");return;
+        if(rect_vertices(v,b,col,0,0,0,0,0,0,0)){
+            Probe probe;
+            if(!probe_begin(&probe,b[0],b[1],b[2],b[3]))return;
+            if(!rg64_submit_material(a.r,&s,&m,v,6)){fail("combiner fill");return;}
+            if(!probe_end(&probe,"combiner-fill",&s,0.f,0.f))return;
         }
     }
     a.rectangles++;
@@ -260,8 +325,12 @@ void oot_gpu_rect(uint32_t w0,uint32_t w1,uint32_t h1,uint32_t h2,int flip){
     float ds=(float)(int16_t)(h2>>16)/32.f,dt=(float)(int16_t)h2/32.f;
     if(copy)ds*=0.25f;
     float fx=(float)((w1>>12)&4095)*0.25f,fy=(float)(w1&4095)*0.25f;
-    if(rect_vertices(v,b,col,fx,fy,(float)(int16_t)(h1>>16),(float)(int16_t)h1,ds,dt,flip)&&
-       !rg64_submit_material(a.r,&s,&m,v,6)){fail("texture rectangle");return;}
+    if(rect_vertices(v,b,col,fx,fy,(float)(int16_t)(h1>>16),(float)(int16_t)h1,ds,dt,flip)){
+        Probe probe;
+        if(!probe_begin(&probe,b[0],b[1],b[2],b[3]))return;
+        if(!rg64_submit_material(a.r,&s,&m,v,6)){fail("texture rectangle");return;}
+        if(!probe_end(&probe,"texture-rectangle",&s,0.f,0.f))return;
+    }
     a.rectangles++;
 }
 void oot_gpu_bg(uint32_t w1,int copy){(void)w1;(void)copy;fail("S2DEX backgrounds not implemented");}
@@ -276,15 +345,28 @@ void oot_gpu_reading(const void *p){
 }
 int oot_gpu_start(rg64 *r){
     if(!r)return 0;
-    memset(&a,0,sizeof a);a.r=r;a.sc[0]=-1;return 1;
+    memset(&a,0,sizeof a);a.r=r;a.sc[0]=-1;a.probe_x=-1;return 1;
 }
-int oot_gpu_finish(const char *path){
+int oot_gpu_set_probe(int x,int y){
+    if(!a.r||x<0||y<0||x>=W||y>=H)return 0;
+    a.probe_x=x;a.probe_y=y;return 1;
+}
+int oot_gpu_finish(const char *path,oot_gpu_timing *timing){
+    double t=timing?oot_gpu_now_ms():0;
     if(a.failed||!a.nc||!rg64_flush(a.r))return fail("no completed color image");
     /* Last color target named by the display list, or the last actual color
        image for a task that ends with a depth operation. */
     Img *c=&a.color[a.nc-1];
     for(unsigned i=0;i<a.nc;++i)if(a.color[i].addr==(uintptr_t)gx.cimgRaw)c=&a.color[i];
-    if(!bind(c->id,0)||!rg64_read_rgba(a.r,a.pixels,sizeof a.pixels))return fail("output read");
+    if(!bind(c->id,0))return fail("output target");
+    if(timing){
+        timing->flush_ms=oot_gpu_now_ms()-t;t=oot_gpu_now_ms();
+        if(!rg64_wait_idle(a.r))return fail("GPU wait");
+        timing->wait_ms=oot_gpu_now_ms()-t;t=oot_gpu_now_ms();
+    }
+    if(!rg64_read_rgba(a.r,a.pixels,sizeof a.pixels))return fail("output read");
+    if(timing){timing->readback_ms=oot_gpu_now_ms()-t;t=oot_gpu_now_ms();}
+    printf("Output color target: %08x\n",(unsigned)c->addr);
     FILE *f=path?fopen(path,"wb"):NULL;
     if(path&&!f)return fail("open PPM");
     if(f){
@@ -293,6 +375,9 @@ int oot_gpu_finish(const char *path){
             if(fwrite(a.pixels+4*(y*W+x),1,3,f)!=3){fclose(f);return fail("write PPM");}
         if(fclose(f)!=0)return fail("close PPM");
     }
+    if(timing)timing->write_ms=oot_gpu_now_ms()-t;
+    if(a.probe_x>=0)fprintf(stderr,"Probe summary: events=%u truncated=%d output_target=%08x\n",
+        a.probe_events,a.probe_truncated,(unsigned)c->addr);
     rg64_stats st;
     if(!rg64_get_stats(a.r,&st))return 0;
     printf("GPU preview: triangles=%llu rects=%llu uploads=%llu draws=%llu bytes=%llu readbacks=%llu\n",

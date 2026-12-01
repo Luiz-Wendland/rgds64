@@ -92,6 +92,12 @@ int rg64_draw_material(rg64 *r, const rg64_state *state, const rg64_material *ma
                        const rg64_vertex *vertices, size_t count);
 /* Diagnostic only: bottom-left origin, tightly packed RGBA8. */
 int rg64_read_rgba(rg64 *r, void *pixels, size_t size);
+/* Diagnostic only: one RGBA8 pixel in top-left target coordinates.
+ * Both read functions flush and synchronize; never use per draw in gameplay. */
+int rg64_read_pixel(rg64 *r, int x, int y, uint8_t rgba[4]);
+/* Diagnostic only: submit pending work and block until GL has completed.
+ * Host wait duration is not GPU execution time. */
+int rg64_wait_idle(rg64 *r);
 const char *rg64_gpu_name(rg64 *r);
 #ifdef __cplusplus
 }

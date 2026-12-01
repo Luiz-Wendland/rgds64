@@ -20,7 +20,9 @@ Exit: SDK build succeeds, loader resolves dependencies without missing symbols, 
 
 ## 3. Real OOT replay — In progress
 
-Synthetic OOTCAP1 passes on hardware. Obtain trusted local gameplay captures and run the [320x240 comparison protocol](docs/OOT-REPLAY.md) using the existing binaries; record unsupported operations and approximation counters. Do not enable 640x480 until native-resolution fidelity is characterized. Prioritize framebuffer aliases, texture feedback, depth initialization, fog, blending, coverage and S2DEX as encountered.
+Six real OOTCAP1 captures (Hyrule Field, interior and Kakariko) passed offscreen at 320x240 on Mali-G52 using c82032e, with no unsupported command reported. [Issue #2](https://github.com/Luiz-Wendland/rgds64/issues/2) records comparisons against paired ARM32 software reference PNGs generated under QEMU; this is not independent software replay or gameplay. Per-channel absolute RGB error above 32 affected 0.04–3.89% of pixels. Kakariko and distant terrain show lighting/fog discrepancies; the interior captures show a visibly different Link shadow. No confirmed root cause yet.
+
+Next: pixel probe at a differing interior shadow pixel and a distant fog pixel; correlate output color target and software probe with GPU candidate primitives. Add synthetic, ROM-free fixtures for confirmed defects. Extend the corpus to pause, dialogue and pre-rendered backgrounds. Use [the replay protocol](docs/OOT-REPLAY.md). Do not enable 640x480 until native-resolution fidelity is characterized. Preserve explicit unsupported-operation reporting.
 
 Exit: representative gameplay captures replay without crashes or unhandled operations, with documented visual comparisons and explicit tolerances. No ROM-derived captures in git. No claim of exact RDP emulation.
 
@@ -30,15 +32,15 @@ Initial packed-vertex conversion for SM64/MK64 passed native CI 46750549177; aff
 
 Exit: at least two distinct game frontends use the same core without game-specific renderer forks; synthetic adapter tests cover state, texture upload, vertex conversion and lifecycle.
 
-## 5. Native runtime integration — Planned
+## 5. Native runtime integration — Planned (ABI audit may run alongside phase 3)
 
-Prefer fully AArch64 runtime. Integrate EGL/GBM/KMS or SDL2 KMSDRM presentation with a single DRM owner, input, audio, pacing and safe resource ownership. Keep software reference intact. A fixed-width ARM32 bridge is only a fallback if justified by profiling and ABI constraints.
+Prefer fully AArch64 runtime; audit fixed-width game layouts, native-pointer assumptions, relocation and generated asset metadata before switching the game build. Develop an isolated native platform/interpreter harness without ROM data, then integrate with real game data locally. Do not wait for pixel-exact fidelity to start the ABI audit. Integrate EGL/GBM/KMS or SDL2 KMSDRM presentation with a single DRM owner, input, audio, pacing and safe resource ownership. Keep software reference intact. A fixed-width ARM32 bridge is only a fallback if justified by profiling and ABI constraints.
 
 Exit: first playable OOT build boots, loads local game data, renders representative scenes, accepts input and saves, with normal game speed and no per-frame CPU readback for presentation.
 
 ## 6. Performance — Planned
 
-Profile actual Cortex-A55/Mali hardware before optimizing. Measure CPU thread time, GPU time where supported, draw calls, uploads, waits, frame pacing and actual presented frames. Optimize interpreter dispatch, texture cache, state changes, geometry and interpolation as evidence warrants. Consider AArch64 NEON, retained geometry and GPU transforms only with correctness tests.
+Begin with opt-in cold replay stage instrumentation; then add a repeated, state-reset replay with a persistent context and report warm/cold costs separately. Profile actual Cortex-A55/Mali hardware before optimizing. Measure CPU thread time, GPU time where supported, draw calls, uploads, waits, frame pacing and actual presented frames. Optimize interpreter dispatch, texture cache, state changes, geometry and interpolation as evidence warrants. Consider AArch64 NEON, retained geometry and GPU transforms only with correctness tests.
 
 Exit for OOT target: 60 presented FPS at 320x240, normal simulation/audio speed, no sustained slowdown across representative light and heavy scenes. Report frame-time percentiles, missed frames, clocks and thermal conditions; do not substitute synthetic replay FPS or draw counts for gameplay FPS.
 
@@ -62,4 +64,4 @@ Exit: each advertised game has reproducible build instructions, a device test an
 
 ## Current checkpoint
 
-BananaOS offscreen hardware diagnostics passed. The next gate is real-capture replay at 320x240; the comparison tools can reuse the validated binary without another device build. Adapter work can proceed independently without delaying correctness validation. Do not turn the project into a full emulator, a collection of unrelated forks or a rewrite of Shipwright. Update this file when acceptance evidence changes; avoid speculative completion percentages.
+BananaOS offscreen hardware diagnostics and the first six real captures passed. Phase 3 remains in progress: diagnose fog/shadow differences, establish visual acceptance, and expand UI coverage. Pixel probe and cold stage timing are implemented for the next diagnostic package; run native CI before a single release-derived BananaOS build. Begin the AArch64 ABI/platform audit in parallel; preserve the ARM32 software baseline. Defer new game adapter integration until the OOT GPU runtime path is established. Do not turn the project into a full emulator, a collection of unrelated forks or a rewrite of Shipwright. Update this file when acceptance evidence changes; avoid speculative completion percentages.

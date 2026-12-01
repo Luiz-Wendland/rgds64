@@ -461,4 +461,15 @@ int rg64_read_rgba(rg64 *r,void *pixels,size_t size){
     if(glGetError()!=GL_NO_ERROR)return 0;
     r->stats.readbacks++;return 1;
 }
+int rg64_read_pixel(rg64 *r,int x,int y,uint8_t rgba[4]){
+    if(!r||!rgba||x<0||y<0||x>=r->width||y>=r->height||!rg64_flush(r))return 0;
+    glReadPixels(x,r->height-1-y,1,1,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
+    if(glGetError()!=GL_NO_ERROR)return 0;
+    r->stats.readbacks++;return 1;
+}
+int rg64_wait_idle(rg64 *r){
+    if(!rg64_flush(r))return 0;
+    glFinish();
+    return glGetError()==GL_NO_ERROR;
+}
 const char *rg64_gpu_name(rg64 *r){return r?(const char *)glGetString(GL_RENDERER):NULL;}

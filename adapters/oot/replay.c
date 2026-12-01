@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <string.h>
+#include <time.h>
 
 #define BASE 0x80000000u
 #define SPAN (16u<<20)
@@ -54,12 +55,30 @@ static int fixture(const char *path){
     write32(f,BASE+0x1000);fwrite(page,1,sizeof page,f);
     return fclose(f)==0;
 }
+double oot_gpu_now_ms(void){
+    struct timespec ts;
+    if(clock_gettime(CLOCK_MONOTONIC,&ts)!=0)return 0;
+    return ts.tv_sec*1000.0+ts.tv_nsec/1000000.0;
+}
+static int parse_probe(const char *s,int *x,int *y){
+    char *end;long px=strtol(s,&end,10);
+    if(end==s||*end!=','||px<0||px>=320)return 0;
+    const char *ys=end+1;long py=strtol(ys,&end,10);
+    if(end==ys||*end||py<0||py>=240)return 0;
+    *x=(int)px;*y=(int)py;return 1;
+}
 int main(int argc,char **argv){
     if(argc==3&&!strcmp(argv[1],"--fixture"))return fixture(argv[2])?0:1;
-    if(argc!=3){fprintf(stderr,"usage: %s trusted-local.cap output.ppm\n",argv[0]);return 2;}
+    int arg=1,px=-1,py=-1,timing=0;
+    if(argc>1&&!strcmp(argv[1],"--probe")){
+        if(argc!=5||!parse_probe(argv[2],&px,&py)){fprintf(stderr,"invalid probe: expected X,Y within 320x240\n");return 2;}
+        arg=3;
+    }else if(argc>1&&!strcmp(argv[1],"--timing")){arg=2;timing=1;}
+    if(argc-arg!=2||argv[arg][0]=='-'){fprintf(stderr,"usage: %s [--probe X,Y | --timing] trusted-local.cap output.ppm\n",argv[0]);return 2;}
+    double t=timing?oot_gpu_now_ms():0,load_ms=0,egl_ms=0,setup_ms=0,submit_ms=0;
     /* The capture reader bounds its own allocations and page writes. The
        inherited interpreter is not a sandbox: only run trusted local captures. */
-    FILE *f=fopen(argv[1],"rb");uint8_t header[24];
+    FILE *f=fopen(argv[arg],"rb");uint8_t header[24];
     if(!f||fread(header,1,sizeof header,f)!=sizeof header||memcmp(header,"OOTCAP1",8)){
         if(f)fclose(f);fprintf(stderr,"invalid capture\n");return 1;
     }
@@ -86,14 +105,24 @@ int main(int argc,char **argv){
     if(!seen[(dl-BASE)/4096]||fgetc(f)!=EOF)ok=0;
     fclose(f);
     if(!ok){fprintf(stderr,"invalid capture pages\n");munmap(mem,SPAN);return 1;}
+    if(timing){load_ms=oot_gpu_now_ms()-t;t=oot_gpu_now_ms();}
     char error[1024];rg64 *r=rg64_create(320,240,error,sizeof error);
     if(!r){fprintf(stderr,"%s\n",error);munmap(mem,SPAN);return 1;}
+    if(timing){egl_ms=oot_gpu_now_ms()-t;t=oot_gpu_now_ms();}
     printf("renderer: %s\n",rg64_gpu_name(r));
     gx_ram_end=end;gx_hr_max=gx_hr_max_opt=320;gx_hr_fixo=1;
     gx_fast=0;gx_brilho=0;gx_pontilhado=0;
     gx_rdp_init();gx_cap_load(&st);gx_hr_pass_begin();
     oot_gpu_start(r);
-    ok=gx_render(dl,NULL)==0&&gx.nBad==0&&oot_gpu_finish(argv[2]);
+    if(px>=0&&!oot_gpu_set_probe(px,py)){oot_gpu_stop();munmap(mem,SPAN);return 2;}
+    if(timing){setup_ms=oot_gpu_now_ms()-t;t=oot_gpu_now_ms();}
+    ok=gx_render(dl,NULL)==0&&gx.nBad==0;
+    if(timing)submit_ms=oot_gpu_now_ms()-t;
+    oot_gpu_timing stages={0};
+    ok=ok&&oot_gpu_finish(argv[arg+1],timing?&stages:NULL);
+    if(ok&&timing)printf("Cold replay wall ms: capture_load=%.3f egl_create=%.3f setup=%.3f "
+        "interpret_submit=%.3f flush_target=%.3f gpu_wait=%.3f readback=%.3f ppm_write=%.3f\n",
+        load_ms,egl_ms,setup_ms,submit_ms,stages.flush_ms,stages.wait_ms,stages.readback_ms,stages.write_ms);
     oot_gpu_stop();munmap(mem,SPAN);
     if(!ok)fprintf(stderr,"replay failed; no validated output\n");
     return ok?0:1;

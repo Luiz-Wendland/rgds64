@@ -39,9 +39,9 @@ RGB MAE/RMSE, maximum channel error, exact pixel fraction, five-high-bit equal p
 
 ## Timing
 
-The current GPU binary prints draw/upload/readback and approximation counters, not stage timings. The collector records process duration when time is installed. The software replay reports gx_render duration; it is not directly comparable to total GPU process time, especially across different hosts. Do not calculate gameplay FPS from either.
+The hardware-tested c82032e binary prints draw/upload/readback and approximation counters, not stage timings. A subsequent diagnostic build adds opt-in cold stage timing (see below). The collector records process duration when time is installed. The software replay reports gx_render duration; it is not directly comparable to total GPU process time, especially across different hosts. Do not calculate gameplay FPS from either.
 
-After first real-capture results, add one instrumented build if warranted: monotonic capture-load, EGL-init, interpreter+CPU submission, final flush, GPU completion (fence wait or supported disjoint timer query), readback and output write timings. A flush is not GPU completion. A readback may include synchronization; keep diagnostic synchronization out of the normal gameplay path. Record warm/cold shader behavior and CPU/GPU clocks/thermal state. Only same-device comparable measurements support speedup claims.
+After the first real-capture results, the next diagnostic build adds monotonic capture-load, EGL-init, interpreter+CPU submission, final flush, GPU completion wait, readback and output write timings. A supported disjoint timer query and warm repeat are future work. A flush is not GPU completion. A readback may include synchronization; keep diagnostic synchronization out of the normal gameplay path. Record warm/cold shader behavior and CPU/GPU clocks/thermal state. Only same-device comparable measurements support speedup claims.
 
 ## Native integration gates
 
@@ -49,4 +49,19 @@ The current oot-rgds-test build uses ARM32 (including -marm, -mfloat-abi=hard, M
 
 Presentation currently uses CPU-written DRM dumb buffers in port/rgds/display.c. Before replacing it, inspect the BananaOS SDL KMSDRM/GBM path and verify the existing zero-copy support in the target firmware (including panel selection, orientation, shared scanout/import formats and DRM ownership). The current RGDS64 renderer owns a surfaceless EGL context and pbuffer; a future integration must support a single owner presentation context, resident targets and GPU blit/swap without per-frame CPU readback. Verify launcher permissions for card0, card1 and renderD128 under the actual launcher; keep one DRM owner, restore the menu on exit and preserve audio/input. Only then test an isolated playable build.
 
-No real-capture results or gameplay claims are recorded by this document. First acceptance evidence is a private 320x240 corpus report, including failures and visual review.
+## Real-capture checkpoint
+
+[Issue #2](https://github.com/Luiz-Wendland/rgds64/issues/2) records six real gameplay captures successfully rendered with c82032e on Mali-G52 at 320x240. The reference images were produced alongside the captures by ARM32 --gfx-ref under QEMU on PC, not by the separate software replay collector. Treat those images as a paired visual reference, not a same-device timing baseline. The shadow and fog differences are hypotheses for investigation, not confirmed defects in specific code paths. Keep subsequent raw captures and derived images/logs local. No game is integrated or certified playable.
+
+## Opt-in diagnostic modes (next binary)
+
+Normal invocation remains unchanged. After native CI and a release-derived device build, run these modes separately on trusted local captures:
+
+```sh
+./rgds64-oot-replay --probe 160,200 interior.cap probed.ppm > probe.log 2>&1
+./rgds64-oot-replay --timing interior.cap timed.ppm > timing.log 2>&1
+```
+
+Coordinates are top-left 320x240 pixels; the example coordinate is illustrative, select the actual differing pixel from the local panel. Probe logs conservative candidate primitives, target addresses, raw geometry/other-mode/combiner state, mapped GL depth/blend flags, vertex depth range, fog color, and before/after RGBA. Explicit depth clears are logged separately. The final color target is printed for both normal and probed replay. Candidate bounding boxes are not coverage tests; unchanged color does not establish depth rejection. The probe flushes and reads a pixel before and after each candidate (up to 512 events, with a truncation marker). Do not benchmark with the probe enabled. Compare probed and ordinary PPMs for identical output before trusting the trace. Use the donor software replay's --probe X,Y at the same coordinate if available, including its reported depth tolerance, and correlate commands locally. Do not publish command addresses or trace logs.
+
+Timing reports one cold replay using monotonic wall time: capture loading, EGL creation, interpreter setup, interpretation plus CPU submission (including any implicit driver work), final flush/target bind, blocking GL completion wait, readback, and PPM output. GL work may overlap earlier stages; the blocking wait is only remaining host wait, not isolated GPU execution time. Neither the probe nor timing mode is a gameplay benchmark. Warm repeated replay still requires explicit capture, interpreter and GPU resource reset while preserving a context; implement it separately after validating this instrumentation.
