@@ -31,6 +31,11 @@ typedef struct {
 rg64_oot_local *rg64_oot_local_start(const rg64_oot_local_config *config,
                                       char *error,size_t error_size);
 int rg64_oot_local_task(rg64_oot_local *s,uintptr_t dl,uint32_t *commands);
+int rg64_oot_local_task_stats(rg64_oot_local *s,uintptr_t dl,uint32_t *commands,
+                               rg64_oot_local_stats *out);
+/* Synchronous test-only presentation; no concurrent VI publisher. Unknown
+ * targets return 0, without treating a deferred VI as a rendered image. */
+int rg64_oot_local_present(rg64_oot_local *s,uintptr_t address);
 int rg64_oot_local_sync(rg64_oot_local *s,uintptr_t addr,uint32_t bytes);
 int rg64_oot_local_invalidate(rg64_oot_local *s,uintptr_t addr,uint32_t bytes);
 int rg64_oot_local_depth(rg64_oot_local *s,uintptr_t addr,const int xy[][2],

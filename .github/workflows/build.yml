@@ -37,14 +37,17 @@ jobs:
       - name: Package diagnostic binaries
         run: |
           mkdir -p package
-          cp build/rgds64-smoke build/rgds64-combiner build/rgds64-tiles build/rgds64-targets build/rgds64-oot-replay build/rgds64-oot-window build/rgds64-oot-bridge build/rgds64-oot-bridge-test build/rgds64-oot-zc build/rgds64-oot-zc-test build/rgds64-oot-s2dex-test build/rgds64-miyoo64-test build/rgds64-zc-diagnostics-test build/rgds64-fi-wire-test build/rgds64-panfrost-profile-test build/rgds64-oot-zc-fi-test build/rgds64-fi-snapshot-test build/rgds64-native-menu-test build/rgds64-native-pcm-test build/rgds64-oot-native-test package/
+          cp build/rgds64-smoke build/rgds64-combiner build/rgds64-tiles build/rgds64-targets build/rgds64-oot-replay build/rgds64-oot-window build/rgds64-oot-bridge build/rgds64-oot-bridge-test build/rgds64-oot-zc build/rgds64-oot-zc-test build/rgds64-oot-s2dex-test build/rgds64-miyoo64-test build/rgds64-zc-diagnostics-test build/rgds64-fi-wire-test build/rgds64-panfrost-profile-test build/rgds64-oot-zc-fi-test build/rgds64-fi-snapshot-test build/rgds64-native-menu-test build/rgds64-native-pcm-test build/rgds64-oot-native-test build/rgds64-native-owner-test build/rgds64-oot-local-test build/rgds64-oot-local-dso-test build/rgds64-oot-local-compat-test package/
+          cp -L build/librgds64-oot-local.so.1 package/
+          cp build/librgds64-oot-local-compat.a package/
+          cp include/rg64_oot_local.h include/rg64_oot_zc_client.h include/rg64_oot_zc_wire.h include/rg64_fi_wire.h include/rgds64.h package/
           uname -m > package/architecture.txt
           ldd build/rgds64-oot-replay > package/dependencies.txt
           file package/rgds64-* > package/elf.txt
           cp tools/device-check.sh tools/analyze-zc-session.py package/
           cp third_party/oot-miyoo-LICENSE.txt package/
           git rev-parse HEAD > package/renderer-commit.txt
-          (cd package && sha256sum rgds64-* > SHA256SUMS)
+          (cd package && sha256sum rgds64-* librgds64-* > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: rgds64-diagnostics-${{ matrix.runner }}

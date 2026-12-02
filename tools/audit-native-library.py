@@ -6,7 +6,7 @@ import re
 import subprocess
 
 EXPORTS={
-    "rg64_oot_local_"+x for x in ("start","task","sync","invalidate","depth","vi",
+    "rg64_oot_local_"+x for x in ("start","task","task_stats","present","sync","invalidate","depth","vi",
                                   "ui","get_stats","failed","quit_requested","stop","destroy")
 }
 def readelf(flag,path):

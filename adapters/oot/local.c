@@ -10,7 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 
-enum { TASK,SYNC,INVALIDATE,DEPTH,STATS };
+enum { TASK,SYNC,INVALIDATE,DEPTH,STATS,PRESENT };
 typedef struct {
     int op;
     uintptr_t addr;
@@ -79,12 +79,21 @@ static int init(void *p){
     if(!s->native){fprintf(stderr,"[rgds-local] %s\n",s->error);atomic_store(&s->fatal,1);return 0;}
     return 1;
 }
+static int tick(void *p);
+static int read_stats(rg64_oot_local *s,rg64_oot_local_stats *out){
+    if(!out||!rg64_oot_native_stats(s->native,&out->gpu,&out->tasks,&out->submitted_presents))return 0;
+    out->swaps=s->swaps;out->depth_queries=s->depth_queries;out->color_syncs=s->color_syncs;
+    out->menu_redraws=s->menu_redraws;out->menu_swaps=s->menu_swaps;return 1;
+}
 static int dispatch(void *p,void *request){
     rg64_oot_local *s=p;Request *r=request;
     if(atomic_load(&s->fatal))return 0;
     int ok=0;
     switch(r->op){
-    case TASK:ok=rg64_oot_native_task(s->native,r->addr,r->commands);break;
+    case TASK:
+        ok=rg64_oot_native_task(s->native,r->addr,r->commands);
+        if(ok&&r->stats)ok=read_stats(s,r->stats);
+        break;
     case SYNC:
         ok=rg64_oot_native_sync(s->native,r->addr,r->bytes);
         if(ok)s->color_syncs++;
@@ -94,11 +103,10 @@ static int dispatch(void *p,void *request){
         ok=rg64_oot_native_depth(s->native,r->addr,r->xy,r->count,r->words);
         if(ok)s->depth_queries+=r->count;
         break;
-    case STATS:
-        ok=rg64_oot_native_stats(s->native,&r->stats->gpu,&r->stats->tasks,&r->stats->submitted_presents);
-        if(ok){r->stats->swaps=s->swaps;r->stats->depth_queries=s->depth_queries;r->stats->color_syncs=s->color_syncs;
-            r->stats->menu_redraws=s->menu_redraws;r->stats->menu_swaps=s->menu_swaps;}
-        break;
+    case STATS:ok=read_stats(s,r->stats);break;
+    case PRESENT:
+        if(!rg64_oot_local_vi(s,r->addr)||!tick(s))return 0;
+        return !s->pending&&s->last_valid&&s->last_addr==r->addr;
     }
     return ok?1:error(s,"native graphics ownership request failed");
 }
@@ -223,6 +231,14 @@ static int call(rg64_oot_local *s,Request *r){
 }
 int rg64_oot_local_task(rg64_oot_local *s,uintptr_t dl,uint32_t *commands){
     Request r={.op=TASK,.addr=dl,.commands=commands};return call(s,&r);
+}
+int rg64_oot_local_task_stats(rg64_oot_local *s,uintptr_t dl,uint32_t *commands,
+                               rg64_oot_local_stats *out){
+    if(!out)return 0;
+    Request r={.op=TASK,.addr=dl,.commands=commands,.stats=out};return call(s,&r);
+}
+int rg64_oot_local_present(rg64_oot_local *s,uintptr_t addr){
+    Request r={.op=PRESENT,.addr=addr};return call(s,&r);
 }
 int rg64_oot_local_sync(rg64_oot_local *s,uintptr_t addr,uint32_t bytes){
     Request r={.op=SYNC,.addr=addr,.bytes=bytes};return call(s,&r);

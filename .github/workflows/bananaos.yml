@@ -35,18 +35,24 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p package
-          cp build-banana/rgds64-{smoke,combiner,tiles,targets,oot-replay,oot-window,oot-bridge,oot-bridge-test,oot-zc,oot-zc-test,oot-s2dex-test,miyoo64-test,zc-diagnostics-test,fi-wire-test,panfrost-profile-test,oot-zc-fi-test,fi-snapshot-test} package/
+          cp build-banana/rgds64-{smoke,combiner,tiles,targets,oot-replay,oot-window,oot-bridge,oot-bridge-test,oot-zc,oot-zc-test,oot-s2dex-test,miyoo64-test,zc-diagnostics-test,fi-wire-test,panfrost-profile-test,oot-zc-fi-test,fi-snapshot-test,native-menu-test,native-pcm-test,oot-native-test,native-owner-test,oot-local-test,oot-local-dso-test,oot-local-compat-test} package/
+          cp -L build-banana/librgds64-oot-local.so.1 package/
+          cp build-banana/librgds64-oot-local-compat.a package/
+          cp include/rg64_oot_local.h include/rg64_oot_zc_client.h include/rg64_oot_zc_wire.h include/rg64_fi_wire.h include/rgds64.h package/
+          python3 tools/audit-native-library.py package/librgds64-oot-local.so.1 --aarch64
           cp tools/device-check.sh tools/diagnose-corpus.sh tools/analyze-zc-session.py third_party/oot-miyoo-LICENSE.txt banana-sdk/provenance.txt package/
           rootfs="$PWD/banana-sdk/rootfs"
           for binary in package/rgds64-*; do
             file "$binary"
             readelf -h -l -d -V "$binary"
             readelf -h "$binary" | grep -q AArch64
-            qemu-aarch64 -L "$rootfs" -E LD_TRACE_LOADED_OBJECTS=1 "$binary"
+            qemu-aarch64 -L "$rootfs" -E LD_LIBRARY_PATH="$PWD/package" -E LD_TRACE_LOADED_OBJECTS=1 "$binary"
           done | tee package/elf-audit.txt
           if grep -E 'not found|undefined symbol' package/elf-audit.txt; then exit 1; fi
           qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-oot-replay --fixture "$RUNNER_TEMP/synthetic.cap"
           test -s "$RUNNER_TEMP/synthetic.cap"
+          qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-native-owner-test
+          qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-native-menu-test
           qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-fi-wire-test
           qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-panfrost-profile-test
           rc=0
@@ -64,7 +70,7 @@ jobs:
           readelf -h package/oot-zc-test-armhf | grep -q 'Machine:.*ARM'
           if readelf -l package/oot-zc-test-armhf | grep -q INTERP; then exit 1; fi
           git rev-parse HEAD > package/renderer-commit.txt
-          (cd package && sha256sum rgds64-* oot-zc-test-armhf > SHA256SUMS)
+          (cd package && sha256sum rgds64-* librgds64-* oot-zc-test-armhf > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: rgds64-bananaos-0.5.3.6-diagnostics

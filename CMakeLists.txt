@@ -184,6 +184,16 @@ if(RG64_OOT_SOURCE)
                 "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/adapters/oot/local.map" "-Wl,--no-undefined")
             set_property(TARGET rgds64-oot-local-shared APPEND PROPERTY LINK_DEPENDS
                 "${CMAKE_CURRENT_SOURCE_DIR}/adapters/oot/local.map")
+            add_library(rgds64-oot-local-compat STATIC adapters/oot/zc_local_client.c)
+            target_include_directories(rgds64-oot-local-compat PUBLIC include)
+            target_link_libraries(rgds64-oot-local-compat PUBLIC rgds64-oot-local-shared)
+            add_executable(rgds64-oot-local-compat-test tests/zc-local-client.c)
+            target_link_libraries(rgds64-oot-local-compat-test PRIVATE rgds64-oot-local-compat)
+            add_test(NAME oot-local-v4-client COMMAND ${CMAKE_COMMAND} -E env
+                "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:rgds64-oot-local-shared>"
+                $<TARGET_FILE:rgds64-oot-local-compat-test>)
+            set_tests_properties(oot-local-v4-client PROPERTIES
+                ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1" TIMEOUT 60)
             add_executable(rgds64-oot-local-dso-test tests/oot-local.c)
             target_compile_definitions(rgds64-oot-local-dso-test PRIVATE TEST_DSO_ISOLATION)
             target_link_options(rgds64-oot-local-dso-test PRIVATE -Wl,--export-dynamic)
