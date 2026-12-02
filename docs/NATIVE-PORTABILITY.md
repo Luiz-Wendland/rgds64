@@ -1,0 +1,49 @@
+# RGDS64 native portability
+
+This branch joins the latest v4 OoT renderer (4a051de) with the SM64 recipe
+and platform code from experimental/sm64-rgds-menu (ca7957f). It deliberately
+does not merge the older renderer revisions from that branch.
+
+## One platform, separate game adapters
+
+| Layer | Shared implementation | Game-specific responsibility |
+| --- | --- | --- |
+| SDK | tools/banana-sdk.sh; pinned BananaOS 0.5.3.6 / Cortex-A55 | Link profile and additional static archives |
+| Platform state | RGDS64::platform, ports/common | Actual game pause/resume and input mapping |
+| SDL services | RGDS64::platform_sdl, ports/common | Mixer rate, audio ownership and scheduler |
+| Graphics | RGDS64 low-level GLES library | Fast3D interpreter, command ABI, assets and renderer ownership |
+| SM64 | ports/miyoo64/sm64/port.json | Pinned donor, private ROM and patched build |
+| OoT | RGDS64::oot_native plus the v4 worker | USA Rev 1.1 assets, native LP64 runtime and canonical VI |
+| Storage | Separate per-port local settings and saves | Native game save format |
+
+The menu source and layout are shared. The existing two-rate SM64 API
+retains its default and RGDSM1 settings format. New games call
+rgds_menu_init_modes with their supported targets (OoT: 20/30/60, default
+20). Input is normalized to per-source snapshots. Draw through the same
+rectangle callback, not a second display owner. F alone must never exit.
+An adapter must actually stop simulation and audio before claiming pause.
+
+The SM64 manifest automatically imports these same common files into its
+private prepared work tree. The SDL services are optional CMake targets
+for future native consumers; no claim that OoT already uses those modules.
+
+## Acceptance order
+
+1. Complete the private ARM64 OoT build in oot-rgds-test using its pinned
+   renderer. Do not change the currently tested worker or the stable port.
+2. Validate direct canonical rendering on x86_64 and AArch64 without ROMs;
+   compile against the release SDK before an on-device attempt.
+3. Integrate the direct renderer into a new OoT build profile. Audit
+   duplicate donor symbols, the ELF static/guest ranges, game-thread
+   synchronization and dynamic EGL/SDL ABI versus the current static game.
+4. Wire the shared menu and PCM lifecycle only at a verified safe frame
+   boundary. Preserve saves and the proven speaker route during A/B.
+5. Implement safe native intermediate state isolation. Compare matched
+   scenes against the v4 worker before enabling the direct 30/60 targets.
+6. Keep each game recipe, assets and timing independent. Do not advertise
+   an N64 game as portable simply because the common platform compiles.
+
+The direct adapter currently targets trusted 16 MiB guest addresses and one
+graphics-owner thread. It is not a general emulator core and does not
+replace game-specific asset handling. The CI is ROM-free; keep generated
+game binaries, ROMs, private data and saves out of published artifacts.

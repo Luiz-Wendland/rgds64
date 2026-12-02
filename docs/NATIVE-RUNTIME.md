@@ -161,3 +161,28 @@ appears.
 ## Validated BananaOS GBM alternative
 
 The [hardware report](https://github.com/Luiz-Wendland/rgds64/issues/2#issuecomment-7329599601) used the same `68eaaee` artifact and official Ports launcher without rebuilding. SDL's patched `offscreen` driver with `SDL_BANANA_PANELS=stack` established EGL on GBM at 1024x1536; the test used the top 1024x768 region. The paced colored smoke and synthetic capture completed 600 frames each, and six real captures completed 600 unpaced frames in 16.711 s. Exact pre/post RGBA validation passed. The menu recovered in 296 ms. Direct visual confirmation of the panel was not recorded, and renderer readback counters do not establish zero SDL-internal copies. Use this GBM path for the next isolated live ARM64 runtime test; the KMSDRM first-swap error is separate and unresolved. The results are not game FPS.
+
+## In-process canonical runtime (experimental portability branch)
+
+The RGDS64::oot_native CMake target and include/rg64_oot_native.h expose
+the existing live RDP/TMEM interpreter directly to a same-process owner
+thread. It consumes trusted caller-mapped guest memory; it does not fork,
+map a memfd, mirror static pages or copy IPC messages. The platform remains
+responsible for the EGL context, SDL swap, VI timing and input/audio.
+A missing completed VI image is deferred, not synthesized from stale RAM.
+Explicit CPU color sync/invalidation and batched depth queries use the same
+resident ownership rules as the worker.
+
+The direct test exercises real synthetic display lists, partial CPU writes,
+depth queries, a wrong-thread rejection, and VI generation deduplication.
+This is a standalone ROM-free consumer, NOT a linked or booted Zelda.
+
+Do not link this archive beside the original game's gx_* interpreter objects:
+the donor uses global state. Replace the duplicate interpreter or namespace
+its private symbols and establish one owner thread first. In particular,
+the worker's private MAP_FIXED scratch remap cannot be used inside a live
+game process. Preserve the current v4 worker as a reference and fallback.
+Native interpolation needs a write-isolated task snapshot or an explicit
+read-only guest resolver plus scratch-owned writes and independent RDP state.
+Only after actual ARM64 game boot is confirmed should the direct backend be
+wired into its runtime.
