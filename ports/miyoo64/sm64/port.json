@@ -144,7 +144,8 @@
     "O2, O3 and LTO builds use profile-specific recipe identities, preventing reuse of stale objects/receipts across profiles",
     "per-shader GLES3 VAO layouts persist across shader switches; game depth discarded only after completed draw, next pose clears it",
     "normal Ports launch emits schema-2 summary with actual display settings and clocks; opt-in detailed capture preserves Panfrost profiling state on clean exit; mixed windows discarded",
-    "capture identifies executable by SHA256; trace-only gfx_run duration is distinct from mixed host work and physical panel timing"
+    "capture identifies executable by SHA256; trace-only gfx_run duration is distinct from mixed host work and physical panel timing",
+    "Panfrost samples deduplicate DRM clients, aggregate distinct same-device clients, report explicit invalid reason and raw engine time delta"
   ],
   "distribution": "source-and-patches-only",
   "stage": {
@@ -300,6 +301,10 @@
     {
       "common": "rgds_panfrost_profile.inc",
       "target": "port/src/pc/gfx/rgds_panfrost_profile.inc"
+    },
+    {
+      "common": "rgds_gpu_fdinfo.h",
+      "target": "port/src/pc/gfx/rgds_gpu_fdinfo.h"
     }
   ],
   "stage_support": [

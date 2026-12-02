@@ -137,3 +137,16 @@ GPU utilization or panel flips from these values. This is useful to compare
 034f98a, b186027 and later SM64 binaries or the independent Zelda process
 on identical hardware/settings. Avoid running the external sampler on only
 one side of an A/B; its own overhead and device activity must match.
+
+### Panfrost diagnostic refinement
+
+The DRM fdinfo ABI identifies duplicated descriptors by client ID (and
+pdev when present). Aggregate distinct clients on the same device instead
+of rejecting every multi-client session. The sample has its own clock.
+Each window records gpu_status, client/descriptor/missing-field counts,
+raw engine time deltas, actual sampling interval and profiling readback.
+A regression waits for the previous high-water counter. The kernel's
+estimated job durations can exceed wall time; report the raw values and
+rate_over_100, never clamp or misrepresent as whole-GPU utilization.
+Sources: https://docs.kernel.org/gpu/drm-usage-stats.html and
+https://docs.kernel.org/gpu/panfrost.html. Physical validation remains needed.

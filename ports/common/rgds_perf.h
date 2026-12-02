@@ -6,6 +6,7 @@ enum { RGDS_PERF_HISTORY=48, RGDS_PERF_HUD_LINES=6, RGDS_PERF_HUD_COLS=64 };
 typedef struct {
     uint64_t serial;
     bool valid, gpu_valid;
+    const char *gpu_status; /* static diagnostic token */
     unsigned history_count, late_intervals, interval_count;
     long cpu_khz,gpu_hz,temp_mc;
     double between_ms;

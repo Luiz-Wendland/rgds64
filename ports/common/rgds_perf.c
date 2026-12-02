@@ -2,6 +2,7 @@
 #include "rgds_perf.h"
 #include "rgds_banana_metrics.h"
 #include "rgds_panfrost_profile.inc"
+#include "rgds_gpu_fdinfo.h"
 #include <SDL2/SDL.h>
 #include <dirent.h>
 #include <inttypes.h>
@@ -34,94 +35,49 @@ static int level_id = -1, area_id = -1, audio_frames = -1;
 static RgdsFast3DStats fast3d;
 static uint64_t render_calls,gpu_retry_after;
 
-struct gpu_sample {
-    uint64_t client, fragment, tiler;
-    int valid;
-};
-static struct gpu_sample gpu_previous;
-
-static struct gpu_sample parse_gpu_fd(FILE *fd)
+static RgdsGpuSample gpu_previous={.status=RGDS_GPU_WARMUP};
+static RgdsGpuSample sample_gpu(void)
 {
-    struct gpu_sample s = {0};
-    unsigned seen = 0;
-    char line[256], value[32], unit[8];
-    while (fgets(line, sizeof line, fd)) {
-        if (sscanf(line, "drm-driver: %31s", value) == 1 && !strcmp(value, "panfrost"))
-            seen |= 1;
-        if (sscanf(line, "drm-client-id: %" SCNu64, &s.client) == 1)
-            seen |= 2;
-        if (sscanf(line, "drm-engine-fragment: %" SCNu64 " %7s", &s.fragment, unit) == 2 &&
-            !strcmp(unit, "ns"))
-            seen |= 4;
-        if (sscanf(line, "drm-engine-vertex-tiler: %" SCNu64 " %7s", &s.tiler, unit) == 2 &&
-            !strcmp(unit, "ns"))
-            seen |= 8;
-    }
-    s.valid = seen == 15;
-    return s;
-}
-
-static struct gpu_sample sample_gpu(void)
-{
-    struct gpu_sample current = {0};
-    DIR *dir = opendir("/proc/self/fdinfo");
-    if (!dir)
-        return current;
+    RgdsGpuSample s={0};
+    DIR *dir=opendir("/proc/self/fdinfo");
+    if(!dir){s.status=RGDS_GPU_NO_FDINFO;return s;}
     struct dirent *entry;
-    while ((entry = readdir(dir))) {
-        if (strspn(entry->d_name, "0123456789") != strlen(entry->d_name))
-            continue;
+    while((entry=readdir(dir))){
+        if(strspn(entry->d_name,"0123456789")!=strlen(entry->d_name))continue;
         char path[64];
-        int n = snprintf(path, sizeof path, "/proc/self/fdinfo/%s", entry->d_name);
-        if (n < 0 || (size_t)n >= sizeof path)
-            continue;
-        FILE *fd = fopen(path, "r");
-        if (!fd)
-            continue;
-        const struct gpu_sample s = parse_gpu_fd(fd);
-        fclose(fd);
-        if (!s.valid)
-            continue;
-        if (!current.valid)
-            current = s;
-        else if (current.client != s.client) {
-            /* Do not attribute multiple DRM clients to one engine sample. */
-            current.valid = 0;
-            break;
-        } else {
-            /* Duplicated file descriptors represent the same DRM client. */
-            if (s.fragment > current.fragment) current.fragment = s.fragment;
-            if (s.tiler > current.tiler) current.tiler = s.tiler;
-        }
+        int n=snprintf(path,sizeof path,"/proc/self/fdinfo/%s",entry->d_name);
+        if(n<0||(size_t)n>=sizeof path)continue;
+        FILE *fd=fopen(path,"r");
+        if(!fd)continue;
+        rgds_gpu_add(&s,rgds_gpu_parse(fd));fclose(fd);
     }
     closedir(dir);
-    return current;
+    s.when=SDL_GetPerformanceCounter();
+    rgds_gpu_finalize(&s);
+    return s;
 }
-
-static void gpu_metric(char out[64], double elapsed,uint64_t now,RgdsPerfSnapshot *sample)
+static void gpu_metric(char out[320],uint64_t now,RgdsPerfSnapshot *sample)
 {
-    snprintf(out, 64, "gpu=N/D");
-    /* A normal HUD with no exposed Panfrost counters need not walk /proc
-     * once per second. Trace mode keeps the original full sampling cadence. */
-    if(!trace&&!gpu_previous.valid&&now<gpu_retry_after)return;
-    const struct gpu_sample next = sample_gpu();
-    if(!next.valid&&!trace)gpu_retry_after=now+5*frequency;
-    if (next.valid && gpu_previous.valid && next.client == gpu_previous.client &&
-        next.fragment >= gpu_previous.fragment && next.tiler >= gpu_previous.tiler) {
-        const double fragment = (next.fragment - gpu_previous.fragment) / (elapsed * 1.0e7);
-        const double tiler = (next.tiler - gpu_previous.tiler) / (elapsed * 1.0e7);
-        /* Zero on both can mean profiling is off; never turn that into
-           a claim of 0% usage or infer utilization from GPU frequency. */
-        if ((fragment > 0 || tiler > 0) && fragment <= 100.0 && tiler <= 100.0) {
-            sample->gpu_valid=true;
-            sample->fragment_pct=fragment;
-            sample->tiler_pct=tiler;
-            snprintf(out, 64, "gpu_fragment_pct=%.2f gpu_vertex_tiler_pct=%.2f", fragment, tiler);
-        }
+    snprintf(out,320,"gpu=N/D gpu_status=backoff");
+    sample->gpu_status="backoff";
+    if(!trace&&gpu_previous.status!=RGDS_GPU_OK&&now<gpu_retry_after)return;
+    RgdsGpuSample next=sample_gpu();
+    RgdsGpuDelta d=rgds_gpu_delta(&gpu_previous,&next,frequency);
+    if(next.status!=RGDS_GPU_OK&&!trace)gpu_retry_after=now+5*frequency;
+    sample->gpu_status=rgds_gpu_status(d.status);
+    char value[96]="gpu=N/D";
+    if(d.status==RGDS_GPU_OK){
+        sample->gpu_valid=true;sample->fragment_pct=d.frag_pct;sample->tiler_pct=d.tiler_pct;
+        snprintf(value,sizeof value,"gpu_fragment_pct=%.2f gpu_vertex_tiler_pct=%.2f",d.frag_pct,d.tiler_pct);
     }
-    gpu_previous = next;
+    snprintf(out,320,"%s gpu_status=%s gpu_clients=%u gpu_fds=%u gpu_missing=%u "
+        "gpu_frag_delta_ns=%" PRIu64 " gpu_tiler_delta_ns=%" PRIu64 " gpu_sample_s=%.6f gpu_profile_state=%d",
+        value,sample->gpu_status,next.count,next.fds,next.missing,d.frag_ns,d.tiler_ns,d.seconds,
+        trace&&profile.active?state(profile.path):-1);
+    /* A transient backwards counter must catch up to the preceding
+       high-water sample; do not turn the recovery into a fabricated spike. */
+    if(d.status!=RGDS_GPU_COUNTER_REGRESSION)gpu_previous=next;
 }
-
 static uint64_t process_ns(void)
 {
     struct timespec t;
@@ -144,7 +100,7 @@ void rgds_perf_reset_window(void)
     wall_start = SDL_GetPerformanceCounter();
     cpu_start = process_ns();
     gpu_previous = sample_gpu();
-    gpu_retry_after=gpu_previous.valid?0:wall_start+5*frequency;
+    gpu_retry_after=gpu_previous.status==RGDS_GPU_OK?0:wall_start+5*frequency;
 }
 
 void rgds_perf_init(void)
@@ -302,8 +258,8 @@ void rgds_perf_present(uint64_t start, uint64_t drawn,
         sample.history_ms[i]=(float)(intervals[count-sample.history_count+i]*scale);
     qsort(intervals,count,sizeof intervals[0],compare);
     sample.p95_ms=count&&count==total_intervals?intervals[(count*95+99)/100-1]*scale:-1;
-    char gpu[64];
-    gpu_metric(gpu,elapsed,done,&sample);
+    char gpu[320];
+    gpu_metric(gpu,done,&sample);
     snapshot=sample;
     if(record)fprintf(stderr, "[rgds-perf] level=%d area=%d swaps=%u swap_fps=%.2f ticks=%u tick_hz=%.2f interval_p95_ms=%.2f "
         "interval_max_ms=%.2f fast3d_submit_ms=%.2f pace_ms=%.2f present_setup_ms=%.2f "
@@ -357,7 +313,7 @@ void rgds_perf_hud_text(char out[RGDS_PERF_HUD_LINES][RGDS_PERF_HUD_COLS],
     snprintf(out[2],RGDS_PERF_HUD_COLS,"CPU/CORE %.10s  %.12s  %.10s",cpu,cpu_clock,temp);
     if(s->gpu_valid)
         snprintf(out[3],RGDS_PERF_HUD_COLS,"GPU F %.1f%% V %.1f%%  %.12s",s->fragment_pct,s->tiler_pct,gpu_clock);
-    else snprintf(out[3],RGDS_PERF_HUD_COLS,"GPU USE N/D  CLOCK %.12s",gpu_clock);
+    else snprintf(out[3],RGDS_PERF_HUD_COLS,"GPU N/D %.22s %.12s",s->gpu_status?s->gpu_status:"unknown",gpu_clock);
     snprintf(out[4],RGDS_PERF_HUD_COLS,"WORK %.1f COMP %.1f SWAP %.1f MS",s->work_ms,s->setup_ms,s->swap_ms);
     if(s->audio_frames>=0)
         snprintf(out[5],RGDS_PERF_HUD_COLS,"WAIT %.1f PCM %d RSS %.12s",s->pace_ms,s->audio_frames,rss);
