@@ -1,0 +1,231 @@
+diff --git a/mario-kart-64/base-psp/Makefile.handheld b/mario-kart-64/base-psp/Makefile.handheld
+index 54d2145..2263a39 100644
+--- a/mario-kart-64/base-psp/Makefile.handheld
++++ b/mario-kart-64/base-psp/Makefile.handheld
+@@ -25,6 +25,16 @@ include util.mk
+ # Platform: pc (desktop SDL2 debug) or miyoo (device cross-build).
+ # (Comment on its own line — an inline comment would leave trailing spaces in the value.)
+ PLAT ?= pc
++# This target is a compile gate. The donor recipe encodes 32-bit relocation
++# fields; a link alone must not produce a falsely usable BananaOS binary.
++ifeq ($(PLAT),bananaos)
++  ifeq ($(strip $(MAKECMDGOALS)),)
++    $(error BananaOS is compile-only; use the RGDS64 mk64 ROM-free check)
++  endif
++  ifneq ($(filter-out print-% romfree-headers,$(MAKECMDGOALS)),)
++    $(error BananaOS is compile-only; the ARM64 asset recipe is not ready)
++  endif
++endif
+ VERSION     := us
+ TARGET      := mk64
+ BUILD_DIR   := build/$(PLAT)$(if $(PROFILE),-prof,)$(if $(filter 1,$(UBSAN)),-ubsan,)$(if $(SAN),-san,)
+@@ -74,6 +84,21 @@ ifeq ($(PLAT),miyoo)
+   # no SDL_ttf/SDL_image: the Miyoo menu and first-start screen draw with a built-in font
+   SDL_LIBS   := -L$(MIYOO_SYSROOT)/usr/lib -lSDL
+   PLAT_DEFINES := TARGET_HANDHELD=1 HANDHELD=1 MIYOO=1
++else ifeq ($(PLAT),bananaos)
++  # Native AArch64 CPU baseline. Keep the existing SDL2 path and game
++  # timing; Miyoo's SDL1, clock/worker and GPIO helpers are not selected.
++  CC := $(BANANA_CC)
++  AS := $(BANANA_AS)
++  LD := $(CC)
++  OBJCOPY := $(BANANA_OBJCOPY)
++  OBJDUMP := $(BANANA_OBJDUMP)
++  MARCH := -mcpu=cortex-a55 -fno-pie -fsingle-precision-constant
++  OPT_FLAGS = -O2 -fno-math-errno -ffp-contract=off $(EXTRA_CFLAGS)
++  AS_ARCH :=
++  SDL_CFLAGS := -I$(BANANA_HEADERS) -I$(BANANA_HEADERS)/SDL2 -D_GNU_SOURCE=1 -D_REENTRANT
++  SDL_LIBS := $(BANANA_SDL) $(BANANA_LINK_PATHS)
++  PLAT_DEFINES := TARGET_HANDHELD=1 TARGET_PC=1 RGDS_BANANAOS=1
++
+ else
+   # Desktop debug: 32-bit x86 so pointer/size_t widths match the 32-bit device
+   # (PLAT=pc is x86-only by design: -m32). -mfpmath=sse (not x87): strict
+@@ -138,6 +163,9 @@ C_FILES := $(filter-out %.inc.c,$(foreach dir,$(GAME_SRC_DIRS) $(PORT_SRC_DIRS),
+ ifneq ($(PLAT),miyoo)
+   C_FILES := $(filter-out src/port/sdl/miyoo_worker.c src/port/sdl/miyoo_watchdog.c src/port/sdl/miyoo_clock.c src/port/sdl/miyoo_sleepdiag.c src/port/sdl/miyoo_sleepsave.c,$(C_FILES))
+ endif
++ifeq ($(PLAT),bananaos)
++  C_FILES := $(filter-out src/port/sdl/gfx_sdl12.c src/port/sdl/handheld_screen.c $(wildcard src/port/sdl/miyoo_*.c),$(C_FILES))
++endif
+ 
+ S_FILES := $(filter-out $(DATA_DIR)/rsp.s,$(wildcard $(DATA_DIR)/*.s)) \
+            $(wildcard $(DATA_DIR)/karts/*.s) \
+@@ -376,13 +404,17 @@ STANDALONE_TEXTURE_MIO0_FILES := $(addprefix $(BUILD_DIR)/,$(patsubst %.png,%.mi
+ RAW_TEXTURE_FILES := $(addprefix $(BUILD_DIR)/,$(patsubst %.png,%,$(wildcard $(TEXTURES_DIR)/raw/*.png)))
+ 
+ COURSE_TEXTURE_HEADERS := $(foreach dir,$(COURSE_DIRS),$(dir)/course_textures.linkonly.h)
++.PHONY: romfree-headers
++romfree-headers: $(COURSE_TEXTURE_HEADERS)
+ %/course_textures.linkonly.h: %/course_offsets.c tools/psp/gen_course_textures.py
+ 	$(V)$(PYTHON) tools/psp/gen_course_textures.py $(lastword $(subst /, ,$*))
+ $(foreach dir,$(COURSE_DIRS),$(BUILD_DIR)/$(dir)/course_data.o $(BUILD_DIR)/$(dir)/course_displaylists.inc.o): $(COURSE_TEXTURE_HEADERS)
+ 
+ # Torch emits RGBA16/TLUT as native-endian u16; the gfx importers read texel data
+ # big-endian like the N64. Shadow those .inc.c with byte-swapped copies in build/.
++ifeq ($(wildcard assets/code),assets/code)
+ U16_INC_FILES := $(sort $(shell grep -rhA12 -E '^u16 [A-Za-z0-9_]+(\[[0-9]*\])+ = \{' assets/code courses --include=*.c | grep -oE '"[^"]+\.(rgba16|tlut|ia16)\.inc\.c"' | tr -d '"'))
++endif
+ SWAPPED_INC_FILES := $(addprefix $(BUILD_DIR)/,$(U16_INC_FILES))
+ $(BUILD_DIR)/%.inc.c: %.inc.c tools/psp/swap_u16_inc.py
+ 	@mkdir -p $(dir $@)
+@@ -449,3 +481,7 @@ $(ASSETS_BIN): $(ELF_ASSETS) $(ELF) tools/psp/make_assets.py
+ 
+ -include $(DEP_FILES)
+ .SUFFIXES:
++
++# Read the real port flags and allow a ROM-free compile sweep without asset rules.
++print-%:
++	@printf '%s is a %s variable set to [%s]\n' "$*" "$(origin $*)" '$($*)'
+diff --git a/mario-kart-64/base-psp/include/PR/os.h b/mario-kart-64/base-psp/include/PR/os.h
+index 4f6103c..4c59045 100644
+--- a/mario-kart-64/base-psp/include/PR/os.h
++++ b/mario-kart-64/base-psp/include/PR/os.h
+@@ -626,7 +626,7 @@ extern void osSetTLBASID(s32);
+ 
+ /* Address translation routines and macros */
+ 
+-extern u32 osVirtualToPhysical(void*);
++extern uintptr_t osVirtualToPhysical(void*);
+ extern void* osPhysicalToVirtual(u32);
+ 
+ #define OS_K0_TO_PHYSICAL(x) (u32)(((char*) (x) - 0x80000000))
+@@ -654,10 +654,10 @@ extern u32 osPiGetStatus(void);
+ extern s32 osPiGetDeviceType(void);
+ extern s32 osPiRawWriteIo(u32, u32);
+ extern s32 osPiRawReadIo(u32, u32*);
+-extern s32 osPiRawStartDma(s32, u32, void*, u32);
+-extern s32 osPiWriteIo(u32, u32);
+-extern s32 osPiReadIo(u32, u32*);
+-extern s32 osPiStartDma(OSIoMesg*, s32, s32, u32, void*, u32, OSMesgQueue*);
++extern s32 osPiRawStartDma(s32, u32, void*, size_t);
++extern s32 osPiWriteIo(uintptr_t, u32);
++extern s32 osPiReadIo(uintptr_t, u32*);
++extern s32 osPiStartDma(OSIoMesg*, s32, s32, uintptr_t, void*, size_t, OSMesgQueue*);
+ extern void osCreatePiManager(OSPri, OSMesgQueue*, OSMesg*, s32);
+ 
+ /* Video interface (Vi) */
+@@ -738,7 +738,7 @@ extern OSPiHandle* osDriveRomInit(void);
+ extern s32 osEPiDeviceType(OSPiHandle*, OSPiInfo*);
+ extern s32 osEPiRawWriteIo(OSPiHandle*, u32, u32);
+ extern s32 osEPiRawReadIo(OSPiHandle*, u32, u32*);
+-extern s32 osEPiRawStartDma(OSPiHandle*, s32, u32, void*, u32);
++extern s32 osEPiRawStartDma(OSPiHandle*, s32, u32, void*, size_t);
+ extern s32 osEPiWriteIo(OSPiHandle*, u32, u32);
+ extern s32 osEPiReadIo(OSPiHandle*, u32, u32*);
+ extern s32 osEPiStartDma(OSPiHandle*, OSIoMesg*, s32);
+diff --git a/mario-kart-64/base-psp/src/code_80057C60.h b/mario-kart-64/base-psp/src/code_80057C60.h
+index 631b3a7..8b965e1 100644
+--- a/mario-kart-64/base-psp/src/code_80057C60.h
++++ b/mario-kart-64/base-psp/src/code_80057C60.h
+@@ -544,7 +544,7 @@ extern u8 D_8018D228;
+ extern s32 D_8018D22C;
+ // extern s8 D_8018D230; -> objects.h
+ 
+-extern s32 D_8018D240;
++extern u8* D_8018D240;
+ extern u8* D_8018D248[];
+ extern f32 gMiniMapMarkerScale;
+ extern s32 D_8018D2A4;
+diff --git a/mario-kart-64/base-psp/src/code_80057C60_var.c b/mario-kart-64/base-psp/src/code_80057C60_var.c
+index 72ace33..7603c60 100644
+--- a/mario-kart-64/base-psp/src/code_80057C60_var.c
++++ b/mario-kart-64/base-psp/src/code_80057C60_var.c
+@@ -106,7 +106,7 @@ s32 D_8018D22C;
+ //! Something related to the display of the clouds/stars?
+ s8 D_8018D230;
+ UNUSED s32 D_8018D238[2];
+-s32 D_8018D240;
++u8* D_8018D240;
+ u8* D_8018D248[22];
+ f32 gMiniMapMarkerScale;
+ s32 D_8018D2A4;
+diff --git a/mario-kart-64/base-psp/src/code_8006E9C0.c b/mario-kart-64/base-psp/src/code_8006E9C0.c
+index 9264873..e1c2e1d 100644
+--- a/mario-kart-64/base-psp/src/code_8006E9C0.c
++++ b/mario-kart-64/base-psp/src/code_8006E9C0.c
+@@ -152,7 +152,7 @@ void init_item_window(s32 objectIndex) {
+ }
+ 
+ void func_8006EEE8(s32 courseId) {
+-    D_8018D240 = (s32) dma_textures(gCourseOutlineTextures[courseId], D_800E5520[courseId], D_800E5520[courseId]);
++    D_8018D240 = dma_textures(gCourseOutlineTextures[courseId], D_800E5520[courseId], D_800E5520[courseId]);
+     // This is incredibly dumb. D_800E5548 ought to be something more like
+     // `u16 D_800E5548[][2]` but that doesn't match for some insane reason
+     D_8018D2B0 = D_800E5548[courseId * 2];
+diff --git a/mario-kart-64/base-psp/src/port/port_assets.h b/mario-kart-64/base-psp/src/port/port_assets.h
+index f889265..2c1f758 100644
+--- a/mario-kart-64/base-psp/src/port/port_assets.h
++++ b/mario-kart-64/base-psp/src/port/port_assets.h
+@@ -31,4 +31,6 @@ typedef struct { unsigned int course, unpacked_len, rom_off, rom_len, packed_off
+ typedef struct { unsigned int rom_off, rom_len, decomp_len; } PortAssetBlock;
+ typedef struct { unsigned int off, target; } PortAssetReloc; /* off bit 31 set: target is a module-relative link address; else region-relative */
+ 
++void port_assets_load(const char* argv0);
++
+ #endif
+diff --git a/mario-kart-64/base-psp/src/port/sdl/gfx_soft.c b/mario-kart-64/base-psp/src/port/sdl/gfx_soft.c
+index f5abf1d..5286c49 100644
+--- a/mario-kart-64/base-psp/src/port/sdl/gfx_soft.c
++++ b/mario-kart-64/base-psp/src/port/sdl/gfx_soft.c
+@@ -517,7 +517,7 @@ static inline float fmax3(float a, float b, float c) { float m = a > b ? a : b;
+  * proxy compiles) is bit-identical by USAT's definition. GCC only pattern-
+  * matches the signed-compare shape -- the old ((unsigned)v > 255u) macro
+  * compiled to a compare + conditional branch per channel, x4 per pixel. */
+-#if defined(__ARM_ARCH) && (__ARM_ARCH >= 6) && !defined(__thumb__)
++#if defined(__arm__) && defined(__ARM_ARCH) && (__ARM_ARCH >= 6) && !defined(__thumb__)
+ static inline int clamp8_sh16(int32_t q) { int r; __asm__("usat %0, #8, %1, asr #16" : "=r"(r) : "r"(q)); return r; }
+ static inline int clamp16_sh8(int32_t q) { int r; __asm__("usat %0, #16, %1, asr #8" : "=r"(r) : "r"(q)); return r; }
+ #else
+diff --git a/mario-kart-64/base-psp/src/port/sdl/main.c b/mario-kart-64/base-psp/src/port/sdl/main.c
+index 41e8ed1..979b584 100644
+--- a/mario-kart-64/base-psp/src/port/sdl/main.c
++++ b/mario-kart-64/base-psp/src/port/sdl/main.c
+@@ -20,6 +20,7 @@
+ 
+ #include <ultra64.h>
+ #include "port.h"
++#include "port_assets.h"
+ #include "gfx_window_manager_api.h"
+ #include "gfx_rendering_api.h"
+ #include "savestate.h"
+@@ -27,7 +28,7 @@
+ #include "miyoo_clock.h"
+ #endif
+ 
+-/* Backends (defined in the sibling src/port/sdl/*.c files). */
++/* Backends defined in the sibling SDL sources. */
+ extern struct GfxWindowManagerAPI gfx_sdl;
+ extern struct GfxRenderingAPI     gfx_soft_api;
+ extern void gfx_init(struct GfxWindowManagerAPI *wapi, struct GfxRenderingAPI *rapi, const char *window_title, bool start_in_fullscreen);
+diff --git a/mario-kart-64/base-psp/src/racing/memory.h b/mario-kart-64/base-psp/src/racing/memory.h
+index 61737d5..9d3bb74 100644
+--- a/mario-kart-64/base-psp/src/racing/memory.h
++++ b/mario-kart-64/base-psp/src/racing/memory.h
+@@ -63,7 +63,7 @@ void func_802A81EC(void);
+ struct AllocOnlyPool* alloc_only_pool_init(uintptr_t, uintptr_t);
+ uintptr_t func_802A82AC(s32);
+ uintptr_t func_802A8348(s32, s32, s32);
+-u8* dma_textures(u8*, u32, u32);
++u8* dma_textures(u8*, size_t, size_t);
+ uintptr_t MIO0_0F(u8*, uintptr_t, uintptr_t);
+ void func_802A8844(void);
+ void unpack_lights(Gfx*, u8*, s8);
+diff --git a/mario-kart-64/base-psp/src/render_objects.c b/mario-kart-64/base-psp/src/render_objects.c
+index ef13f0b..deae00a 100644
+--- a/mario-kart-64/base-psp/src/render_objects.c
++++ b/mario-kart-64/base-psp/src/render_objects.c
+@@ -2431,11 +2431,11 @@ void func_8004ED40(s32 arg0) {
+ 
+ void func_8004EE54(s32 arg0) {
+     if (gIsMirrorMode != 0) {
+-        func_8004D4E8(gMiniMapFinishLineX[arg0] + D_8018D2F0, gMiniMapFinishLineY[arg0] + D_8018D2F8, (u8*) D_8018D240,
++        func_8004D4E8(gMiniMapFinishLineX[arg0] + D_8018D2F0, gMiniMapFinishLineY[arg0] + D_8018D2F8, D_8018D240,
+                       (s32) D_8018D300, (s32) D_8018D308, (s32) D_8018D310, 0x000000FF, (s32) D_8018D2B0,
+                       (s32) D_8018D2B8, (s32) D_8018D2B0, (s32) D_8018D2B8);
+     } else {
+-        func_8004D37C(gMiniMapFinishLineX[arg0] + D_8018D2F0, gMiniMapFinishLineY[arg0] + D_8018D2F8, (u8*) D_8018D240,
++        func_8004D37C(gMiniMapFinishLineX[arg0] + D_8018D2F0, gMiniMapFinishLineY[arg0] + D_8018D2F8, D_8018D240,
+                       (s32) D_8018D300, (s32) D_8018D308, (s32) D_8018D310, 0x000000FF, (s32) D_8018D2B0,
+                       (s32) D_8018D2B8, (s32) D_8018D2B0, (s32) D_8018D2B8);
+     }

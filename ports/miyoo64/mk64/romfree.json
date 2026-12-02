@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "make_source_lists": ["C_FILES"],
+  "make_header_targets": ["romfree-headers"],
+  "generated_asset_include": "^(?:assets/(?:common_data\\.h|startup_logo\\.h|.+\\.inc\\.c)|textures/.+\\.inc\\.c)$",
+  "link": {
+    "probe": "platform-link-probe.c",
+    "unit": "src/port/sdl/gfx_sdl.c",
+    "include": "src/port/gfx",
+    "needed": ["libSDL2-2.0.so.0"],
+    "sdk_libraries": ["BANANA_SDL"]
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "game": "mk64",
+  "donor": {
+    "repository": "https://github.com/mr-finster/miyoo64",
+    "commit": "68202e05001b6acb6ba7a9ca5b88d3e769955161",
+    "subdirectory": "mario-kart-64"
+  },
+  "patches": ["0001-bananaos-compile-gate.patch"],
+  "build": {
+    "kind": "rom-free-only",
+    "directory": "base-psp",
+    "makefile": "Makefile.handheld",
+    "make_variables": {"PLAT": "bananaos"},
+    "preflight": {
+      "flags": [
+        "-std=gnu99", "-mcpu=cortex-a55", "-D_LANGUAGE_C=1", "-DF3DEX_GBI=1",
+        "-DF3D_OLD=1", "-DNON_MATCHING=1", "-DAVOID_UB=1", "-DVERSION_US=1",
+        "-DNO_SEGMENTED_MEMORY=1", "-DTARGET_HANDHELD=1", "-DTARGET_PC=1",
+        "-DRGDS_BANANAOS=1", "-D_GNU_SOURCE=1", "-DPORT_PROFILE=1",
+        "-DPORT_DRAW_DIST=3000", "-DPORT_MAX_VOICES=18", "-DPORT_TEX32=2",
+        "-Iinclude", "-Isrc", "-Isrc/port", "-Isrc/port/gfx",
+        "-Isrc/port/audio", "-Isrc/port/sdl", "-I."
+      ],
+      "sources": ["src/port/gfx/gfx_pc.c", "src/port/sdl/gfx_soft.c", "src/port/sdl/gfx_sdl.c"]
+    }
+  },
+  "acceptance": [
+    "verify 64-bit private relocation format",
+    "title and one complete solo race",
+    "video parity between software baseline and candidate RGDS64",
+    "controller, audio and clean return to Ports"
+  ],
+  "distribution": "source-and-patches-only"
+}
