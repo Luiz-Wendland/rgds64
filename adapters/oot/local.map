@@ -16,3 +16,6 @@ RGDS64_LOCAL_1 {
         rg64_oot_local_destroy;
     local: *;
 };
+RGDS64_LOCAL_2 {
+    global: rg64_oot_local_menu;
+} RGDS64_LOCAL_1;

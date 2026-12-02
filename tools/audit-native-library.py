@@ -7,7 +7,7 @@ import subprocess
 
 EXPORTS={
     "rg64_oot_local_"+x for x in ("start","task","task_stats","present","sync","invalidate","depth","vi",
-                                  "ui","get_stats","failed","quit_requested","stop","destroy")
+                                  "ui","menu","get_stats","failed","quit_requested","stop","destroy")
 }
 def readelf(flag,path):
     return subprocess.check_output(["readelf","-W",flag,str(path)],text=True)
@@ -25,7 +25,7 @@ def audit(path,aarch64=False):
         if words[4] not in ("GLOBAL","WEAK") or words[6]=="UND":
             continue
         name=words[7].split("@",1)[0]
-        if words[6]=="ABS" and name=="RGDS64_LOCAL_1":
+        if words[6]=="ABS" and name in ("RGDS64_LOCAL_1","RGDS64_LOCAL_2"):
             continue
         exported.add(name)
     if exported!=EXPORTS:

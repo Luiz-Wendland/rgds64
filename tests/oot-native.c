@@ -20,6 +20,7 @@ int main(void){
     void *ram=mmap((void*)base,bytes,PROT_READ|PROT_WRITE,
                    MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0);
     CHECK(ram==(void*)base);
+    CHECK(!mprotect((void*)(base+bytes-4096),4096,PROT_NONE));
     uint32_t *dl=ram;uint8_t *fb=(void*)color;
     uint32_t fill[]={0xff10013fu,(uint32_t)color,0xef300000u,0,0xf7000000u,0xf801f801u,
         0xf6000000u|(1276u<<12)|956u,0,0xdf000000u,0};
@@ -32,6 +33,8 @@ int main(void){
     CHECK(!pthread_create(&th,NULL,wrong_thread,n));CHECK(!pthread_join(th,&result)&&!result);
     uint32_t commands=0;
     CHECK(!rg64_oot_native_task(n,base+1,&commands));
+    CHECK(!rg64_oot_native_task(n,base+bytes-4096,&commands));
+    CHECK(!rg64_oot_native_sync(n,base+bytes-4097,2));
 #if UINTPTR_MAX > UINT32_MAX
     CHECK(!rg64_oot_native_task(n,base+UINT64_C(0x100000000),&commands));
 #endif

@@ -69,6 +69,14 @@ int main(int argc,char **argv){
     CHECK(rg64_oot_local_ui(s,RG64_ZC_UI_OPEN|RG64_ZC_UI_EXIT_ROW)&&wait_present(s,5,&st));
     CHECK(rg64_oot_local_ui(s,0)&&wait_present(s,6,&st));
     CHECK(st.menu_redraws==3&&st.menu_swaps==(unsigned)window*3&&st.tasks==2);
+    CHECK(!rg64_oot_local_menu(s,RG64_LOCAL_MENU_MAIN,5,0));
+    CHECK(!rg64_oot_local_menu(s,RG64_LOCAL_MENU_CONFIRM,2,0));
+    CHECK(rg64_oot_local_menu(s,RG64_LOCAL_MENU_MAIN,0,0)&&wait_present(s,7,&st));
+    CHECK(rg64_oot_local_menu(s,RG64_LOCAL_MENU_CONTROLS,3,0)&&wait_present(s,8,&st));
+    CHECK(rg64_oot_local_menu(s,RG64_LOCAL_MENU_CONFIRM,1,0)&&wait_present(s,9,&st));
+    CHECK(rg64_oot_local_menu(s,RG64_LOCAL_MENU_CLOSED,0,1)&&wait_present(s,10,&st));
+    CHECK(rg64_oot_local_menu(s,RG64_LOCAL_MENU_CLOSED,0,0)&&wait_present(s,11,&st));
+    CHECK(st.menu_redraws==8&&st.tasks==2);
     rg64_oot_local_stop(s);
     CHECK(!rg64_oot_local_task(s,base,&commands)&&!rg64_oot_local_vi(s,color));
 #ifdef TEST_DSO_ISOLATION

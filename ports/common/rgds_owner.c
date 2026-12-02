@@ -105,7 +105,7 @@ int rgds_owner_call(RgdsOwner *o,void *request){
 void rgds_owner_notify(RgdsOwner *o){
     if(!o)return;
     pthread_mutex_lock(&o->lock);
-    o->notified=1;pthread_cond_signal(&o->changed);
+    o->notified=1;pthread_cond_broadcast(&o->changed);
     pthread_mutex_unlock(&o->lock);
 }
 int rgds_owner_failed(const RgdsOwner *o){
