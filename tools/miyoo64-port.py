@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Prepare a pinned source port in a new private directory; build only on request."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+PORTS = ROOT / "ports" / "miyoo64"
+SDK_NAMES = {
+    "CMAKE_C_COMPILER": "BANANA_CC",
+    "RG64_GRAPHICS_INCLUDE": "BANANA_HEADERS",
+    "RG64_SDL_LIBRARY": "BANANA_SDL",
+    "RG64_GLES_LIBRARY": "BANANA_GLES",
+}
+SDK_RECORD = re.compile(r'^set\(([A-Z0-9_]+) "([^"\r\n]+)"(?:\s[^\r\n]*)?\)$')
+
+
+def run(*args, cwd=None):
+    subprocess.run([str(a) for a in args], cwd=cwd, check=True)
+
+
+def output(*args, cwd=None):
+    return subprocess.check_output([str(a) for a in args], cwd=cwd, text=True).strip()
+
+
+def manifest(game):
+    if not re.fullmatch(r"[a-z0-9-]+", game):
+        raise ValueError("invalid game ID")
+    path = PORTS / game / "port.json"
+    raw = path.read_bytes()
+    cfg = json.loads(raw)
+    if cfg["schema"] != 1 or cfg["game"] != game or cfg["distribution"] != "source-and-patches-only":
+        raise ValueError("unsupported manifest")
+    identity = hashlib.sha256(raw)
+    for name in cfg["patches"]:
+        if Path(name).name != name:
+            raise ValueError("patch path must be a recipe-local filename")
+        identity.update((path.parent / name).read_bytes())
+    return path.parent, cfg, identity.hexdigest()
+
+
+def prepare(recipe, cfg, identity, donor, work):
+    if work.exists() or work.is_relative_to(donor) or work.is_relative_to(ROOT):
+        raise ValueError("work must be a new directory outside both checkouts")
+    sha = cfg["donor"]["commit"]
+    if not re.fullmatch(r"[0-9a-f]{40}", sha) or output("git", "-C", donor, "rev-parse", sha + "^{commit}") != sha:
+        raise ValueError("pinned donor commit not available")
+    subtree = cfg["donor"]["subdirectory"]
+    if not re.fullmatch(r"[a-z0-9-]+", subtree):
+        raise ValueError("invalid donor subdirectory")
+    work.mkdir(mode=0o700, parents=False)
+    tarfile = work / ".source.tar"
+    with tarfile.open("wb") as tar:
+        subprocess.run(["git", "-C", str(donor), "archive", sha, subtree],
+                       stdout=tar, check=True)
+    try:
+        run("tar", "-xf", tarfile, "-C", work)
+        for name in cfg["patches"]:
+            run("git", "apply", "--check", recipe / name, cwd=work)
+            run("git", "apply", recipe / name, cwd=work)
+    finally:
+        tarfile.unlink(missing_ok=True)
+    (work / ".rgds64-port.json").write_text(json.dumps(
+        {"game": cfg["game"], "donor_commit": sha, "recipe_sha256": identity}, indent=2) + "\n")
+    print("Prepared", work / subtree)
+
+
+def sdk_arguments(sdk):
+    result = {}
+    for line in (sdk / "toolchain.cmake").read_text().splitlines():
+        m = SDK_RECORD.fullmatch(line)
+        if m and m[1] in SDK_NAMES:
+            p = Path(m[2]).resolve(strict=True)
+            if not p.is_relative_to(sdk) or not re.fullmatch(r"[/A-Za-z0-9_.+:-]+", str(p)):
+                raise ValueError(f"SDK path outside SDK or incompatible with donor Makefile: {p}")
+            result[SDK_NAMES[m[1]]] = str(p)
+    if set(result) != set(SDK_NAMES.values()):
+        raise ValueError("incomplete release-derived SDK config")
+    cc = Path(result["BANANA_CC"])
+    if not output(cc, "-dumpmachine").startswith("aarch64"):
+        raise ValueError("compiler is not AArch64")
+    for suffix in ("as", "objcopy", "objdump", "g++"):
+        tool = cc.with_name(cc.name.removesuffix("gcc") + suffix)
+        if not os.access(tool, os.X_OK):
+            raise ValueError(f"missing cross tool: {tool}")
+        result["BANANA_" + ("CXX" if suffix == "g++" else suffix.upper())] = str(tool)
+    hdr = Path(result["BANANA_HEADERS"])
+    for name in ("SDL2/SDL.h", "GLES3/gl3.h"):
+        if not (hdr / name).is_file():
+            raise ValueError(f"SDK missing {name}")
+    for lib in (result["BANANA_SDL"], result["BANANA_GLES"]):
+        if "AArch64" not in output("readelf", "-h", lib):
+            raise ValueError(f"non-AArch64 library: {lib}")
+    roots = {sdk / "rootfs/lib", sdk / "rootfs/usr/lib",
+             Path(result["BANANA_SDL"]).parent, Path(result["BANANA_GLES"]).parent}
+    result["BANANA_LINK_PATHS"] = " ".join(f"-Wl,-rpath-link,{x}" for x in sorted(roots))
+    return result
+
+
+def build(cfg, identity, work, sdk, jobs):
+    state = json.loads((work / ".rgds64-port.json").read_text())
+    if state != {"game": cfg["game"], "donor_commit": cfg["donor"]["commit"],
+                 "recipe_sha256": identity}:
+        raise ValueError("worktree recipe differs; prepare a fresh directory")
+    recipe = cfg["build"]
+    if recipe["kind"] != "make-bananaos":
+        raise ValueError("unimplemented build driver")
+    src = work / cfg["donor"]["subdirectory"]
+    rom = src / cfg["private_input"]["path"]
+    if not rom.is_file() or rom.stat().st_size != cfg["private_input"]["bytes"]:
+        raise ValueError(f"provide your own matching ROM at {rom}")
+    if hashlib.sha1(rom.read_bytes()).hexdigest() != cfg["private_input"]["sha1"]:
+        raise ValueError("ROM does not match the pinned version")
+    if not (src / recipe["directory"] / "assets.json").is_file():
+        raise ValueError(f"missing donor data: restore in the private tree with {shlex.join(['sh', str(src / 'tools/decomp_data.sh')])}")
+    params = sdk_arguments(sdk) | recipe["make_variables"]
+    cwd = src / recipe["directory"]
+    run("make", f"-j{jobs}", *(f"{k}={v}" for k, v in params.items()), cwd=cwd)
+    binary = cwd / recipe["target"]
+    elf_header = output("readelf", "-h", binary)
+    if "ELF64" not in elf_header or "AArch64" not in elf_header:
+        raise ValueError("output is not AArch64 ELF64")
+    dynamic = output("readelf", "-d", binary)
+    if "(RPATH)" in dynamic or "(RUNPATH)" in dynamic:
+        raise ValueError("build unexpectedly embeds a library search path")
+    print("Private local output (do not distribute):", binary)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    sub = ap.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("prepare")
+    p.add_argument("game")
+    p.add_argument("donor", type=Path)
+    p.add_argument("work", type=Path)
+    b = sub.add_parser("build")
+    b.add_argument("game")
+    b.add_argument("work", type=Path)
+    b.add_argument("sdk", type=Path)
+    b.add_argument("--jobs", type=int, default=4)
+    args = ap.parse_args()
+    try:
+        recipe, cfg, identity = manifest(args.game)
+        if args.command == "prepare":
+            prepare(recipe, cfg, identity, args.donor.resolve(), args.work.resolve())
+        else:
+            if args.jobs < 1:
+                raise ValueError("--jobs must be positive")
+            build(cfg, identity, args.work.resolve(), args.sdk.resolve(), args.jobs)
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+        print(f"miyoo64-port: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

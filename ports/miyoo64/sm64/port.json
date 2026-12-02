@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "game": "sm64",
+  "donor": {
+    "repository": "https://github.com/mr-finster/miyoo64",
+    "commit": "68202e05001b6acb6ba7a9ca5b88d3e769955161",
+    "subdirectory": "super-mario-64"
+  },
+  "patches": ["0001-bananaos-gles.patch", "0002-sdl-gbm-platform.patch"],
+  "build": {
+    "kind": "make-bananaos",
+    "directory": "port",
+    "target": "build/us_bananaos/sm64.us",
+    "make_variables": {"VERSION": "us", "TARGET_N64": "0", "TARGET_WEB": "0", "PLAT": "", "BANANAOS": "1"}
+  },
+  "private_input": {
+    "path": "port/baserom.us.z64",
+    "bytes": 8388608,
+    "sha1": "9bef1128717f958171a4afac3ed78ee2bb4e86ce"
+  },
+  "acceptance": ["title", "controller input", "reach a playable level", "audible audio", "clean return to Ports"],
+  "distribution": "source-and-patches-only"
+}
