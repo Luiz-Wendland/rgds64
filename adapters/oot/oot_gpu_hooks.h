@@ -32,6 +32,8 @@ int oot_gpu_live_start(rg64 *renderer);
 int oot_gpu_live_begin_task(void);
 int oot_gpu_live_end_task(void);
 int oot_gpu_live_color(uint32_t address,uint32_t *id);
+int oot_gpu_live_color_generation(uint32_t address,uint32_t *id,uint64_t *generation);
+uint64_t oot_gpu_depth_cache_hits(void);
 int oot_gpu_live_sync(uint32_t address,uint32_t bytes,uint32_t *addresses,unsigned capacity,uint32_t *count);
 int oot_gpu_live_invalidate(uint32_t address,uint32_t bytes);
 int oot_gpu_live_depth(uint32_t address,int x,int y,uint32_t *word);

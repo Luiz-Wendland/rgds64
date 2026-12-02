@@ -19,7 +19,7 @@ typedef struct {
     uint32_t geom,omH,omL,comb0,comb1;
     unsigned kind,depth_test,depth_write,blend,count;
 } ModeCount;
-typedef struct { uintptr_t addr; uint32_t id; int initialized,dirty; } Img;
+typedef struct { uintptr_t addr; uint32_t id; int initialized,dirty; uint64_t generation; } Img;
 typedef struct { uint64_t key,age; int w,h; uint32_t id; } Tex;
 /* Backgrounds are much larger than TMEM textures. Keep a small independent
  * cache with exact source-byte equality, including the effective TLUT. */
@@ -45,7 +45,9 @@ static struct {
     unsigned nc,nd;
     uint32_t bound_c,bound_d;
     int sc[4],failed,live,approx_blend,approx_depth,approx_fog,approx_alpha;
-    uint64_t triangles,rectangles,uploads,bg_draws,bg_uploads,bg_hits,bg_resident;
+    uint64_t triangles,rectangles,uploads,bg_draws,bg_uploads,bg_hits,bg_resident,generation;
+    uint64_t depth_cache_hits;
+    struct {uint32_t address;int x,y;uint32_t word;uint64_t generation;} depth_cache[64];
     int probe_x,probe_y,probe_truncated;
     unsigned probe_events;
     uint32_t output_addr;
@@ -79,7 +81,7 @@ static int load_color(Img *im){
     for(int y=0;y<H;++y)for(int x=0;x<W;++x)
         rgba16(be16(src+2*(y*W+x)),a.pixels+4*((H-1-y)*W+x));
     if(!rg64_color_upload(a.r,im->id,a.pixels,sizeof a.pixels))return fail("initial color upload");
-    im->initialized=1;im->dirty=0;return 1;
+    im->initialized=1;im->dirty=0;im->generation=++a.generation;return 1;
 }
 static Img *image(uintptr_t addr,int depth){
     Img *list=depth?a.depth:a.color;
@@ -144,7 +146,7 @@ static int init_depth(Img *d){
         a.approx_depth++;break;
     }
     if(!clear_depth(d,1.f,0,0,W,H))return 0;
-    d->initialized=1;return 1;
+    d->initialized=1;d->generation=++a.generation;return 1;
 }
 static int target(int use_depth){
     if(a.failed)return 0;
@@ -160,8 +162,13 @@ static int target(int use_depth){
     return c&&bind(c->id,d?d->id:0)&&current_scissor();
 }
 static void mark_color_write(void){
-    if(a.live)for(unsigned i=0;i<a.nc;++i)if(a.color[i].id==a.bound_c)
-        a.color[i].dirty=1;
+    if(a.live)for(unsigned i=0;i<a.nc;++i)if(a.color[i].id==a.bound_c){
+        a.color[i].dirty=1;a.color[i].generation=++a.generation;
+    }
+}
+static void mark_depth_write(void){
+    if(a.live)for(unsigned i=0;i<a.nd;++i)if(a.depth[i].id==a.bound_d)
+        a.depth[i].generation=++a.generation;
 }
 static uint32_t texture(const GxTex *t){
     if(!t||!t->px)return 0;
@@ -369,7 +376,7 @@ void oot_gpu_tri(const GxVtx *p,const GxVtx *q,const GxVtx *r){
         if(!probe_begin(&probe,x0,y0,x1,y1))return;
     }
     if(!rg64_submit_material(a.r,&s,&m,v,3)){fail("triangle submission");return;}
-    mark_color_write();
+    mark_color_write();if(s.depth_write)mark_depth_write();
     if(!probe_end(&probe,"triangle",&s,zmin,zmax))return;
     a.triangles++;
 }
@@ -405,6 +412,7 @@ void oot_gpu_fill(uint32_t w0,uint32_t w1){
             if(!d||!init_depth(d))return;
             float z=(float)gx_zdecomp(hi>>2)/262143.f;
             if(!clear_depth(d,fminf(z,1.f),b[0],b[1],b[2],b[3]))return;
+            mark_depth_write();
             if(probe_hits(b[0],b[1],b[2],b[3])&&probe_budget())
                 fprintf(stderr,"Probe: event=%u kind=depth-clear xy=%d,%d cmd=%08x depth=%08x z=%.7g\n",
                     a.probe_events,a.probe_x,a.probe_y,(unsigned)gx.curCmd,
@@ -644,18 +652,32 @@ int oot_gpu_live_invalidate(uint32_t address,uint32_t bytes){
         a.color[i].initialized=0;a.color[i].dirty=0;
     }
     for(unsigned i=0;i<a.nd;++i)if(range_overlap(address,bytes,a.depth[i].addr,W*H*2u))
-        a.depth[i].initialized=0;
+        {a.depth[i].initialized=0;a.depth[i].generation=++a.generation;}
     return 1;
 }
 int oot_gpu_live_depth(uint32_t address,int x,int y,uint32_t *word){
     if(!a.live||a.failed||!word||x<0||y<0||x>=W||y>=H||!valid_range(address,W*H*2u))return 0;
     for(unsigned i=0;i<a.nd;++i)if(a.depth[i].addr==address&&a.depth[i].initialized){
+        unsigned slot=((address>>4)^(unsigned)(x*131+y*17))&63u;
+        if(a.depth_cache[slot].address==address&&a.depth_cache[slot].x==x&&
+           a.depth_cache[slot].y==y&&a.depth_cache[slot].generation==a.depth[i].generation){
+            *word=a.depth_cache[slot].word;a.depth_cache_hits++;return 1;
+        }
         uint32_t z;
         if(!rg64_read_depth18(a.r,a.depth[i].id,x,y,&z))return fail("live depth sample");
-        *word=gx_zcomp(z)<<2;return 1;
+        *word=gx_zcomp(z)<<2;
+        a.depth_cache[slot].address=address;a.depth_cache[slot].x=x;a.depth_cache[slot].y=y;
+        a.depth_cache[slot].generation=a.depth[i].generation;a.depth_cache[slot].word=*word;
+        return 1;
     }
     *word=be16((const uint8_t*)(uintptr_t)address+2*(y*W+x));return 1;
 }
+int oot_gpu_live_color_generation(uint32_t address,uint32_t *id,uint64_t *generation){
+    if(!generation||!oot_gpu_live_color(address,id))return 0;
+    for(unsigned i=0;i<a.nc;i++)if(a.color[i].id==*id){*generation=a.color[i].generation;return 1;}
+    return 0;
+}
+uint64_t oot_gpu_depth_cache_hits(void){return a.depth_cache_hits;}
 int oot_gpu_live_default_target(void){
     return a.live&&!a.failed&&bind(0,0);
 }

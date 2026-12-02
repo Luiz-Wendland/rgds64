@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "rg64_oot_zc_client.h"
+#include "rg64_timing.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -26,7 +27,9 @@ struct rg64_zc {
     uint8_t *mirror,*baseline;
     rg64_zc_control *control;
     uint32_t shared,end,sequence;
-    uint64_t static_copied;
+    uint64_t static_copied,static_scanned;
+    int profile;
+    rg64_timing refresh_time,task_time,request_time;
     Range maps[MAX_MAPS];unsigned count;
     int failed,stopping;
 };
@@ -85,6 +88,7 @@ static int mapped(rg64_zc *z,uint32_t addr,uint32_t bytes,int write){
     return cursor>=finish;
 }
 static void refresh_static(rg64_zc *z){
+    uint64_t started=z->profile?rg64_now_ns():0;
     uint32_t start=RG64_ZC_BASE+z->shared;
     /* Compare against the last CPU image, not the mirror: the GPU worker
        may have synchronized a static render target into that mirror. */
@@ -93,12 +97,14 @@ static void refresh_static(rg64_zc *z){
         for(uint32_t p=r.lo;p<r.hi;){
             uint32_t n=r.hi-p;if(n>4096)n=4096;
             const uint8_t *src=(const uint8_t*)(uintptr_t)p;uint8_t *old=z->baseline+(p-start);
+            z->static_scanned+=n;
             if(memcmp(src,old,n)){
                 memcpy(z->mirror+(p-RG64_ZC_BASE),src,n);memcpy(old,src,n);z->static_copied+=n;
             }
             p+=n;
         }
     }
+    if(z->profile)rg64_timing_add(&z->refresh_time,started);
 }
 static int receive(rg64_zc *z,rg64_zc_reply *r,int timeout){
     struct pollfd p={.fd=z->sock,.events=POLLIN};int rc;
@@ -111,6 +117,7 @@ static int receive(rg64_zc *z,rg64_zc_reply *r,int timeout){
 static int request(rg64_zc *z,uint32_t op,uint32_t addr,uint32_t bytes,uint32_t x,uint32_t y,rg64_zc_reply *r){
     /* lock is held by caller; no renderer calls from VI while game lock held. */
     if(rg64_zc_failed(z)||z->sequence==UINT32_MAX)return fail(z,"worker unavailable");
+    uint64_t started=z->profile?rg64_now_ns():0;
     rg64_zc_request q={RG64_ZC_MAGIC,RG64_ZC_VERSION,++z->sequence,op,addr,bytes,x,y};
     ssize_t n;do{n=send(z->sock,&q,sizeof q,MSG_NOSIGNAL);}while(n<0&&errno==EINTR);
     if(n!=(ssize_t)sizeof q||!receive(z,r,10000))return fail(z,"request failed");
@@ -118,6 +125,7 @@ static int request(rg64_zc *z,uint32_t op,uint32_t addr,uint32_t bytes,uint32_t 
         fprintf(stderr,"RGDS64 zero-copy: op=%u seq=%u status=%u\n",op,q.sequence,r->status);
         return fail(z,"worker rejected request");
     }
+    if(z->profile)rg64_timing_add(&z->request_time,started);
     return 1;
 }
 void rg64_zc_stop(rg64_zc *z){
@@ -152,6 +160,7 @@ rg64_zc *rg64_zc_open(const char *worker,int fd,uint32_t shared,uint32_t end,int
        fstat(fd,&st)<0||st.st_size!=RG64_ZC_FILE_BYTES)return NULL;
     rg64_zc *z=calloc(1,sizeof *z);if(!z)return NULL;
     z->sock=-1;z->shared=shared;z->end=end;
+    z->profile=getenv("RG64_ZC_PROFILE")&&strcmp(getenv("RG64_ZC_PROFILE"),"0");
     if(pthread_mutex_init(&z->lock,NULL)){free(z);return NULL;}
     int sv[2]={-1,-1};
     z->mirror=mmap(NULL,RG64_ZC_FILE_BYTES,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
@@ -189,8 +198,10 @@ bad:
 }
 int rg64_zc_task(rg64_zc *z,uint32_t dl,rg64_zc_reply *r){
     if(!z||!r||dl&7u||!mapped(z,dl,8,0))return fail(z,"invalid display list");
+    uint64_t started=z->profile?rg64_now_ns():0;
     pthread_mutex_lock(&z->lock);if(!rg64_zc_failed(z))refresh_static(z);
     int ok=request(z,RG64_ZC_TASK,dl,0,0,0,r)&&r->count==0;
+    if(z->profile)rg64_timing_add(&z->task_time,started);
     if(!ok)fail(z,"task failed");pthread_mutex_unlock(&z->lock);return ok;
 }
 int rg64_zc_sync_color(rg64_zc *z,uint32_t addr,uint32_t bytes){
@@ -245,5 +256,12 @@ int rg64_zc_stats(rg64_zc *z,rg64_zc_reply *r,uint64_t *copied){
     if(!z||!r||!copied)return 0;
     pthread_mutex_lock(&z->lock);
     int ok=request(z,RG64_ZC_STATS,0,0,0,0,r);*copied=z->static_copied;
+    if(z->profile){
+        fprintf(stderr,"[zc-static] scanned_bytes=%llu copied_bytes=%llu\n",
+            (unsigned long long)z->static_scanned,(unsigned long long)z->static_copied);
+        rg64_timing_log("client","refresh",&z->refresh_time);
+        rg64_timing_log("client","task_roundtrip",&z->task_time);
+        rg64_timing_log("client","ipc_all_ops",&z->request_time);
+    }
     pthread_mutex_unlock(&z->lock);return ok;
 }
