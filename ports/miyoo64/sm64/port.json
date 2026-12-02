@@ -32,7 +32,8 @@
     "0023-review-native-menu-input.patch",
     "0024-measured-performance-dashboard.patch",
     "0025-remove-redundant-menu-paths.patch",
-    "0026-remove-dead-fast3d-timing.patch"
+    "0026-remove-dead-fast3d-timing.patch",
+    "0027-stable-texture-index-and-batches.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -120,7 +121,8 @@
     "fresh process restores persisted display preferences without rewriting configuration; EEPROM round-trip across processes and rename failure preserves existing file",
     "SM64 rich overlay exposes only General, Controls and Graphics; no duplicate swap collector or legacy N64 button masking",
     "Fast3D draw ordering, buffer contents, texture imports and render API calls unchanged; dead donor profiling timers removed",
-    "overlay retains only two CPU skin pages and preserves GL pixel store/PBO state around capture/upload; in-place conversion matches original RGBA pixels"
+    "overlay retains only two CPU skin pages and preserves GL pixel store/PBO state around capture/upload; in-place conversion matches original RGBA pixels",
+    "stable per-slot texture eviction preserves other active tile, identity includes size/pitch/palette; repeated unchanged texture load does not flush batch"
   ],
   "distribution": "source-and-patches-only",
   "stage": {
@@ -256,6 +258,10 @@
     {
       "common": "rgds_gles_pixel_transfer.h",
       "target": "port/src/pc/gfx/rgds_gles_pixel_transfer.h"
+    },
+    {
+      "common": "rgds_texture_index.h",
+      "target": "port/src/pc/gfx/rgds_texture_index.h"
     }
   ],
   "stage_support": [

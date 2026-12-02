@@ -431,3 +431,17 @@ as PBO offsets. The status renderer writes one packed RGBA word per pixel.
 Tests verify odd/even-sized in-place conversion, bounds, and actual GLES3
 transfer-state restoration. This is a memory/correctness cleanup, not proof
 of faster gameplay.
+
+### Fast3D texture and batch maintenance
+
+The native texture index replaces the donor's full-pool reset (which left
+bucket pointers into recycled nodes) with bounded per-slot FIFO eviction,
+never replacing the other active tile. Texture identity includes address,
+format, size, loaded byte count, pitch and CI palette identity/content
+fingerprint. Original texture data is assumed immutable, as in the donor;
+this is not a general mutable RDRAM texture tracker. Identical repeated
+texture commands no longer flush an otherwise compatible triangle batch.
+Sampler/state changes still flush before modification. The index test drives
+thousands of evictions with a deliberately tiny cache, verifies all chains
+and ensures the protected tile survives. Device A/B and visual verification
+of palette-heavy scenes remain mandatory.

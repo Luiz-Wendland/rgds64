@@ -1,0 +1,118 @@
+--- a/super-mario-64/port/src/pc/gfx/gfx_pc.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_pc.c
+@@ -24,6 +24,9 @@
+ #include "gfx_window_manager_api.h"
+ #include "gfx_rendering_api.h"
+ #include "gfx_screen_config.h"
++#ifdef RGDS_BANANAOS
++#include "rgds_texture_index.h"
++#endif
+ 
+ #define SUPPORT_CHECK(x) assert(x)
+ 
+@@ -72,11 +75,17 @@
+     uint8_t cms, cmt;
+     bool linear_filter;
+ };
++#ifdef RGDS_BANANAOS
++static RgdsTextureIndex texture_index;
++static struct TextureHashmapNode native_textures[RGDS_TEXTURE_SLOTS];
++static uint64_t palette_version;
++#else
+ static struct {
+     struct TextureHashmapNode *hashmap[1024];
+     struct TextureHashmapNode pool[512];
+     uint32_t pool_pos;
+ } gfx_texture_cache;
++#endif
+ 
+ struct ColorCombiner {
+     uint32_t cc_id;
+@@ -249,6 +258,37 @@
+     return prev_combiner = comb;
+ }
+ 
++#ifdef RGDS_BANANAOS
++static RgdsTextureKey native_texture_key(int tile,uint32_t fmt,uint32_t siz){
++    RgdsTextureKey key={.addr=(uintptr_t)rdp.loaded_texture[tile].addr,
++        .bytes=rdp.loaded_texture[tile].size_bytes,.pitch=rdp.texture_tile.line_size_bytes,
++        .format=fmt,.size=siz};
++    if(fmt==G_IM_FMT_CI){key.palette=(uintptr_t)rdp.palette;key.palette_version=palette_version;}
++    return key;
++}
++static bool native_texture_same(int tile,RgdsTextureKey key){
++    struct TextureHashmapNode *n=rendering_state.textures[tile];
++    return n&&rgds_texture_equal(texture_index.entry[n-native_textures].key,key);
++}
++static bool gfx_texture_cache_lookup(int tile,struct TextureHashmapNode **n,
++    const uint8_t *orig_addr,uint32_t fmt,uint32_t siz){
++    (void)orig_addr;
++    struct TextureHashmapNode *other=rendering_state.textures[1-tile];
++    int protect=other?(int)(other-native_textures):-1;
++    bool hit;
++    unsigned slot=rgds_texture_get(&texture_index,native_texture_key(tile,fmt,siz),protect,&hit);
++    struct TextureHashmapNode *entry=&native_textures[slot];
++    if(!entry->texture_id)entry->texture_id=gfx_rapi->new_texture();
++    gfx_rapi->select_texture(tile,entry->texture_id);
++    if(!hit){
++        gfx_rapi->set_sampler_parameters(tile,false,0,0);
++        entry->cms=entry->cmt=0;
++        entry->linear_filter=false;
++    }
++    *n=entry;
++    return hit;
++}
++#else
+ static bool gfx_texture_cache_lookup(int tile, struct TextureHashmapNode **n, const uint8_t *orig_addr, uint32_t fmt, uint32_t siz) {
+     size_t hash = (uintptr_t)orig_addr;
+     hash = (hash >> 5) & 0x3ff;
+@@ -284,6 +324,8 @@
+     return false;
+ }
+ 
++#endif
++
+ static void import_texture_rgba16(int tile) {
+     uint8_t rgba32_buf[8192];
+     
+@@ -468,6 +510,11 @@
+     uint8_t fmt = rdp.texture_tile.fmt;
+     uint8_t siz = rdp.texture_tile.siz;
+     
++#ifdef RGDS_BANANAOS
++    /* Redundant LOAD/TILE commands need not break a compatible batch. */
++    if(native_texture_same(tile,native_texture_key(tile,fmt,siz)))return;
++    gfx_flush();
++#endif
+     if (gfx_texture_cache_lookup(tile, &rendering_state.textures[tile], rdp.loaded_texture[tile].addr, fmt, siz)) {
+         return;
+     }
+@@ -819,7 +866,9 @@
+     for (int i = 0; i < 2; i++) {
+         if (used_textures[i]) {
+             if (rdp.textures_changed[i]) {
++#ifndef RGDS_BANANAOS
+                 gfx_flush();
++#endif
+                 import_texture(i);
+                 rdp.textures_changed[i] = false;
+             }
+@@ -1053,6 +1102,18 @@
+ static void gfx_dp_load_tlut(uint8_t tile, uint32_t high_index) {
+     SUPPORT_CHECK(tile == G_TX_LOADTILE);
+     SUPPORT_CHECK(rdp.texture_to_load.siz == G_IM_SIZ_16b);
++#ifdef RGDS_BANANAOS
++    /* Original assets are immutable; distinguish TLUT contents as well as
++     * address, including reloads into the same palette buffer. */
++    uint64_t hash=UINT64_C(14695981039346656037);
++    const uint8_t *data=rdp.texture_to_load.addr;
++    unsigned count=high_index<256?2u*(high_index+1):512u;
++    for(unsigned i=0;i<count;i++){hash^=data[i];hash*=UINT64_C(1099511628211);}
++    if(rdp.palette!=data||palette_version!=hash){
++        palette_version=hash;
++        rdp.textures_changed[0]=rdp.textures_changed[1]=true;
++    }
++#endif
+     rdp.palette = rdp.texture_to_load.addr;
+ }
+ 
