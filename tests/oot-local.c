@@ -2,6 +2,8 @@
 #include "rg64_oot_local.h"
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include "rg64_oot_zc_wire.h"
 #include <string.h>
 #include <sys/mman.h>
 #include <time.h>
@@ -38,7 +40,7 @@ int main(int argc,char **argv){
     uint32_t fill[]={0xff10013fu,(uint32_t)color,0xef300000u,0,0xf7000000u,0xf801f801u,
         0xf6000000u|(1276u<<12)|956u,0,0xdf000000u,0};
     memcpy(dl,fill,sizeof fill);memset(fb,0x5a,320*240*2);
-    rg64_oot_local_config cfg={RG64_OOT_LOCAL_ABI,(uint32_t)(base+bytes),window,640,480,640,480,0};
+    rg64_oot_local_config cfg={RG64_OOT_LOCAL_ABI,(uint32_t)(base+bytes),window,640,480,640,480,0,0};
     char error[512]={0};s=rg64_oot_local_start(&cfg,error,sizeof error);
     if(!s)fprintf(stderr,"%s\n",error);
     CHECK(s);
@@ -53,10 +55,20 @@ int main(int argc,char **argv){
     CHECK(rg64_oot_local_sync(s,color,320*240*2)&&fb[0]==0xf8&&fb[1]==1);
     fill[5]=0x07c107c1;memcpy(dl,fill,sizeof fill);
     CHECK(rg64_oot_local_task(s,base,&commands));
+    /* Rendering another task into the same address without a fresh VI must
+       not publish a second frame. The task is synchronous; wait several ticks. */
+    const struct timespec delay={0,30000000};nanosleep(&delay,NULL);
+    CHECK(rg64_oot_local_get_stats(s,&st)&&st.submitted_presents==1);
+    CHECK(rg64_oot_local_vi(s,color));
     CHECK(wait_present(s,2,&st)&&st.tasks==2&&st.swaps==(unsigned)window*2);
     CHECK(rg64_oot_local_sync(s,color,320*240*2)&&fb[0]==7&&fb[1]==0xc1);
     CHECK(rg64_oot_local_vi(s,0)&&wait_present(s,3,&st));
     CHECK(st.swaps==(unsigned)window*3&&!rg64_oot_local_failed(s));
+    CHECK(!rg64_oot_local_ui(s,2|RG64_ZC_UI_OPEN)); /* no false 60 target */
+    CHECK(rg64_oot_local_ui(s,RG64_ZC_UI_OPEN)&&wait_present(s,4,&st));
+    CHECK(rg64_oot_local_ui(s,RG64_ZC_UI_OPEN|RG64_ZC_UI_EXIT_ROW)&&wait_present(s,5,&st));
+    CHECK(rg64_oot_local_ui(s,0)&&wait_present(s,6,&st));
+    CHECK(st.menu_redraws==3&&st.menu_swaps==(unsigned)window*3&&st.tasks==2);
     rg64_oot_local_stop(s);
     CHECK(!rg64_oot_local_task(s,base,&commands)&&!rg64_oot_local_vi(s,color));
 #ifdef TEST_DSO_ISOLATION

@@ -4,6 +4,7 @@
 #include "rg64_oot_native.h"
 #include "rg64_oot_zc_wire.h"
 #include "rgds_owner.h"
+#include "rgds_menu_draw.h"
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -30,10 +31,14 @@ struct rg64_oot_local {
     atomic_int in_swap,swap_error;
     atomic_int fatal,stopping,quit;
     atomic_uint_least64_t vi;
-    uint64_t swaps,depth_queries,color_syncs;
+    atomic_uint_least32_t ui;
+    uint32_t vi_seen,pending_addr,last_addr,drawn_ui;
+    int pending,last_valid,ui_valid;
+    unsigned char *menu_pixels;
+    uint64_t swaps,depth_queries,color_syncs,menu_redraws,menu_swaps;
     char error[512];
 };
-#define VI_VALID (UINT64_C(1)<<63)
+enum { MENU_W=512,MENU_H=384 };
 static int error(rg64_oot_local *s,const char *msg){
     snprintf(s->error,sizeof s->error,"%s",msg);
     fprintf(stderr,"[rgds-local] %s\n",s->error);
@@ -91,10 +96,41 @@ static int dispatch(void *p,void *request){
         break;
     case STATS:
         ok=rg64_oot_native_stats(s->native,&r->stats->gpu,&r->stats->tasks,&r->stats->submitted_presents);
-        if(ok){r->stats->swaps=s->swaps;r->stats->depth_queries=s->depth_queries;r->stats->color_syncs=s->color_syncs;}
+        if(ok){r->stats->swaps=s->swaps;r->stats->depth_queries=s->depth_queries;r->stats->color_syncs=s->color_syncs;
+            r->stats->menu_redraws=s->menu_redraws;r->stats->menu_swaps=s->menu_swaps;}
         break;
     }
     return ok?1:error(s,"native graphics ownership request failed");
+}
+static void menu_rect(void *p,int x,int y,int w,int h,unsigned rgb){
+    unsigned char *pixels=p;
+    for(int j=y;j<y+h;j++)for(int i=x;i<x+w;i++){
+        unsigned char *out=pixels+4*((MENU_H-1-j)*MENU_W+i);
+        out[0]=(unsigned char)(rgb>>16);out[1]=(unsigned char)(rgb>>8);
+        out[2]=(unsigned char)rgb;out[3]=255;
+    }
+}
+static int draw_menu(rg64_oot_local *s,uint32_t ui,int rw,int rh){
+    if(!(ui&RG64_ZC_UI_OPEN))return 1;
+    int dirty=!s->ui_valid||ui!=s->drawn_ui;
+    if(!s->menu_pixels){s->menu_pixels=malloc(MENU_W*MENU_H*4u);dirty=1;}
+    if(!s->menu_pixels)return 0;
+    if(dirty){
+        menu_rect(s->menu_pixels,0,0,MENU_W,MENU_H,0x070b12);
+        const char *rows[]={"20 FPS (ORIGINAL)",
+            ui&RG64_ZC_UI_CONFIRM?"A AGAIN TO QUIT":"EXIT GAME"};
+        rgds_menu_draw(menu_rect,s->menu_pixels,MENU_W,MENU_H,"OCARINA OF TIME",rows,2,
+            !!(ui&RG64_ZC_UI_EXIT_ROW),"D-PAD / A SELECT / B BACK");
+    }
+    int x=0,y=0,w=rw,h=rh;
+    if(s->config.menu_bottom&&s->height>rh){w=s->width;h=s->height-rh;y=rh;}
+    else {w=rw*4/5;h=rh*4/5;x=(rw-w)/2;y=(rh-h)/2;}
+    if((int64_t)w*MENU_H>(int64_t)h*MENU_W){
+        int nw=(int)((int64_t)h*MENU_W/MENU_H);x+=(w-nw)/2;w=nw;
+    }else{
+        int nh=(int)((int64_t)w*MENU_H/MENU_W);y+=(h-nh)/2;h=nh;
+    }
+    return rg64_oot_native_overlay(s->native,dirty?s->menu_pixels:NULL,MENU_W,MENU_H,x,y,w,h);
 }
 static int tick(void *p){
     rg64_oot_local *s=p;
@@ -107,23 +143,45 @@ static int tick(void *p){
         }
     }
     uint64_t vi=atomic_load_explicit(&s->vi,memory_order_acquire);
-    if(!(vi&VI_VALID))return 1;
+    uint32_t seq=(uint32_t)(vi>>32);
+    if(seq&&seq!=s->vi_seen){s->vi_seen=seq;s->pending_addr=(uint32_t)vi;s->pending=1;}
+    uint32_t ui=atomic_load_explicit(&s->ui,memory_order_acquire);
+    int ui_changed=ui!=s->drawn_ui;
     int old_w=s->width,old_h=s->height;
     if(s->window)SDL_GL_GetDrawableSize(s->window,&s->width,&s->height);
+    int resize=old_w!=s->width||old_h!=s->height;
+    if(!s->pending&&!ui_changed&&!(resize&&s->last_valid))return 1;
     int rw=s->config.top_width?(int)s->config.top_width:s->width;
     int rh=s->config.top_height?(int)s->config.top_height:s->height;
     if(rw<=0||rh<=0||rw>s->width||rh>s->height)return error(s,"drawable resize outside top region");
     int w=rw,h=rh;
     if((int64_t)rw*3>(int64_t)rh*4)w=(int)((int64_t)rh*4/3);
     else h=(int)((int64_t)rw*3/4);
-    int result=rg64_oot_native_present(s->native,(uint32_t)vi,(rw-w)/2,(rh-h)/2,w,h,
-                                       old_w!=s->width||old_h!=s->height);
+    uint32_t addr=s->pending?s->pending_addr:(s->last_valid?s->last_addr:0);
+    int result=rg64_oot_native_present(s->native,addr,(rw-w)/2,(rh-h)/2,w,h,ui_changed||resize);
     if(!result)return error(s,"native VI presentation failed");
-    if(result==RG64_NATIVE_PRESENTED&&s->window){
-        atomic_store(&s->swap_error,0);atomic_store(&s->in_swap,1);
-        SDL_GL_SwapWindow(s->window);atomic_store(&s->in_swap,0);
-        if(atomic_load(&s->swap_error))return error(s,"SDL video error during native swap");
-        s->swaps++;
+    if(result==RG64_NATIVE_DEFERRED){
+        if(!ui_changed&&!resize)return 1;
+        /* Menu changes must remain visible before the next valid VI frame. */
+        addr=s->last_valid?s->last_addr:0;
+        result=rg64_oot_native_present(s->native,addr,(rw-w)/2,(rh-h)/2,w,h,1);
+        if(result==RG64_NATIVE_DEFERRED){
+            addr=0;result=rg64_oot_native_present(s->native,0,(rw-w)/2,(rh-h)/2,w,h,1);
+        }
+        if(result!=RG64_NATIVE_PRESENTED)return error(s,"native menu fallback failed");
+    }else s->pending=0;
+    if(result==RG64_NATIVE_PRESENTED){
+        if(!draw_menu(s,ui,rw,rh))return error(s,"native shared menu draw failed");
+        int menu=(ui&RG64_ZC_UI_OPEN)||ui_changed;
+        if(menu)s->menu_redraws++;
+        if(s->window){
+            atomic_store(&s->swap_error,0);atomic_store(&s->in_swap,1);
+            SDL_GL_SwapWindow(s->window);atomic_store(&s->in_swap,0);
+            if(atomic_load(&s->swap_error))return error(s,"SDL video error during native swap");
+            s->swaps++;if(menu)s->menu_swaps++;
+        }
+        s->last_addr=addr;s->last_valid=1;
+        s->drawn_ui=ui;s->ui_valid=!!(ui&RG64_ZC_UI_OPEN);
     }
     return 1;
 }
@@ -134,18 +192,19 @@ static void close_owner(void *p){
     if(s->window)SDL_DestroyWindow(s->window);
     if(s->logging)SDL_LogSetOutputFunction(s->log,s->log_data);
     if(s->video)SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    free(s->menu_pixels);s->menu_pixels=NULL;
     s->native=NULL;s->window=NULL;s->context=NULL;
 }
 rg64_oot_local *rg64_oot_local_start(const rg64_oot_local_config *c,char *e,size_t n){
     if(!c||c->abi!=RG64_OOT_LOCAL_ABI||c->guest_end<=RG64_ZC_BASE||
        c->guest_end>RG64_ZC_BASE+RG64_ZC_SPAN||!c->width||!c->height||
-       c->width>8192||c->height>8192||c->window>1||c->swap_interval>1||
+       c->width>8192||c->height>8192||c->window>1||c->swap_interval>1||c->menu_bottom>1||
        (!!c->top_width!=!!c->top_height)||c->top_width>8192||c->top_height>8192){
         if(e&&n)snprintf(e,n,"invalid local backend configuration");return NULL;
     }
     rg64_oot_local *s=calloc(1,sizeof *s);
     if(!s){if(e&&n)snprintf(e,n,"local backend allocation failed");return NULL;}
-    s->config=*c;atomic_init(&s->vi,0);atomic_init(&s->fatal,0);
+    s->config=*c;atomic_init(&s->vi,0);atomic_init(&s->ui,0);atomic_init(&s->fatal,0);
     atomic_init(&s->stopping,0);atomic_init(&s->quit,0);
     atomic_init(&s->in_swap,0);atomic_init(&s->swap_error,0);
     if(!atomic_is_lock_free(&s->vi)){
@@ -178,7 +237,19 @@ int rg64_oot_local_vi(rg64_oot_local *s,uintptr_t addr){
     if(!s||atomic_load(&s->stopping)||atomic_load(&s->fatal)||
        (addr&&(addr<RG64_ZC_BASE||addr>=s->config.guest_end||
         RG64_ZC_COLOR_BYTES>s->config.guest_end-addr)))return 0;
-    atomic_store_explicit(&s->vi,VI_VALID|addr,memory_order_release);return 1;
+    uint_least64_t old=atomic_load_explicit(&s->vi,memory_order_relaxed),next;
+    do{
+        uint32_t seq=(uint32_t)(old>>32)+1;if(!seq)seq=1;
+        next=((uint64_t)seq<<32)|(uint32_t)addr;
+    }while(!atomic_compare_exchange_weak_explicit(&s->vi,&old,next,memory_order_release,memory_order_relaxed));
+    return 1;
+}
+int rg64_oot_local_ui(rg64_oot_local *s,uint32_t state){
+    if(!s||atomic_load(&s->stopping)||atomic_load(&s->fatal)||
+       (state&~(RG64_ZC_UI_OPEN|RG64_ZC_UI_EXIT_ROW|RG64_ZC_UI_CONFIRM))||
+       ((state&RG64_ZC_UI_CONFIRM)&&!(state&RG64_ZC_UI_EXIT_ROW))||
+       (state&&!(state&RG64_ZC_UI_OPEN)))return 0;
+    atomic_store_explicit(&s->ui,state,memory_order_release);return 1;
 }
 int rg64_oot_local_get_stats(rg64_oot_local *s,rg64_oot_local_stats *out){
     if(!out)return 0;Request r={.op=STATS,.stats=out};return call(s,&r);

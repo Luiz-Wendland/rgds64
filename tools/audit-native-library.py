@@ -7,7 +7,7 @@ import subprocess
 
 EXPORTS={
     "rg64_oot_local_"+x for x in ("start","task","sync","invalidate","depth","vi",
-                                  "get_stats","failed","quit_requested","stop","destroy")
+                                  "ui","get_stats","failed","quit_requested","stop","destroy")
 }
 def readelf(flag,path):
     return subprocess.check_output(["readelf","-W",flag,str(path)],text=True)

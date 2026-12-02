@@ -11,10 +11,12 @@ typedef struct rg64_oot_local rg64_oot_local;
 typedef struct {
     uint32_t abi,guest_end;
     uint32_t window,width,height,top_width,top_height,swap_interval;
+    uint32_t menu_bottom; /* prefer lower panel if nonzero and available */
 } rg64_oot_local_config;
 typedef struct {
     rg64_stats gpu;
     uint64_t tasks,submitted_presents,swaps,depth_queries,color_syncs;
+    uint64_t menu_redraws,menu_swaps;
 } rg64_oot_local_stats;
 /* Canonical-only native renderer service. The game owns guest RAM and
  * establishes the same Gfx/VI and CPU framebuffer ownership barriers as
@@ -36,6 +38,10 @@ int rg64_oot_local_depth(rg64_oot_local *s,uintptr_t addr,const int xy[][2],
 /* Latest-value VI mailbox, nonblocking and no GL calls on the writer.
  * A newer publication replaces an unpresented older address. */
 int rg64_oot_local_vi(rg64_oot_local *s,uintptr_t address);
+/* Compatibility view of the existing OoT v4 menu. Only canonical 20 FPS
+ * is supported by this backend; do not advertise 30/60 or true pause.
+ * Use the shared SM64 drawing implementation. The game owns input/actions. */
+int rg64_oot_local_ui(rg64_oot_local *s,uint32_t state);
 int rg64_oot_local_get_stats(rg64_oot_local *s,rg64_oot_local_stats *out);
 int rg64_oot_local_failed(rg64_oot_local *s);
 int rg64_oot_local_quit_requested(rg64_oot_local *s);

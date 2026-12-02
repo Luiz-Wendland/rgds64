@@ -6,6 +6,7 @@ RGDS64_LOCAL_1 {
         rg64_oot_local_invalidate;
         rg64_oot_local_depth;
         rg64_oot_local_vi;
+        rg64_oot_local_ui;
         rg64_oot_local_get_stats;
         rg64_oot_local_failed;
         rg64_oot_local_quit_requested;
