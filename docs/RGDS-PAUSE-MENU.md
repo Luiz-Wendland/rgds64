@@ -305,6 +305,9 @@ stick movement remains independent, with a 10/15/20/25/30 percent threshold.
 F+START and ordinary START remain reserved. The menu samples physical input
 before gameplay remaps; release latching operates on physical identities,
 including X/Y, so remapping cannot leak a different N64 action on close.
-Settings are a separate atomic per-port rgds-sm64-controls.cfg. Rumble is
-reserved in the settings schema but not yet exposed or driven by game events.
+Settings are a separate atomic per-port rgds-sm64-controls.cfg. Rumble uses the original game's Rumble Pak event queue, advanced at two
+VI updates per US game tick, with bounded SDL controller pulses and an
+Off/Low/Medium/High setting. It is off by default and suppressed during
+pause and fast-forward. Actual RG DS vibration capability remains to be
+tested; an unsupported SDL controller stays silent.
 The compact fallback retains its read-only controls screen.

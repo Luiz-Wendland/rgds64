@@ -37,7 +37,9 @@ static const RgdsOotRow control_rows[] = {
     BIND_ROW("D-pad Left",SM64_PAD_LEFT), BIND_ROW("D-pad Right",SM64_PAD_RIGHT),
     {"Stick deadzone","Left stick movement threshold; the original value is 15%.",
      RGDS_OOT_CHOICE,&overlay_controls.deadzone,overlay_deadzones,SM64_DEADZONE_COUNT-1,0},
-    {.label="Restore controls",.help="Reset the original RG DS mapping and deadzone. Press A twice.",
+    {"Rumble Pak","Uses the original Mario Rumble Pak events. Requires SDL controller vibration support; no effect on unsupported pads.",
+     RGDS_OOT_CHOICE,&overlay_controls.rumble,overlay_rumble_levels,SM64_RUMBLE_COUNT-1,0},
+    {.label="Restore controls",.help="Reset the original RG DS mapping, deadzone and rumble. Press A twice.",
      .kind=RGDS_OOT_ACTION,.action=OVERLAY_RESET_CONTROLS},
     {.label="START: original pause",.help="START and F+START are reserved; the menu cannot be disabled by remapping."}
 };
