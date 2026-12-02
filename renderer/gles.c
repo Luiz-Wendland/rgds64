@@ -69,7 +69,7 @@ struct rg64 {
     rg64_stats stats;
     rg64_profile profile;
     int profiling, failed;
-    int shader_metrics, receiver_dz, decal_direct, texture_batch_safe, canonical_shaders;
+    int shader_metrics, receiver_dz, decal_direct, texture_batch_safe, canonical_shaders, rdp9;
     uint64_t vertex_compiles, fragment_compiles, program_links;
     uint64_t compile_failures, link_failures, vertex_ns, fragment_ns, link_ns;
     uint64_t material_evictions, depth_blits, depth_readbacks, depth_samples;
@@ -216,7 +216,7 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m,int resi
     rg64_combiner c;
     char fragment[8192],log[1024]="shader compile failed";
     rg64_decode_combiner(&c,w0,w1);
-    if(!rg64_combiner_fragment(&c,m->cycles,tile_modes,resident_decal,fragment,sizeof fragment))return NULL;
+    if(!rg64_combiner_fragment_mode(&c,m->cycles,tile_modes,resident_decal,r->rdp9,fragment,sizeof fragment))return NULL;
     GLuint f=shader(r,GL_FRAGMENT_SHADER,fragment,log,sizeof log);
     if(!f){fprintf(stderr,"rgds64: %s\n",log);return NULL;}
     GLuint program=link_program(r,r->material_vertex_shader,f,log,sizeof log);
@@ -299,6 +299,8 @@ static rg64 *allocate_renderer(int w,int h,char *out,size_t n){
     r->texture_batch_safe=safe&&!strcmp(safe,"1");
     const char *canonical=getenv("RG64_SHADER_CANONICAL");
     r->canonical_shaders=canonical&&!strcmp(canonical,"1");
+    const char *rdp9=getenv("RG64_COMBINER_RDP9");
+    r->rdp9=rdp9&&!strcmp(rdp9,"1");
     if(r->receiver_dz||r->decal_direct)
         fprintf(stderr,"[rg64-decal-config] receiver_dz=%d direct=%d\n",r->receiver_dz,r->decal_direct);
     r->display=EGL_NO_DISPLAY;r->surface=EGL_NO_SURFACE;r->context=EGL_NO_CONTEXT;

@@ -204,7 +204,8 @@ static void emit(Source *s, const char *fmt, ...) {
     if(n<0||(size_t)n>=s->left){s->ok=0;return;}
     s->p+=n;s->left-=(size_t)n;
 }
-static const char *value(unsigned idx, int second) {
+static const char *value(unsigned idx, int second,int rdp9) {
+    if(rdp9&&idx==V_ONE)return "256";
     static const char *const names[V_N]={
         "comb.r","comb.g","comb.b","comb.a",
         "t0.r","t0.g","t0.b","t0.a",
@@ -217,14 +218,14 @@ static const char *value(unsigned idx, int second) {
     if(second&&idx>=V_T0&&idx<V_T0+4)idx+=4;
     return idx<V_N?names[idx]:"0";
 }
-static void expression(Source *s,const uint8_t idx[4],int second){
-    emit(s,"cc(%s,%s,%s,%s)",value(idx[0],second),value(idx[1],second),
-         value(idx[2],second),value(idx[3],second));
+static void expression(Source *s,const uint8_t idx[4],int second,int rdp9){
+    emit(s,"cc(%s,%s,%s,%s)",value(idx[0],second,rdp9),value(idx[1],second,rdp9),
+         value(idx[2],second,rdp9),value(idx[3],second,rdp9));
 }
-static void cycle(Source *s,const CombCycle *c,int second,const char *target){
+static void cycle(Source *s,const CombCycle *c,int second,const char *target,int rdp9){
     emit(s,"%s=ivec4(",target);
-    for(int i=0;i<3;++i){expression(s,c->rgb[i],second);emit(s,",");}
-    expression(s,c->a,second);emit(s,");\n");
+    for(int i=0;i<3;++i){expression(s,c->rgb[i],second,rdp9);emit(s,",");}
+    expression(s,c->a,second,rdp9);emit(s,");\n");
 }
 /* GPU translation of shift_coord, wrap_coord, fetch and gx_tex_sample in
  * the same Miyoo gfx_tri.c donor. Two-cycle texture mapping is independent
@@ -256,7 +257,7 @@ static void sample_source(Source *s,unsigned mask,unsigned modes,unsigned i){
     emit(s,"ivec4 t%u=sample_tile(tex%u,transform%u,cm%u,clipwh%u,%s);\n",
          i,i,i,i,i,mode==2?"true":"false");
 }
-int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes,int resident_decal,char *out,size_t n){
+int rg64_combiner_fragment_mode(const rg64_combiner *c,unsigned cycles,unsigned modes,int resident_decal,int rdp9,char *out,size_t n){
     if(!c||!out||!n||(cycles!=1&&cycles!=2)||resident_decal<0||resident_decal>RG64_DEPTH_RECEIVER_WRITE)return 0;
     Source s={out,n,1};
     unsigned mask=rg64_combiner_textures(c,cycles);
@@ -266,7 +267,13 @@ int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes
     emit(&s,"uniform highp sampler2D tex0;uniform highp sampler2D tex1;\n"
          "uniform vec4 transform0,transform1;uniform ivec4 cm0,cm1;uniform ivec2 clipwh0,clipwh1;\n"
          "uniform ivec4 prim,envc;uniform int lod,plod,alpha_ref,alpha_mode,coverage_alpha,target_height,fog_blend;uniform ivec4 fog_color;uniform int opaque_after_alpha_test;\n"
-         "int cc(int a,int b,int c,int d){return clamp((((a-b)*c+128)>>8)+d,0,255);}\n");
+         );
+    if(rdp9)emit(&s,
+         "int special9(int x){int u=x&511;return u>=384?u-512:u;}\n"
+         "int signed9(int x){int u=x&511;return u>=256?u-512:u;}\n"
+         "int cc(int a,int b,int c,int d){return ((((special9(a)-special9(b))*signed9(c)+128)>>8)+special9(d))&511;}\n"
+         "int output8(int x){return clamp(special9(x),0,255);}\n");
+    else emit(&s,"int cc(int a,int b,int c,int d){return clamp((((a-b)*c+128)>>8)+d,0,255);}\n");
     if(resident_decal==RG64_DEPTH_RESIDENT||resident_decal==RG64_DEPTH_RECEIVER_DECAL)
         emit(&s,"uniform highp sampler2D resident_z;\n");
     if(resident_decal==RG64_DEPTH_RECEIVER_DECAL)
@@ -304,8 +311,9 @@ int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes
         emit(&s,"int dz_code=receiver_code(gl_FragCoord.z*262143.0);\n");
     sample_source(&s,mask,modes,0);
     sample_source(&s,mask,modes,1);
-    if(cycles==2)cycle(&s,&c->cy[0],0,"comb");
-    cycle(&s,&c->cy[1],cycles==2,"ivec4 result");
+    if(cycles==2)cycle(&s,&c->cy[0],0,"comb",rdp9);
+    cycle(&s,&c->cy[1],cycles==2,"ivec4 result",rdp9);
+    if(rdp9)emit(&s,"result=ivec4(output8(result.r),output8(result.g),output8(result.b),output8(result.a));\n");
     emit(&s,"if((alpha_mode==1&&result.a<alpha_ref)||(coverage_alpha!=0&&result.a<32))discard;\n"
          "if(alpha_mode==3){const int b[16]=int[16](0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5);\n"
          "int x=int(gl_FragCoord.x)&3;int y=(target_height-1-int(gl_FragCoord.y))&3;\n"
@@ -317,4 +325,8 @@ int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes
         emit(&s,"\nreceiver_dz=vec4(float(dz_code)/16.0,0.0,0.0,1.0);\n");
     emit(&s,"}\n");
     return s.ok;
+}
+
+int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes,int resident_decal,char *out,size_t n){
+    return rg64_combiner_fragment_mode(c,cycles,modes,resident_decal,0,out,n);
 }

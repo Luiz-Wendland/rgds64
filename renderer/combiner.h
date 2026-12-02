@@ -30,6 +30,10 @@ enum {
     "int e=0;if(n>=256){n>>=8;e+=8;}if(n>=16){n>>=4;e+=4;}" \
     "if(n>=4){n>>=2;e+=2;}if(n>=2){n>>=1;e+=1;}return e+(n!=0?2:1);}\n"
 int rg64_combiner_fragment(const rg64_combiner *comb, unsigned cycles, unsigned tile_modes, int resident_decal, char *out, size_t n);
+/* Candidate RDP signed-9 arithmetic. Selector decoding, texture sampling,
+ * alpha coverage and blending remain the existing supported subset. */
+int rg64_combiner_fragment_mode(const rg64_combiner *comb,unsigned cycles,unsigned tile_modes,
+    int resident_decal,int rdp9,char *out,size_t n);
 int rg64_combiner_eval(const rg64_material *m, const uint8_t t0[4],
                        const uint8_t t1[4], const uint8_t shade[4], uint8_t out[4]);
 #endif
