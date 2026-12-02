@@ -2,6 +2,7 @@
 #include "rgds64.h"
 #include "combiner.h"
 #include "rdp.h"
+#include "gpu-timer.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
@@ -83,6 +84,7 @@ struct rg64 {
     rg64_stats stats;
     rg64_profile profile;
     int profiling, failed, context_lost;
+    rg64_gpu_timer gpu_timer;
     int shader_metrics, receiver_dz, decal_direct, texture_batch_safe, canonical_shaders, rdp9;
     unsigned color_quantization;
     int material_memory_blend,strict_decal;
@@ -388,8 +390,12 @@ static int init_gl(rg64 *r, char *out, size_t n) {
     glGenFramebuffers(1,&r->target_fbo);
     glGenFramebuffers(1,&r->copy_read_fbo);
     glGenFramebuffers(1,&r->copy_draw_fbo);
-    return r->white && r->black && r->target_fbo && r->copy_read_fbo &&
-           r->copy_draw_fbo && renderer_error(r)==GL_NO_ERROR;
+    if(!(r->white && r->black && r->target_fbo && r->copy_read_fbo &&
+           r->copy_draw_fbo && renderer_error(r)==GL_NO_ERROR))return 0;
+    if(!rg64_gpu_timer_init(&r->gpu_timer)||renderer_error(r)!=GL_NO_ERROR){
+        err(out,n,"GPU timer initialization failed (disable RG64_GPU_TIMERS)");return 0;
+    }
+    return 1;
 }
 static rg64 *allocate_renderer(int w,int h,char *out,size_t n){
     if(w<=0||h<=0){err(out,n,"invalid dimensions");return NULL;}
@@ -397,6 +403,8 @@ static rg64 *allocate_renderer(int w,int h,char *out,size_t n){
     if(!r){err(out,n,"out of memory");return NULL;}
     const char *metrics=getenv("RG64_RENDERER_METRICS");
     r->shader_metrics=metrics&&strcmp(metrics,"1")==0;
+    const char *gpu_timer=getenv("RG64_GPU_TIMERS");
+    r->gpu_timer.requested=gpu_timer&&!strcmp(gpu_timer,"1");
     const char *receiver=getenv("RG64_RECEIVER_DZ");
     const char *coverage=getenv("RG64_RDP_COVERAGE");
     r->coverage_enabled=coverage&&!strcmp(coverage,"1");
@@ -552,6 +560,7 @@ void rg64_destroy(rg64 *r) {
     if(!r)return;
     if(r->display!=EGL_NO_DISPLAY){
         if(context_current(r)){
+            rg64_gpu_timer_destroy(&r->gpu_timer,1);
             glDeleteFramebuffers(1,&r->target_fbo);
             glDeleteFramebuffers(1,&r->copy_read_fbo);
             glDeleteFramebuffers(1,&r->copy_draw_fbo);
@@ -588,6 +597,7 @@ void rg64_destroy(rg64 *r) {
         }
     }
     release_claim(r);
+    rg64_gpu_timer_report(&r->gpu_timer);
     free_images(r->colors,0,0);free_images(r->depths,1,0);free_images(r->textures,0,0);
     if(r->shader_metrics){
         fprintf(stderr,"[rg64-renderer-metrics] vertex_compiles=%llu fragment_compiles=%llu program_links=%llu compile_failures=%llu link_failures=%llu vertex_ns=%llu fragment_ns=%llu link_ns=%llu cache_hits=%llu cache_misses=%llu evictions=%llu depth_blits=%llu depth_readbacks=%llu depth_samples=%llu depth_blit_ns=%llu depth_readback_ns=%llu receiver_dz_blits=%llu receiver_dz_blit_ns=%llu direct_decal_batches=%llu direct_decal_attach_ns=%llu decal_snapshot_bytes=%llu\n",
@@ -909,9 +919,11 @@ static int copy_color_rect(rg64 *r,uint32_t dst,uint32_t src,const CopyRect *reg
            glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
     glDisable(GL_SCISSOR_TEST);
     if(ok){
+        int timed=rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_COLOR_COPY);
         if(region)glBlitFramebuffer(region->x0,region->y0,region->x1,region->y1,
             region->x0,region->y0,region->x1,region->y1,GL_COLOR_BUFFER_BIT,GL_NEAREST);
         else glBlitFramebuffer(0,0,s->width,s->height,0,0,d->width,d->height,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+        if(timed)rg64_gpu_timer_end(&r->gpu_timer);
     }
     /* Detach immediately so a deleted image never remains alive via a copy FBO. */
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);
@@ -935,7 +947,11 @@ static int copy_aux_rect(rg64 *r,GLuint dst,GLuint src,CopyRect d,CopyRect s){
     int ok=glCheckFramebufferStatus(GL_READ_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE&&
            glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
     glDisable(GL_SCISSOR_TEST);
-    if(ok)glBlitFramebuffer(s.x0,s.y0,s.x1,s.y1,d.x0,d.y0,d.x1,d.y1,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+    if(ok){
+        int timed=rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_AUX_COPY);
+        glBlitFramebuffer(s.x0,s.y0,s.x1,s.y1,d.x0,d.y0,d.x1,d.y1,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+        if(timed)rg64_gpu_timer_end(&r->gpu_timer);
+    }
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);
     glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);
     glBindFramebuffer(GL_FRAMEBUFFER,r->active_color?r->target_fbo:0);
@@ -983,7 +999,9 @@ static int copy_depth_rect(rg64 *r,uint32_t dst,uint32_t src,const CopyRect *reg
     glDisable(GL_SCISSOR_TEST);
     if(ok){
         uint64_t started=r->shader_metrics?profile_clock():0;
+        int timed=rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_DEPTH_COPY);
         glBlitFramebuffer(b.x0,b.y0,b.x1,b.y1,b.x0,b.y0,b.x1,b.y1,GL_DEPTH_BUFFER_BIT,GL_NEAREST);
+        if(timed)rg64_gpu_timer_end(&r->gpu_timer);
         if(r->shader_metrics){r->depth_blits++;r->depth_blit_ns+=profile_elapsed(started);}
     }
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,0,0);
@@ -1001,7 +1019,9 @@ static int copy_depth_rect(rg64 *r,uint32_t dst,uint32_t src,const CopyRect *reg
                glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
             if(ok){
                 uint64_t started=r->shader_metrics?profile_clock():0;
+                int timed=rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_AUX_COPY);
                 glBlitFramebuffer(b.x0,b.y0,b.x1,b.y1,b.x0,b.y0,b.x1,b.y1,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+                if(timed)rg64_gpu_timer_end(&r->gpu_timer);
                 if(r->shader_metrics){r->receiver_dz_blits++;r->receiver_dz_blit_ns+=profile_elapsed(started);}
             }
             glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);
@@ -1309,7 +1329,9 @@ static int present_texture(rg64 *r,uint32_t src,int x,int y,int w,int h,int line
     /* Dedicated shader uses gl_VertexID and an empty VAO.
        No vertex upload or mutation of game texture sampling parameters. */
     glBindVertexArray(r->present_vao);
+    int timed=rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_PRESENT);
     glDrawArrays(GL_TRIANGLES,0,3);
+    if(timed)rg64_gpu_timer_end(&r->gpu_timer);
     glBindVertexArray(r->vao);
     glBindSampler(0,0);
     glBindFramebuffer(GL_FRAMEBUFFER,r->active_color?r->target_fbo:0);
@@ -1344,8 +1366,10 @@ int rg64_present_color(rg64 *r,uint32_t src,int x,int y,int w,int h,int linear){
             glClearColor(0.f,0.f,0.f,1.f);glClear(GL_COLOR_BUFFER_BIT);
         }
         int bottom=r->surface_height-y-h;
+        int timed=rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_PRESENT);
         glBlitFramebuffer(0,0,s->width,s->height,x,bottom,x+w,bottom+h,
                           GL_COLOR_BUFFER_BIT,linear?GL_LINEAR:GL_NEAREST);
+        if(timed)rg64_gpu_timer_end(&r->gpu_timer);
     }
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);
     glBindFramebuffer(GL_FRAMEBUFFER,r->active_color?r->target_fbo:0);
@@ -1535,7 +1559,9 @@ static int draw_one(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
             r->failed=1;return 0;
         }
     }
+    int timed=rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_DRAW);
     glDrawArrays(GL_TRIANGLES,(GLint)(r->stream_used/sizeof *v),(GLsizei)count);
+    if(timed)rg64_gpu_timer_end(&r->gpu_timer);
     if(direct){
         uint64_t ts=r->shader_metrics?profile_clock():0;
         glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,r->active_depth,0);

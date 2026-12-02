@@ -102,6 +102,17 @@ int main(void){
      * green=255. Both quantize to RGB5=15 (expanded 123). */
     tri(v,-1,-1,20,240000,green);
     CHECK(draw(r,&plain,v,AA|IM_RD|ZAP|FORCE|(1u<<22))&&rgb(r,3,3,0,123,123));
+    /* Two-cycle FOG*SHADE_A + PIXEL*(1-SHADE_A), then IN. Both
+     * combine cycles select shade. Red fog and blue shade at alpha 128
+     * produce 127/127 before RGB555 expansion (123/123). */
+    rg64_material two=mat;two.cycles=2;
+    two.combine_w0=(15u<<20)|(31u<<15)|(7u<<12)|(7u<<9)|(15u<<5)|31u;
+    two.combine_w1=(15u<<28)|(15u<<24)|(7u<<21)|(7u<<18)|(4u<<15)|(7u<<12)|(4u<<9)|(4u<<6)|(7u<<3)|4u;
+    memcpy(two.fog_color,red,4);
+    const uint8_t fogshade[4]={0,0,255,128};
+    CHECK(rg64_begin(r,opaque));tri(v,-1,-1,20,240000,fogshade);
+    CHECK(rg64_draw_rdp_triangle(r,&plain,&two,v,0xf0,IM_RD|ZAP|(3u<<30)|(2u<<26),blend_color));
+    CHECK(rgb(r,3,3,123,0,123));
     /* An ordinary draw invalidates only the touched hidden bits. */
     tri(v,1,1,3,240000,black);
     CHECK(rg64_draw_material(r,&plain,&mat,v,3)&&cv_at(r,c,1,1,UINT32_MAX)&&cv_at(r,c,6,6,7));

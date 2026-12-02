@@ -8,7 +8,7 @@ import statistics
 from pathlib import Path
 
 TAG = re.compile(r"\[(zc(?:-[a-z]+)*)\]\s*(.*)")
-RESOURCE_TAG = re.compile(r"\[(rg64-(?:renderer-metrics|resource-metrics|memory-blend)|oot-(?:memory-blend|depth-queries|texture-storage|texture-mask|blend-selectors|color-quantize|tmem-feedback|color-export|fog-summary|fog-mode))\]\s*(.*)")
+RESOURCE_TAG = re.compile(r"\[(rg64-(?:renderer-metrics|resource-metrics|memory-blend|rdp-raster|gpu-timer)|oot-(?:memory-blend|depth-queries|texture-storage|texture-mask|blend-selectors|color-quantize|tmem-feedback|depth-tmem|rdp-raster|color-export|fog-summary|fog-mode))\]\s*(.*)")
 KV = re.compile(r"([a-zA-Z_][a-zA-Z_0-9]*)=([^\s]+)")
 COUNTERS = ("tasks", "presents", "depth_queries", "readbacks", "static_copied",
             "static_copied_kib", "static_scanned_kib", "depth_batches", "diagnostic_reads")
