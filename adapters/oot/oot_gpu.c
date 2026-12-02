@@ -503,7 +503,6 @@ static int material(rg64_state *s,rg64_material *m,int kind,int copy){
     if(s->blend&&a.opaque_blender&&!a.legacy_blender&&donor_opaque_blend(gx.omL,cyc)){
         s->blend=0;m->opaque_after_alpha_test=1;a.opaque_blend_draws++;
     }
-    if(s->blend)a.approx_blend++;
     if((gx.omL&GX_RM_ZMODE_MASK)==GX_RM_ZMODE_DEC)a.approx_depth++;
     m->combine_w0=gx.combW0;m->combine_w1=gx.combW1;m->cycles=cyc==GX_CYC_2?2:1;
     memcpy(m->primitive,gx.prim,4);memcpy(m->environment,gx.env,4);
@@ -523,6 +522,7 @@ static int material(rg64_state *s,rg64_material *m,int kind,int copy){
         if(selector_blend(gx.omL,cyc,s,m))a.selector_supported++;
         else a.selector_unsupported++;
     }
+    if(s->blend)a.approx_blend++;
     if(!is_rect&&(gx.geom&GX_G_FOG)&&!m->fog_blend)a.approx_fog++;
     if(copy){
         /* D=TEXEL0 in cycle 1. COPY uses point sampling, opaque surviving pixels

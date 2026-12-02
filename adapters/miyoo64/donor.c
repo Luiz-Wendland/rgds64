@@ -16,10 +16,10 @@ struct rg64_hh_donor {
     rg64_hh_textures *bank;
     rg64_vertex *vertices;
     uint8_t *scratch;
-    size_t capacity,budget,used,*slot_bytes;
+    size_t capacity,budget,used,*slot_bytes,scratch_capacity;
     uint32_t slots,allocated,bound[2];
     int upload_tile,linear,depth_test,depth_write,decal,alpha;
-    int viewport[4],scissor[4];
+    int viewport[4],scissor[4],applied_clip[4],clip_valid;
     unsigned shader_count;
     struct ShaderProgram shaders[MAX_SHADERS],*shader;
     char error[160];
@@ -43,9 +43,9 @@ rg64_hh_donor *rg64_hh_donor_open(rg64 *r,int w,int h,uint32_t slots,size_t budg
     if(!s)return NULL;
     s->slots=slots;s->capacity=capacity;s->budget=budget;s->linear=linear;
     s->vertices=malloc(capacity*sizeof *s->vertices);
-    s->scratch=malloc(budget);s->slot_bytes=calloc(slots,sizeof *s->slot_bytes);
+    s->slot_bytes=calloc(slots,sizeof *s->slot_bytes);
     s->bank=rg64_hh_textures_create(r,slots);
-    if(!s->vertices||!s->scratch||!s->slot_bytes||!s->bank||!rg64_hh_frame_open(&s->frame,r,w,h)){
+    if(!s->vertices||!s->slot_bytes||!s->bank||!rg64_hh_frame_open(&s->frame,r,w,h)){
         rg64_hh_donor_close(s);return NULL;
     }
     s->depth_test=s->depth_write=1;s->viewport[2]=s->scissor[2]=w;
@@ -110,7 +110,14 @@ static void upload(const uint8_t *p,int w,int h,unsigned type){
     size_t bytes=(size_t)w*h*4u,old=active->slot_bytes[id-1];
     if(bytes>active->budget-(active->used-old)){reject(active,"texture memory budget");return;}
     size_t len=type==RG64_HH_PSM_5551?bytes/2:bytes;
-    if(!rg64_hh_texture_store(active->bank,id,type,p,len,w,h,active->scratch,active->budget)){
+    /* Only 5551 conversion needs a scratch buffer. Grow on texture import,
+     * not on draws; keep the largest reusable allocation within budget. */
+    if(type==RG64_HH_PSM_5551&&bytes>active->scratch_capacity){
+        uint8_t *next=realloc(active->scratch,bytes);
+        if(!next){reject(active,"texture conversion allocation");return;}
+        active->scratch=next;active->scratch_capacity=bytes;
+    }
+    if(!rg64_hh_texture_store(active->bank,id,type,p,len,w,h,active->scratch,active->scratch_capacity)){
         reject(active,"upload_texture storage");return;
     }
     active->slot_bytes[id-1]=bytes;active->used=active->used-old+bytes;
@@ -144,7 +151,10 @@ static int clip(void){
     int x=a[0]>b[0]?a[0]:b[0],y=a[1]>b[1]?a[1]:b[1];
     int right=a[0]+a[2]<b[0]+b[2]?a[0]+a[2]:b[0]+b[2];
     int bottom=a[1]+a[3]<b[1]+b[3]?a[1]+a[3]:b[1]+b[3];
-    return rg64_hh_frame_scissor(&active->frame,x,y,right>x?right-x:0,bottom>y?bottom-y:0);
+    int box[4]={x,y,right>x?right-x:0,bottom>y?bottom-y:0};
+    if(active->clip_valid&&!memcmp(active->applied_clip,box,sizeof box))return 1;
+    if(!rg64_hh_frame_scissor(&active->frame,box[0],box[1],box[2],box[3]))return 0;
+    memcpy(active->applied_clip,box,sizeof box);active->clip_valid=1;return 1;
 }
 /* Deliberately limited handheld subset, not the PC float shader translator.
  * The donor has already evaluated vertex colors. Support direct shade,
@@ -193,7 +203,10 @@ static void init(void){/* EGL and resources are owned by the platform/session. *
 static void resize(void){if(ok())reject(active,"on_resize requires a new session");}
 static void start(void){
     const float black[4]={0,0,0,1};
-    if(ok()&&!rg64_hh_frame_begin(&active->frame,black))reject(active,"start_frame");
+    if(ok()){
+        active->clip_valid=0;
+        if(!rg64_hh_frame_begin(&active->frame,black))reject(active,"start_frame");
+    }
 }
 static void end(void){if(ok()&&!rg64_hh_frame_end(&active->frame))reject(active,"end_frame");}
 static void finish(void){if(ok()&&active->frame.active!=RG64_FRAME_READY)reject(active,"finish_render before end_frame");}
