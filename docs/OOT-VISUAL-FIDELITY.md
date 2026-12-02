@@ -323,3 +323,11 @@ draw hidden with or without the candidate, even though +40 lies inside
 the decal's 48-unit allowance. The closer left-hand occluder and stored
 depth remain unchanged. This is a synthetic dispatch/occlusion gate, not
 a captured dirt path or a measurement on the Mali GPU.
+
+`oot-depth-resident-path` exercises a distinct renderer path: an opaque,
+point-sampled two-color texture layer over the same sloped GPU floor.
+It compares each visible texel against the software donor. The +24 layer
+disappears in unbiased GLES, and the candidate restores both sampled
+colors without painting through the foreground. The out-of-tolerance
+decal and ordinary-depth control remain hidden. Texture decode, coverage,
+the original Hyrule Field mesh and Mali are outside this fixture.

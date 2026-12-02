@@ -29,6 +29,7 @@ static void draw_quad(const GxVtx v[4]){
 static void draw_resident_floor(const GxVtx v[4],unsigned zbase,int slope){
     GxVtx f[4];
     memcpy(f,v,sizeof f);
+    gx.texDirty=0;gx.rtex[0]=gx.rtex[1]=NULL;
     gx.omH=0;gx.omL=GX_RM_Z_CMP|GX_RM_Z_UPD;
     gx.combW0=(15u<<5)|31u;
     gx.combW1=(15u<<24)|(7u<<21)|(7u<<18)|(4u<<6)|(7u<<3)|4u;
@@ -51,9 +52,26 @@ static void set_shadow_material(uint32_t shadow_mode){
     memset(gx.prim,0,4);gx.prim[3]=128;
     gx.fogc[0]=64;gx.fogc[1]=gx.fogc[2]=0;
 }
+/* Synthetic point-sampled texels, not a game asset or display list.
+ * Keep texture lookup in both pixel pipelines, even when testing depth. */
+static uint32_t road_pixels[]={0xff2040a0u,0xff60a040u};
+static GxTex road_texture={
+    .w=1,.h=2,.clipw=1,.cliph=2,.px=road_pixels,.key=0x5445535450415448ull,
+};
+static void set_test_material(uint32_t shadow_mode,int textured){
+    if(!textured){set_shadow_material(shadow_mode);return;}
+    gx.omH=0;
+    gx.omL=shadow_mode&(GX_RM_Z_CMP|GX_RM_ZMODE_MASK);
+    gx.combW0=(15u<<5)|31u;
+    gx.combW1=(15u<<24)|(7u<<21)|(7u<<18)|(1u<<6)|(7u<<3)|1u;
+    gx.texTile=0;gx.texDirty=0;
+    gx.tile[0]=(GxTile){.cms=2,.cmt=2};
+    gx.rtex[0]=&road_texture;gx.rtex[1]=NULL;
+}
 int main(int argc,char **argv){
     int legacy=argc==2&&!strcmp(argv[1],"--legacy"),rc=1,started=0;
-    const int sloped=argc==2&&!strcmp(argv[1],"--resident-slope");
+    const int textured=argc==2&&!strcmp(argv[1],"--resident-path");
+    const int sloped=textured||(argc==2&&!strcmp(argv[1],"--resident-slope"));
     const int resident=sloped||(argc==2&&!strcmp(argv[1],"--resident-shadow"));
     rg64 *r=NULL;
     void *mem=mmap((void*)(uintptr_t)BASE,SPAN,PROT_READ|PROT_WRITE,
@@ -165,11 +183,11 @@ int main(int argc,char **argv){
                 set16(z+i,gx_zcomp(zbase+slope*x-(x<160?512:0))<<2);
                 set16(fb+i,0x003f);set16(ref+i,0x003f);
             }
-            set_shadow_material(mode);
+            set_test_material(mode,textured);
             const int z18=(int)zbase+delta;
-            for(unsigned i=0;i<4;i++){v[i].sz=(z18+slope*v[i].sx)/GX_Z18_SCALE;v[i].a=128;}
+            for(unsigned i=0;i<4;i++){v[i].sz=(z18+slope*v[i].sx)/GX_Z18_SCALE;v[i].a=128;v[i].t=v[i].sy*(64.f/240.f);}
             select_fb(REF);gx_pipe_begin();
-            for(unsigned i=0;i<4;i++)gx_pipe_px(xy[i][0],xy[i][1],z18+slope*xy[i][0],1,16+2*slope,shadow_shade,0,0);
+            for(unsigned i=0;i<4;i++)gx_pipe_px(xy[i][0],xy[i][1],z18+slope*xy[i][0],1,16+2*slope,shadow_shade,0,xy[i][1]*(64.f/240.f));
             if(resident){
                 /* Do not seed GLES depth from guest RAM, nor read back
                  * between the floor task and the overlay task. */
@@ -182,7 +200,7 @@ int main(int argc,char **argv){
                 CHECK(oot_gpu_live_end_task());
                 CHECK(rg64_get_stats(r,&after)&&after.readbacks==before.readbacks);
             }
-            set_shadow_material(mode);
+            set_test_material(mode,textured);
             select_fb(FB);CHECK(oot_gpu_live_begin_task());
             draw_quad(v);
             CHECK(oot_gpu_live_end_task());
@@ -193,7 +211,8 @@ int main(int argc,char **argv){
                 const int occluded=xy[i][0]<160;
                 const unsigned p=pixel(xy[i][0],xy[i][1]);
                 const uint16_t want=get16(ref+p)&0xfffeu,got=get16(fb+p)&0xfffeu;
-                CHECK(want==(occluded||n>=2?0x003eu:0x101eu));
+                const uint16_t visible=textured?(xy[i][1]<120?0xa208u:0x4518u):0x101eu;
+                CHECK(want==(occluded||n>=2?0x003eu:visible));
                 CHECK(got==(!bias&&delta>0?0x003eu:want));
                 const uint32_t expected_depth=resident?
                     gx_zcomp(zbase+slope*xy[i][0]+slope/2-(occluded?512:0))<<2:get16(z+p);
@@ -201,7 +220,7 @@ int main(int argc,char **argv){
             }
         }
     }
-    puts(sloped?"Sloped resident depth: decal and ordinary-depth controls passed":resident?"Two-task resident floor reproduces depth-edge shadow flicker":legacy?"Legacy far-depth mismatch reproduced against software reference":
+    puts(textured?"Textured path over resident sloped depth passed":sloped?"Sloped resident depth: decal and ordinary-depth controls passed":resident?"Two-task resident floor reproduces depth-edge shadow flicker":legacy?"Legacy far-depth mismatch reproduced against software reference":
                 "Imported depth matches donor occlusion and CPU depth queries across invalidation");
     rc=0;
 done:
