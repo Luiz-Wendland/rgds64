@@ -83,7 +83,7 @@ def execute(game, work, sdk, jobs, report_path):
 
         def compile_one(src):
             r = subprocess.run([cc, *flags, "-fdiagnostics-color=never", "-c", src,
-                                "-o", str(objects[src])], cwd=cwd, text=True,
+                                "-o", str(objects[src])], cwd=cwd, text=True, env=BASE["TOOL_ENV"],
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             missing = MISSING.search(r.stdout)
             if r.returncode == 0:

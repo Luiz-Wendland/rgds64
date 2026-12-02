@@ -10,11 +10,12 @@
 typedef struct {
     SDL_AudioDeviceID id;
     Uint32 retry, progress, observed_queue, next_trace;
-    int rate, retry_pending, trace, peak;
+    int rate, retry_pending, trace, peak, paused;
     unsigned opens, stalls, submitted, dropped;
 } rgds_pcm;
 
 void rgds_pcm_start(rgds_pcm *p, int rate);
+void rgds_pcm_pause(rgds_pcm *p, int paused);
 void rgds_pcm_close(rgds_pcm *p);
 unsigned rgds_pcm_buffered(rgds_pcm *p); /* frames in application-rate stereo */
 void rgds_pcm_play(rgds_pcm *p, const uint8_t *data, size_t bytes);

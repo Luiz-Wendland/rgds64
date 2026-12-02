@@ -119,6 +119,17 @@ void rgds_perf_init(void)
     }
 }
 
+void rgds_perf_reset_window(void)
+{
+    if (!enabled)
+        return;
+    frames = count = 0;
+    draw_sum = pace_sum = blit_sum = swap_sum = max_interval = last_frame = 0;
+    wall_start = SDL_GetPerformanceCounter();
+    cpu_start = process_ns();
+    gpu_previous = sample_gpu();
+}
+
 uint64_t rgds_perf_now(void)
 {
     return enabled ? SDL_GetPerformanceCounter() : 0;

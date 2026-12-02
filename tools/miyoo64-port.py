@@ -14,6 +14,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PORTS = ROOT / "ports" / "miyoo64"
+TOOL_ENV = dict(os.environ, LC_ALL="C")
 SDK_NAMES = {
     "CMAKE_C_COMPILER": "BANANA_CC",
     "RG64_GRAPHICS_INCLUDE": "BANANA_HEADERS",
@@ -28,7 +29,7 @@ def run(*args, cwd=None):
 
 
 def output(*args, cwd=None):
-    return subprocess.check_output([str(a) for a in args], cwd=cwd, text=True).strip()
+    return subprocess.check_output([str(a) for a in args], cwd=cwd, text=True, env=TOOL_ENV).strip()
 
 
 def overlay_paths(cfg):

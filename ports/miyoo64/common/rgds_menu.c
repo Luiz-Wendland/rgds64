@@ -1,0 +1,154 @@
+#define _POSIX_C_SOURCE 200809L
+#include "rgds_menu.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#define CHORD (RGDS_F|RGDS_START)
+
+void rgds_menu_init(RgdsMenu *m, const char *path, unsigned normal_fps,
+    unsigned smooth_fps, unsigned override_fps)
+{
+    *m = (RgdsMenu){.fps=smooth_fps, .preferred_fps=smooth_fps, .normal_fps=normal_fps,
+                   .smooth_fps=smooth_fps, .settings_path=path};
+    FILE *f = path ? fopen(path, "r") : NULL;
+    if (f) {
+        char line[64];
+        unsigned fps, hud;
+        char extra;
+        /* Bound input numeric widths and require both values in the same record. */
+        if (fgets(line, sizeof line, f) &&
+            sscanf(line, "RGDSM1 %3u %1u %c", &fps, &hud, &extra) == 2 && hud <= 1 &&
+            (fps == normal_fps || fps == smooth_fps)) {
+            m->fps = m->preferred_fps = fps;
+            m->hud = hud != 0;
+        }
+        fclose(f);
+    }
+    if (override_fps && (override_fps == normal_fps || override_fps == smooth_fps))
+        m->fps = override_fps;
+}
+
+bool rgds_menu_store(const RgdsMenu *m)
+{
+    const char *path = m->settings_path;
+    char tmp[512];
+    if (!path)
+        return false;
+    int len = snprintf(tmp, sizeof tmp, "%s.XXXXXX", path);
+    if (len < 0 || (size_t)len >= sizeof tmp)
+        return false;
+    int fd = mkstemp(tmp);
+    if (fd < 0)
+        return false;
+    FILE *f = fdopen(fd, "w");
+    if (!f) {
+        close(fd);
+        unlink(tmp);
+        return false;
+    }
+    bool ok = fprintf(f, "RGDSM1 %u %u\n", m->preferred_fps, (unsigned)m->hud) > 0 &&
+              fflush(f) == 0 && fsync(fd) == 0;
+    if (fclose(f) != 0)
+        ok = false;
+    if (ok)
+        ok = rename(tmp, path) == 0;
+    if (!ok)
+        unlink(tmp);
+    return ok;
+}
+
+static void close_menu(RgdsMenu *m)
+{
+    for (unsigned i=0; i<RGDS_MENU_SOURCES; i++)
+        m->release[i] |= m->held[i];
+    m->page = RGDS_CLOSED;
+}
+
+unsigned rgds_menu_input(RgdsMenu *m, unsigned source, uint16_t held)
+{
+    if (source >= RGDS_MENU_SOURCES)
+        return 0;
+    const uint16_t previous = m->held[source];
+    uint16_t down = held & ~previous & ~m->release[source];
+    if (held & RGDS_F)
+        down &= ~RGDS_START; /* partial chord is never a menu confirmation */
+    m->held[source] = held;
+    const uint16_t latch = (held & CHORD) && (m->release[source] & CHORD) == CHORD ? CHORD : 0;
+    m->release[source] &= held | latch;
+    const bool chord = (held & CHORD) == CHORD && (previous & CHORD) != CHORD &&
+                       !(m->release[source] & CHORD);
+    if (chord || (down & RGDS_MENU)) {
+        m->release[source] |= held;
+        if (m->page == RGDS_CLOSED) {
+            m->page = RGDS_MAIN;
+            m->selected = RGDS_RESUME;
+        } else {
+            close_menu(m);
+        }
+        return 0;
+    }
+    if (m->page == RGDS_CLOSED)
+        return 0;
+    if (down & RGDS_BACK) {
+        if (m->page == RGDS_MAIN)
+            close_menu(m);
+        else {
+            m->selected = m->page == RGDS_CONTROLS ? RGDS_HELP : RGDS_QUIT;
+            m->page = RGDS_MAIN;
+        }
+        return 0;
+    }
+    if (m->page == RGDS_CONTROLS)
+        return 0;
+    unsigned rows = m->page == RGDS_CONFIRM_EXIT ? 2 : RGDS_ROWS;
+    if (down & RGDS_UP)
+        m->selected = (m->selected + rows - 1) % rows;
+    if (down & RGDS_DOWN)
+        m->selected = (m->selected + 1) % rows;
+    if (m->page == RGDS_CONFIRM_EXIT) {
+        if (down & (RGDS_LEFT|RGDS_RIGHT))
+            m->selected ^= 1;
+        if (down & (RGDS_OK|RGDS_START)) {
+            if (m->selected)
+                return RGDS_EXIT;
+            m->page = RGDS_MAIN;
+            m->selected = RGDS_QUIT;
+        }
+        return 0;
+    }
+    bool select = down & (RGDS_OK|RGDS_START);
+    bool adjust = select || (down & (RGDS_LEFT|RGDS_RIGHT));
+    switch (m->selected) {
+    case RGDS_RESUME: if (select) close_menu(m); break;
+    case RGDS_FPS:
+        if (adjust && m->normal_fps != m->smooth_fps) {
+            m->fps = m->preferred_fps =
+                m->fps == m->smooth_fps ? m->normal_fps : m->smooth_fps;
+            return RGDS_CHANGED;
+        }
+        break;
+    case RGDS_HUD:
+        if (adjust) {
+            m->hud = !m->hud;
+            return RGDS_CHANGED;
+        }
+        break;
+    case RGDS_HELP: if (select) m->page = RGDS_CONTROLS; break;
+    case RGDS_QUIT:
+        if (select) {
+            m->page = RGDS_CONFIRM_EXIT;
+            m->selected = 0;
+        }
+        break;
+    }
+    return 0;
+}
+
+uint16_t rgds_menu_blocked(const RgdsMenu *m, unsigned source)
+{
+    if (source >= RGDS_MENU_SOURCES)
+        return 0;
+    return m->page == RGDS_CLOSED ? m->release[source] : UINT16_MAX;
+}

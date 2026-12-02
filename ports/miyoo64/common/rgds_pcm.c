@@ -19,6 +19,8 @@ static void later(rgds_pcm *p, Uint32 now, const char *where, const char *detail
 
 static void service(rgds_pcm *p)
 {
+    if (p->paused)
+        return;
     const Uint32 now = SDL_GetTicks();
     if (p->id) {
         const Uint32 queued = SDL_GetQueuedAudioSize(p->id);
@@ -83,6 +85,20 @@ void rgds_pcm_start(rgds_pcm *p, int rate)
     service(p);
 }
 
+void rgds_pcm_pause(rgds_pcm *p, int paused)
+{
+    if (p->paused == paused)
+        return;
+    p->paused = paused;
+    p->progress = SDL_GetTicks();
+    p->observed_queue = 0;
+    if (p->id) {
+        SDL_PauseAudioDevice(p->id, paused);
+        if (paused)
+            SDL_ClearQueuedAudio(p->id);
+    }
+}
+
 void rgds_pcm_close(rgds_pcm *p)
 {
     if (p->id)
@@ -98,7 +114,7 @@ unsigned rgds_pcm_buffered(rgds_pcm *p)
 
 void rgds_pcm_play(rgds_pcm *p, const uint8_t *data, size_t bytes)
 {
-    if (!data || !bytes || bytes % BYTES_PER_FRAME || bytes > INT_MAX)
+    if (p->paused || !data || !bytes || bytes % BYTES_PER_FRAME || bytes > INT_MAX)
         return;
     service(p);
     const unsigned frames = (unsigned)bytes / BYTES_PER_FRAME;

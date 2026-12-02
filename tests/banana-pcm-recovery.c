@@ -15,6 +15,12 @@ int main(void)
     SDL_Delay(550);
     (void)rgds_pcm_buffered(&p);
     CHECK(p.id && p.opens == 1);
+    rgds_pcm_pause(&p, 1);
+    CHECK(p.paused && SDL_GetAudioDeviceStatus(p.id) == SDL_AUDIO_PAUSED);
+    rgds_pcm_play(&p, samples, sizeof samples);
+    CHECK(rgds_pcm_buffered(&p) == 0);
+    rgds_pcm_pause(&p, 0);
+    CHECK(!p.paused && SDL_GetAudioDeviceStatus(p.id) == SDL_AUDIO_PLAYING && p.opens == 1);
     SDL_PauseAudioDevice(p.id, 1);
     rgds_pcm_play(&p, samples, sizeof samples);
     CHECK(p.observed_queue > 0);
