@@ -137,12 +137,27 @@ rsp_replace("        gx_batch_flush(); /* a fila do caminho rapido termina junto
 # Every other opcode (including nested DL calls/returns) is a barrier.
 # The wrapper resets the run on every exit, including deadline aborts.
 rsp_replace("int gx_run_dl(uint32_t addr, volatile int *yield) {",
-            "static int rgds_run_dl_impl(uint32_t addr, volatile int *yield) {\n    int rgds_tri_run = 0;")
+            "#include \"rsp_blocks.h\"\nstatic int rgds_run_dl_impl(uint32_t addr, volatile int *yield) {\n    int rgds_tri_run = 0;")
 rsp_replace("        op = w0 >> 24;\n",
             "        op = w0 >> 24;\n"
             "        if (op == GX_TRI1 || op == GX_TRI2 || op == GX_QUAD) {\n"
             "            if (!rgds_tri_run) { oot_gpu_tri_run_begin(); rgds_tri_run = 1; }\n"
             "        } else if (rgds_tri_run) { oot_gpu_tri_run_end(); rgds_tri_run = 0; }\n")
+# The block tape only observes executed, contiguous commands. On a hit it
+# applies the compiled pure-state delta or predecoded triangle run. All
+# other ops (and mismatches) execute the unchanged donor dispatch below.
+rsp_replace("        gx_touch(pc, 24);",
+            """        const int rgds_blocks = rb_epoch && !gx_capturing && !gx_gamma_on &&
+            !gx.traceN && !gx_ge_scanning();
+        if(rgds_blocks){
+            unsigned used=rb_replay(pc,guard,&rgds_tri_run);
+            if(used){pc+=used;guard+=used;continue;}
+        }else rb_finish();
+        gx_touch(pc, 24);""")
+rsp_replace("        gx.curCmd = (uint32_t)(uintptr_t)pc;\\n        pc++;".replace("\\n","\n"),
+            """        gx.curCmd = (uint32_t)(uintptr_t)pc;
+        if(rgds_blocks)rb_record(pc,w0,w1);
+        pc++;""")
 # Keep lit vertex attributes that are exactly invariant across the poses of
 # one task. Always recompute position, projection, clipping and fog. Do not
 # approximate camera transforms or use an address as a content identity.
@@ -213,7 +228,9 @@ code += """
 int gx_run_dl(uint32_t addr, volatile int *yield) {
     oot_gpu_tri_run_end();
     rgds_attr_epoch=oot_gpu_vertex_memo_epoch();
+    rb_open(oot_gpu_command_block_epoch());
     int rc = rgds_run_dl_impl(addr, yield);
+    rb_close();
     rgds_attr_epoch=0;
     oot_gpu_tri_run_end();
     return rc;
