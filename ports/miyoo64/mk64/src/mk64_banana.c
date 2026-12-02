@@ -5,8 +5,11 @@
 #include "rgds_sdl_menu_input.h"
 #include "rgds_oot_skin.h"
 #include "rgds_menu.h"
+#include "rgds_present_clock.h"
+#include <time.h>
 #include "savestate.h"
 #include <ultra64.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,6 +27,8 @@ static SDL_Texture *fallback_top SAVESTATE_EXCLUDE, *fallback_lower SAVESTATE_EX
 static RgdsSdlMenuInput input SAVESTATE_EXCLUDE;
 static RgdsPixelPanel top SAVESTATE_EXCLUDE, lower SAVESTATE_EXCLUDE;
 static RgdsMenu hotkey SAVESTATE_EXCLUDE;
+static RgdsPresentClock tick_clock SAVESTATE_EXCLUDE;
+static bool nopace SAVESTATE_EXCLUDE;
 static RgdsOotMenu menu SAVESTATE_EXCLUDE;
 static Mk64RaceHud racing SAVESTATE_EXCLUDE;
 static uint32_t hud[MK64_HUD_W * MK64_HUD_H] SAVESTATE_EXCLUDE;
@@ -72,6 +77,8 @@ void mk64_banana_init(const char *name, int w, int h)
 {
     const char *request=getenv("MK64_RGDS_STACK");
     stacked=request && !strcmp(request,"1");
+    const char *skip=getenv("MK64_NOPACE");
+    nopace=skip && !strcmp(skip,"1");
     SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
     rgds_sdl_menu_input_init(&input,getenv("RGDS_MENU_F_BUTTON"));
     rgds_menu_init(&hotkey,NULL,30,30,0);
@@ -256,6 +263,7 @@ bool mk64_banana_pump_menu(void)
         rgds_menu_input(&hotkey,1,pad_held);
         if(hotkey.page==RGDS_CLOSED) return false;
         open=true;
+        tick_clock=(RgdsPresentClock){0};
         exit_armed=false;
         repeat_key=0;
         reset_keys();
@@ -315,6 +323,18 @@ bool mk64_banana_pump_menu(void)
     }
     SDL_Delay(8);
     return true;
+}
+void mk64_banana_pace(void)
+{
+    if (nopace) return;
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC,&now)) return;
+    const uint64_t ns=(uint64_t)now.tv_sec*1000000000+now.tv_nsec;
+    const uint64_t wait=rgds_present_wait(&tick_clock,ns,1000000000,30);
+    if (!wait) return;
+    const uint64_t next=ns+wait;
+    const struct timespec target={.tv_sec=next/1000000000,.tv_nsec=next%1000000000};
+    while (clock_nanosleep(CLOCK_MONOTONIC,TIMER_ABSTIME,&target,NULL)==EINTR) {}
 }
 void mk64_banana_control(Uint16 *buttons,Sint8 *x,Sint8 *y)
 {

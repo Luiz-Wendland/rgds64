@@ -213,13 +213,13 @@ bool mk64_hud_draw(const Mk64RaceHud *hud, uint32_t *pixels, size_t stride, size
         const uint32_t cs = hud->time_cs <= 599999 ? hud->time_cs : 599999;
         snprintf(time, sizeof(time), "%02u:%02u.%02u", (unsigned)(cs/6000),
                  (unsigned)(cs/100%60), (unsigned)(cs%100));
-        text(s, 126, 8, 2, time, 0xffedf8fb);
+        text(s, 135, 8, 2, time, 0xffedf8fb);
     }
     if (hud->finished)
         text(s, 250, 10, 1, "FINISHED", 0xfffbeca1);
     else if (hud->lap && hud->lap <= hud->max_laps && hud->max_laps <= 9) {
         snprintf(lap, sizeof lap, "LAP %u/%u", hud->lap, hud->max_laps);
-        text(s, 230, 8, 2, lap, 0xfff9fdfb);
+        text(s, 232, 8, 2, lap, 0xfff9fdfb);
     }
     text(s, 9, 40, 1, ranked ? "STANDINGS" : "DRIVERS", 0xff3d5367);
     text(s, 113, 40, 1, hud->mirrored ? "COURSE MAP  MIRROR" : "COURSE MAP", 0xff3d5367);
@@ -252,7 +252,7 @@ bool mk64_hud_draw(const Mk64RaceHud *hud, uint32_t *pixels, size_t stride, size
         }
         const char *label = selected->kind == MK64_HUD_GHOST ? "GHOST" :
             selected->character < 8 ? driver[selected->character] : "KART";
-        text(s, 25, y+3, 2, label, 0xff28384b);
+        text(s, 29, y+3, 2, label, 0xff28384b);
     }
     draw_map(s, hud);
     return true;

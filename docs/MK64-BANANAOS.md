@@ -71,3 +71,8 @@ locally generated from the owner's ROM. It is matched to one executable;
 keep it private, never commit or publish it, and preserve both files together.
 A cache-free first-start bundle still needs the complete derivation and
 target verification of the ROM-to-assets recipes.
+
+The test build uses the shared monotonic deadline clock from SM64 to cap
+the game loop at the original 30 Hz. The old SDL2 desktop presenter did
+not pace the loop. Pausing the port menu resets the clock so it does not
+attempt to catch up after resuming. `MK64_NOPACE=1` is for headless tests.

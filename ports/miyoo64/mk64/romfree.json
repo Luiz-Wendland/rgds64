@@ -27,7 +27,8 @@
       "src/port/rgds/rgds_menu.c",
       "src/port/rgds/rgds_menu_draw.c",
       "src/port/rgds/rgds_oot_skin.c",
-      "src/port/rgds/rgds_sdl_menu_input.c"
+      "src/port/rgds/rgds_sdl_menu_input.c",
+      "src/port/rgds/rgds_present_clock.c"
     ],
     "system_libraries": [
       "m"

@@ -1,0 +1,10 @@
+--- a/mario-kart-64/base-psp/src/port/sdl/main.c
++++ b/mario-kart-64/base-psp/src/port/sdl/main.c
+@@ -628,6 +628,7 @@
+     while (sRunning) {
+ #ifdef RGDS_BANANAOS
+         if (mk64_banana_pump_menu() || !sRunning) continue;
++        mk64_banana_pace();
+ #endif
+         run_one_iteration();
+     }
