@@ -16,6 +16,12 @@ typedef struct rg64_zc rg64_zc;
  * The shared RAM itself is NEVER snapshotted or copied back. */
 rg64_zc *rg64_zc_open(const char *absolute_worker,int fd,uint32_t shared_bytes,uint32_t end,int window);
 int rg64_zc_task(rg64_zc *z,uint32_t dl,rg64_zc_reply *reply);
+/* Optional actual intermediate geometry for the SAME canonical task.
+ * p1/p2 are step 1/3 and 2/3 respectively. No native pointers cross IPC.
+ * Only mode 1 + exactly one step, or mode 2 + both steps, is accepted. */
+int rg64_zc_task_fi(rg64_zc *z,uint32_t dl,unsigned mode,const rg64_fi_packet *p1,
+                    const rg64_fi_packet *p2,rg64_zc_reply *reply);
+void rg64_zc_ui(rg64_zc *z,uint32_t state);
 int rg64_zc_sync_color(rg64_zc *z,uint32_t addr,uint32_t bytes);
 int rg64_zc_invalidate(rg64_zc *z,uint32_t addr,uint32_t bytes);
 int rg64_zc_depth(rg64_zc *z,uint32_t addr,int x,int y,uint32_t *word);

@@ -242,11 +242,28 @@ bad:
     if(sv[0]>=0)close(sv[0]);if(sv[1]>=0)close(sv[1]);
     rg64_zc_close(z);return NULL;
 }
+void rg64_zc_ui(rg64_zc *z,uint32_t state){
+    if(z&&!rg64_zc_failed(z)&&(state&RG64_ZC_UI_MODE_MASK)<=2&&!(state&~RG64_ZC_UI_MASK))
+        __atomic_store_n(&z->control->ui_state,state,__ATOMIC_RELEASE);
+}
 int rg64_zc_task(rg64_zc *z,uint32_t dl,rg64_zc_reply *r){
+    return rg64_zc_task_fi(z,dl,0,NULL,NULL,r);
+}
+int rg64_zc_task_fi(rg64_zc *z,uint32_t dl,unsigned mode,const rg64_fi_packet *p1,
+                    const rg64_fi_packet *p2,rg64_zc_reply *r){
     if(!z||!r||dl&7u||!mapped(z,dl,8,0))return fail(z,"invalid display list");
     uint64_t started=z->profile?rg64_now_ns():0;
     pthread_mutex_lock(&z->lock);if(!rg64_zc_failed(z))refresh_static(z);
-    int ok=request(z,RG64_ZC_TASK,dl,0,0,0,r)&&r->count==0;
+    unsigned mask=(p1?1u:0u)|(p2?2u:0u);
+    /* Invalid optional data is a canonical-only frame, not a dead bridge. */
+    if(!((mode==1&&(mask==1||mask==2))||(mode==2&&mask==3))||
+       (p1&&(!rg64_fi_validate(p1)||p1->dl!=dl||p1->end!=z->end||p1->step!=1))||
+       (p2&&(!rg64_fi_validate(p2)||p2->dl!=dl||p2->end!=z->end||p2->step!=2)))mask=mode=0;
+    if(!rg64_zc_failed(z)){
+        if(mask&1u)memcpy(z->mirror+RG64_ZC_FI_OFFSET,p1,sizeof *p1);
+        if(mask&2u)memcpy(z->mirror+RG64_ZC_FI_OFFSET+RG64_ZC_FI_STRIDE,p2,sizeof *p2);
+    }
+    int ok=request(z,RG64_ZC_TASK,dl,0,mode,mask,r)&&r->count==0;
     if(ok)__atomic_store_n(&z->completed_tasks,r->tasks,__ATOMIC_RELEASE);
     __atomic_store_n(&z->control->static_copied_kib,(uint32_t)(z->static_copied/1024),__ATOMIC_RELAXED);
     __atomic_store_n(&z->control->static_scanned_kib,(uint32_t)(z->static_scanned/1024),__ATOMIC_RELAXED);
