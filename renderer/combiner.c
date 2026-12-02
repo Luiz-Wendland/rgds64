@@ -180,6 +180,7 @@ int rg64_combiner_eval(const rg64_material *m, const uint8_t t0[4],
     evaluate_cycle(&c.cy[1],v,result);
     if(m->fog_blend)for(int i=0;i<3;i++)
         result[i]=(m->fog_color[i]*shade[3]+result[i]*(255-shade[3]))/255;
+    if(m->opaque_after_alpha_test)result[3]=255;
     for(int i=0;i<4;++i)out[i]=(uint8_t)result[i];
     return 1;
 }
@@ -252,7 +253,7 @@ int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes
          "in vec2 t;in vec4 shade;uniform highp int affine_shade;out vec4 frag;\n"
          "uniform highp sampler2D tex0;uniform highp sampler2D tex1;\n"
          "uniform vec4 transform0,transform1;uniform ivec4 cm0,cm1;uniform ivec2 clipwh0,clipwh1;\n"
-         "uniform ivec4 prim,envc;uniform int lod,plod,alpha_ref,alpha_mode,coverage_alpha,target_height,fog_blend;uniform ivec4 fog_color;\n"
+         "uniform ivec4 prim,envc;uniform int lod,plod,alpha_ref,alpha_mode,coverage_alpha,target_height,fog_blend;uniform ivec4 fog_color;uniform int opaque_after_alpha_test;\n"
          "int cc(int a,int b,int c,int d){return clamp((((a-b)*c+128)>>8)+d,0,255);}\n");
     if(modes)tile_source(&s);
     emit(&s,"void main(){ivec4 comb=ivec4(0);ivec4 sh=ivec4(floor(clamp(affine_shade!=0?shade*gl_FragCoord.w:shade,0.0,1.0)*255.0+0.5));\n");
@@ -265,6 +266,7 @@ int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes
          "int x=int(gl_FragCoord.x)&3;int y=(target_height-1-int(gl_FragCoord.y))&3;\n"
          "if(result.a<b[4*y+x]*16+8)discard;}\n"
          "if(fog_blend!=0)result.rgb=(fog_color.rgb*sh.a+result.rgb*(255-sh.a))/255;\n"
+         "if(opaque_after_alpha_test!=0)result.a=255;\n"
          "frag=vec4(result)/255.0;}\n");
     return s.ok;
 }

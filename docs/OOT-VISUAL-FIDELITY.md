@@ -73,3 +73,19 @@ compressed Z comparison or the original screen bands. Default rendering
 is unchanged. A two-pass ROM-free reference fixture exercises real donor
 pixel depth comparison, nonuniform row order, invalidation, the probe
 cache and the legacy mismatch on the same input. See oot-depth-init tests.
+
+## Second renderer candidate: opaque FORCE_BL modes
+
+Pinned zeldaret gbi.h defines G_RM_OPA_SURF as FORCE_BL with
+(P=IN,A=0,M=IN,B=1), not source-alpha blending. The software donor's
+blend_cycle returns the input RGB and writes opaque alpha. Its two-cycle
+PASS and FOG_SHADE_A first-cycle variants have the same final opaque
+operation. The legacy GPU path wrongly mixes these with the destination
+if combiner alpha is below 255, and may skip the first fog cycle.
+RG64_OOT_OPAQUE_BLEND=1 recognizes only those exact selector patterns,
+disables GLES destination blending, preserves the supported fog math and
+forces output alpha after the existing alpha/coverage tests. True
+translucency and unknown modes retain their old behavior. Test both
+paths against the real donor pixel pipeline, comparing RGBA5551 words.
+This is not complete RDP blending, coverage, dithering, or hardware
+certification. Test depth import and opaque blend separately first.

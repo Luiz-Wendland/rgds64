@@ -174,6 +174,12 @@ if(RG64_OOT_SOURCE)
     add_test(NAME oot-depth-init-legacy COMMAND rgds64-oot-depth-init-test --legacy)
     set_tests_properties(oot-depth-init-reference oot-depth-init-legacy PROPERTIES
         ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1" TIMEOUT 60)
+    add_executable(rgds64-oot-opaque-blend-test tests/oot-opaque-blend.c adapters/oot/replay_support.c)
+    target_link_libraries(rgds64-oot-opaque-blend-test PRIVATE rgds64-oot-adapter)
+    add_test(NAME oot-opaque-blend-reference COMMAND rgds64-oot-opaque-blend-test)
+    add_test(NAME oot-opaque-blend-legacy COMMAND rgds64-oot-opaque-blend-test --legacy)
+    set_tests_properties(oot-opaque-blend-reference oot-opaque-blend-legacy PROPERTIES
+        ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1" TIMEOUT 60)
     # Direct canonical adapter: independent of the socket/memfd worker and SDL.
     add_library(rgds64-oot-native STATIC adapters/oot/native.c adapters/oot/replay_support.c adapters/oot/zc_capture.c)
     add_library(RGDS64::oot_native ALIAS rgds64-oot-native)

@@ -45,6 +45,8 @@ typedef struct {
     /* Supported first blender cycle: FOG*SHADE_A + IN*(1-SHADE_A).
      * This is not a general framebuffer-dependent RDP blender. */
     uint8_t fog_blend, fog_color[4];
+    /* Donor opaque output, AFTER alpha/coverage rejection. */
+    uint8_t opaque_after_alpha_test;
 } rg64_material;
 rg64 *rg64_create(int width, int height, char *error, size_t error_size);
 /* Attach to a caller-owned, fresh GLES3 EGL context and drawable. RGDS64

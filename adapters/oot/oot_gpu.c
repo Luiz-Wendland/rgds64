@@ -46,7 +46,8 @@ typedef struct {
     unsigned nc,nd;
     uint32_t bound_c,bound_d;
     int bound_w,bound_h;
-    unsigned trace_binds;int trace,legacy_raster,legacy_blender,restore_depth;
+    unsigned trace_binds;int trace,legacy_raster,legacy_blender,restore_depth,opaque_blender;
+    uint64_t opaque_blend_draws;
     uint64_t depth_imports,depth_import_skipped;
     struct {uint32_t color_addr,depth_addr,color,depth,scratch;int phase,color_clear,depth_clear,valid;uint64_t draws,exports;} preview;
     int sc[4],failed,live,fi_pass,approx_blend,approx_depth,approx_fog,approx_alpha;
@@ -377,6 +378,20 @@ static void count_mode(unsigned kind,const rg64_state *s){
     if(a.mode_count==STATE_LIMIT){a.mode_overflow++;return;}
     a.modes[a.mode_count++]=key;
 }
+/* G_RM_OPA_SURF sets FORCE_BL but P=M=IN, A=0, B=1: the
+ * donor returns IN without reading memory. In two-cycle mode only
+ * admit an exact PASS or the already supported FOG_SHADE_A first cycle.
+ * Do not infer the remaining blend equation from FORCE_BL alone. */
+static int donor_opaque_blend(uint32_t l,unsigned cyc){
+    if(!(l&GX_RM_FORCE_BL))return 0;
+    const uint32_t mask0=(3u<<30)|(3u<<26)|(3u<<22)|(3u<<18);
+    const uint32_t pass0=(3u<<26)|(2u<<18);
+    const uint32_t fog0=(3u<<30)|(2u<<26);
+    if(cyc==GX_CYC_1)return (l&mask0)==pass0;
+    if(cyc==GX_CYC_2)return (l&(mask0>>2))==(pass0>>2)&&
+        ((l&mask0)==pass0||(l&mask0)==fog0);
+    return 0;
+}
 static int material(rg64_state *s,rg64_material *m,int kind,int copy){
     int is_rect=kind!=0;
     unsigned cyc=(gx.omH>>GX_CYC_SHIFT)&3u;
@@ -388,6 +403,9 @@ static int material(rg64_state *s,rg64_material *m,int kind,int copy){
     s->depth_test=!is_rect&&(gx.geom&GX_G_ZBUFFER)&&(gx.omL&GX_RM_Z_CMP)&&gx.zimgRaw;
     s->depth_write=!is_rect&&(gx.geom&GX_G_ZBUFFER)&&(gx.omL&GX_RM_Z_UPD)&&gx.zimgRaw;
     s->blend=!copy&&!!(gx.omL&GX_RM_FORCE_BL);
+    if(s->blend&&a.opaque_blender&&!a.legacy_blender&&donor_opaque_blend(gx.omL,cyc)){
+        s->blend=0;m->opaque_after_alpha_test=1;a.opaque_blend_draws++;
+    }
     if(s->blend)a.approx_blend++;
     if((gx.omL&GX_RM_ZMODE_MASK)==GX_RM_ZMODE_DEC)a.approx_depth++;
     m->combine_w0=gx.combW0;m->combine_w1=gx.combW1;m->cycles=cyc==GX_CYC_2?2:1;
@@ -802,6 +820,9 @@ int oot_gpu_start(rg64 *r){
 int oot_gpu_live_start(rg64 *r){
     if(!r||a.r||!rg64_enable_sampled_depth(r)||!oot_gpu_start(r))return 0;
     a.live=1;const char *trace=getenv("RG64_ZC_TRACE");a.trace=trace&&strcmp(trace,"0");
+    const char *opaque=getenv("RG64_OOT_OPAQUE_BLEND");
+    a.opaque_blender=opaque&&!strcmp(opaque,"1");
+    if(a.opaque_blender)fprintf(stderr,"[oot-opaque-blend] exact donor pass-through enabled\n");
     const char *restore=getenv("RG64_OOT_RESTORE_DEPTH");
     a.restore_depth=restore&&!strcmp(restore,"1");
     if(a.restore_depth)fprintf(stderr,"[oot-depth-init] experimental CPU depth import enabled\n");
@@ -1213,6 +1234,8 @@ int oot_gpu_live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr){
     return ok?1:0;
 }
 void oot_gpu_stop(void){
+    if(a.opaque_blender)fprintf(stderr,"[oot-opaque-blend] corrected_draws=%llu\n",
+        (unsigned long long)a.opaque_blend_draws);
     if(a.restore_depth)fprintf(stderr,"[oot-depth-init] imports=%llu skipped_dirty_alias=%llu\n",
         (unsigned long long)a.depth_imports,(unsigned long long)a.depth_import_skipped);
     if(a.r)rg64_destroy(a.r);
