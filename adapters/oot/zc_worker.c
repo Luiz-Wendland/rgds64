@@ -4,6 +4,7 @@
 #include "oot_gpu_hooks.h"
 #include "rg64_oot_zc_wire.h"
 #include "rg64_timing.h"
+#include "zc_capture.h"
 #include <errno.h>
 #include <poll.h>
 #include <stdio.h>
@@ -21,6 +22,8 @@ typedef struct {
     SDL_LogOutputFunction old_log;void *old_log_data;
     int logging,in_swap,swap_error;
     int width,height,region_w,region_h;
+    int finish_before_swap;
+    ZcCapture capture;
     uint32_t tasks,presents,depth_queries,color_syncs,depth_batches;
     uint64_t vi_notifications,vi_coalesced,vi_unchanged,last_generation;
     uint32_t last_address;
@@ -66,7 +69,11 @@ static int setup(Worker *w,int window){
         if(!w->context||SDL_GL_MakeCurrent(w->window,w->context)!=0)return 0;
         SDL_GL_GetDrawableSize(w->window,&w->width,&w->height);
         if(w->width<=0||w->height<=0)return 0;
-        if(SDL_GL_SetSwapInterval(0)!=0)fprintf(stderr,"zero-copy SDL swap interval: %s\n",SDL_GetError());
+        int interval=number(getenv("RG64_ZC_SWAP_INTERVAL"),0,1);
+        if(interval<0)interval=0;
+        if(SDL_GL_SetSwapInterval(interval)!=0)fprintf(stderr,"zero-copy SDL swap interval: %s\n",SDL_GetError());
+        fprintf(stderr,"[zc-display] swap_interval_requested=%d reported=%d banana_readback=%d finish_before_swap=%d\n",
+            interval,SDL_GL_GetSwapInterval(),getenv("SDL_BANANA_READBACK")!=NULL,w->finish_before_swap);
         w->r=rg64_attach_current(w->width,w->height,error,sizeof error);
         w->region_w=number(getenv("RG64_ZC_TOP_WIDTH"),1,8192);
         w->region_h=number(getenv("RG64_ZC_TOP_HEIGHT"),1,8192);
@@ -79,6 +86,7 @@ static int setup(Worker *w,int window){
     return rg64_set_present_mode(w->r,RG64_PRESENT_TEXTURE)&&oot_gpu_live_start(w->r);
 }
 static void cleanup(Worker *w){
+    zc_capture_close(&w->capture);
     gx_tex_flush();
     if(w->r)oot_gpu_stop();
     if(w->context)SDL_GL_DeleteContext(w->context);
@@ -136,8 +144,11 @@ static int present(Worker *w,uint32_t address,int mailbox){
         static const float black[4]={0,0,0,1};
         if(!rg64_begin(w->r,black))return 0;
     }
+    if(address&&zc_capture_wanted(&w->capture,w->presents+1,rg64_now_ns()))
+        zc_capture_pair(&w->capture,w->r,id,rw,rh,w->presents+1,w->tasks,generation,rg64_now_ns());
     if(w->window){
         uint64_t swap=w->profile?rg64_now_ns():0;
+        if(w->finish_before_swap&&!rg64_wait_idle(w->r))return 0;
         w->swap_error=0;w->in_swap=1;SDL_ClearError();SDL_GL_SwapWindow(w->window);w->in_swap=0;
         if(w->profile)rg64_timing_add(&w->swap_time,swap);
         const char *err=SDL_GetError();
@@ -214,6 +225,8 @@ int main(int argc,char **argv){
     close(mem);
     if(c==MAP_FAILED){munmap(ram,RG64_ZC_SPAN);return 1;}
     Worker w={0};int ok=0,ready=0;
+    w.capture.fd=-1;
+    const char *finish=getenv("RG64_ZC_FINISH_BEFORE_SWAP");w.finish_before_swap=finish&&!strcmp(finish,"1");
     w.profile=getenv("RG64_ZC_PROFILE")&&strcmp(getenv("RG64_ZC_PROFILE"),"0");
     w.trace=getenv("RG64_ZC_TRACE")&&strcmp(getenv("RG64_ZC_TRACE"),"0");
     if(c->magic!=RG64_ZC_MAGIC||c->version!=RG64_ZC_VERSION||!c->shared_bytes||
@@ -222,6 +235,7 @@ int main(int argc,char **argv){
     gx_ram_end=c->end;gx_hr_max=gx_hr_max_opt=320;gx_hr_fixo=1;gx_fast=0;gx_brilho=0;gx_pontilhado=0;
     gx_rdp_init();
     if(!setup(&w,!strcmp(argv[4],"--window")))goto done;
+    zc_capture_init(&w.capture);
     fprintf(stderr,"zero-copy renderer: %s\n",rg64_gpu_name(w.r));
     rg64_zc_reply hello={.magic=RG64_ZC_MAGIC,.version=RG64_ZC_VERSION,.op=RG64_ZC_HELLO};
     if(!send_reply(sock,&w,&hello))goto done;
@@ -328,6 +342,7 @@ done:
         rg64_timing_log("worker","swap",&w.swap_time);rg64_timing_log("worker","depth",&w.depth_time);
         rg64_timing_log("worker","color_sync",&w.sync_time);
         fprintf(stderr,"[zc-depth] batch_requests=%u samples=%u\n",w.depth_batches,w.depth_queries);
+        fprintf(stderr,"[zc-capture-summary] pairs=%u diagnostic_reads=%llu\n",w.capture.done,(unsigned long long)w.capture.reads);
     }
     cleanup(&w);munmap(c,RG64_ZC_CONTROL_BYTES);munmap(ram,RG64_ZC_SPAN);close(sock);
     return ok?0:1;
