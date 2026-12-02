@@ -38,7 +38,7 @@ struct rg64 {
     EGLContext context;
     EGLSurface surface;
     int owns_egl,display_initialized;
-    GLuint program, material_vertex_shader, vao, vbo, white, black;
+    GLuint program, material_vertex_shader, helper_vertex_shader, vao, vbo, white, black;
     GLuint present_program,present_sampler[2],present_vao;
     int present_mode,sampled_depth;
     GLuint depth_probe_program,depth_probe_fbo,depth_probe_color;
@@ -72,6 +72,9 @@ struct rg64 {
     int profiling, failed;
     int shader_metrics, receiver_dz, decal_direct, texture_batch_safe, canonical_shaders, rdp9;
     unsigned color_quantization;
+    int batch_canonical;
+    uint32_t dependency_w0,dependency_w1,dependency_cycles;
+    unsigned dependency_mask;
     uint64_t vertex_compiles, fragment_compiles, program_links;
     uint64_t compile_failures, link_failures, vertex_ns, fragment_ns, link_ns;
     uint64_t material_evictions, depth_blits, depth_readbacks, depth_samples;
@@ -228,29 +231,34 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m,int resi
     GLuint program=link_program(r,r->material_vertex_shader,f,log,sizeof log);
     glDeleteShader(f);
     if(!program){fprintf(stderr,"rgds64: %s\n",log);return NULL;}
-    /* Keep the victim intact until the replacement has linked. */
+    /* Commit only after link and sampler initialization succeed. A
+     * failed candidate never destroys or poisons a resident LRU entry. */
+    MaterialProgram candidate={.w0=w0,.w1=w1,.cycles=m->cycles,.modes=modes,.program=program,
+        .textures=rg64_combiner_textures(&c,m->cycles)};
+#define LOC(name) candidate.name=glGetUniformLocation(program,#name)
+    LOC(tex0);LOC(tex1);LOC(prim);LOC(envc);LOC(lod);LOC(plod);
+    LOC(alpha_ref);LOC(alpha_mode);LOC(coverage_alpha);LOC(affine_shade);LOC(target_height);LOC(fog_blend);LOC(fog_color);LOC(opaque_after_alpha_test);
+#undef LOC
+    candidate.transform[0]=glGetUniformLocation(program,"transform0");
+    candidate.transform[1]=glGetUniformLocation(program,"transform1");
+    candidate.cm[0]=glGetUniformLocation(program,"cm0");
+    candidate.cm[1]=glGetUniformLocation(program,"cm1");
+    candidate.clipwh[0]=glGetUniformLocation(program,"clipwh0");
+    candidate.clipwh[1]=glGetUniformLocation(program,"clipwh1");
+    use_program(r,program);uniform1(r,candidate.tex0,0);uniform1(r,candidate.tex1,1);
+    if(resident_decal==RG64_DEPTH_RESIDENT||resident_decal==RG64_DEPTH_RECEIVER_DECAL)
+        uniform1(r,glGetUniformLocation(program,"resident_z"),2);
+    if(resident_decal==RG64_DEPTH_RECEIVER_DECAL)
+        uniform1(r,glGetUniformLocation(program,"resident_dz"),3);
+    if(!gl_ok("initialize material program")){
+        use_program(r,0);glDeleteProgram(program);return NULL;
+    }
     if(slot->program){
         if(r->profiling)r->profile.shader_evictions++;
         if(r->shader_metrics)r->material_evictions++;
         glDeleteProgram(slot->program);
     }
-    *slot=(MaterialProgram){.w0=w0,.w1=w1,.cycles=m->cycles,.modes=modes,.program=program,
-        .age=++r->shader_age,.textures=rg64_combiner_textures(&c,m->cycles)};
-#define LOC(name) slot->name=glGetUniformLocation(program,#name)
-    LOC(tex0);LOC(tex1);LOC(prim);LOC(envc);LOC(lod);LOC(plod);
-    LOC(alpha_ref);LOC(alpha_mode);LOC(coverage_alpha);LOC(affine_shade);LOC(target_height);LOC(fog_blend);LOC(fog_color);LOC(opaque_after_alpha_test);
-#undef LOC
-    slot->transform[0]=glGetUniformLocation(program,"transform0");
-    slot->transform[1]=glGetUniformLocation(program,"transform1");
-    slot->cm[0]=glGetUniformLocation(program,"cm0");
-    slot->cm[1]=glGetUniformLocation(program,"cm1");
-    slot->clipwh[0]=glGetUniformLocation(program,"clipwh0");
-    slot->clipwh[1]=glGetUniformLocation(program,"clipwh1");
-    use_program(r,program);uniform1(r,slot->tex0,0);uniform1(r,slot->tex1,1);
-    if(resident_decal==RG64_DEPTH_RESIDENT||resident_decal==RG64_DEPTH_RECEIVER_DECAL)
-        uniform1(r,glGetUniformLocation(program,"resident_z"),2);
-    if(resident_decal==RG64_DEPTH_RECEIVER_DECAL)
-        uniform1(r,glGetUniformLocation(program,"resident_dz"),3);
+    candidate.age=++r->shader_age;*slot=candidate;
     if(r->profiling){r->profile.shader_builds++;r->profile.shader_build_ns+=profile_elapsed(started);}
     return slot;
 }
@@ -306,6 +314,8 @@ static rg64 *allocate_renderer(int w,int h,char *out,size_t n){
     r->texture_batch_safe=safe&&!strcmp(safe,"1");
     const char *canonical=getenv("RG64_SHADER_CANONICAL");
     r->canonical_shaders=canonical&&!strcmp(canonical,"1");
+    const char *batch=getenv("RG64_BATCH_CANONICAL");
+    r->batch_canonical=batch&&!strcmp(batch,"1");
     const char *rdp9=getenv("RG64_COMBINER_RDP9");
     r->rdp9=rdp9&&!strcmp(rdp9,"1");
     if(r->receiver_dz||r->decal_direct)
@@ -454,6 +464,7 @@ void rg64_destroy(rg64 *r) {
             glDeleteBuffers(1,&r->vbo);
             glDeleteVertexArrays(1,&r->vao);glDeleteProgram(r->program);
             if(r->material_vertex_shader)glDeleteShader(r->material_vertex_shader);
+            if(r->helper_vertex_shader)glDeleteShader(r->helper_vertex_shader);
             if(r->owns_egl)eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
         }
         if(r->owns_egl&&r->display_initialized){
@@ -856,12 +867,21 @@ static int init_present(rg64 *r){
     }
     r->present_program=program;return 1;
 }
+/* Background and Z probe use byte-identical full-screen vertex stages.
+ * Retain their compiled stage in this context; presentation needs UV and
+ * keeps its separate existing vertex source. */
+static GLuint helper_vertex(rg64 *r,char *error,size_t n){
+    if(!r->helper_vertex_shader){
+        const char *vs="#version 300 es\n"
+            "void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));"
+            "gl_Position=vec4(p*2.0-1.0,0.0,1.0);}\n";
+        r->helper_vertex_shader=shader(r,GL_VERTEX_SHADER,vs,error,n);
+    }
+    return r->helper_vertex_shader;
+}
 static int init_background(rg64 *r){
     if(r->bg_program)return 1;
     if(!init_present(r))return 0;
-    const char *vs="#version 300 es\n"
-        "void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));"
-        "gl_Position=vec4(p*2.0-1.0,0.0,1.0);}\n";
     const char *fs="#version 300 es\nprecision highp float;precision highp int;"
         "uniform highp sampler2D image;uniform ivec4 frame;uniform uvec4 src;"
         "uniform ivec4 flags;uniform int target_height;out vec4 frag;"
@@ -873,10 +893,9 @@ static int init_background(rg64 *r){
         "vec4 c=texelFetch(image,q,0);if(flags.z!=0&&c.a<0.5)discard;"
         "frag=vec4(c.rgb,flags.w!=0?1.0:c.a);}\n";
     char error[1024]={0};
-    GLuint v=shader(r,GL_VERTEX_SHADER,vs,error,sizeof error);
+    GLuint v=helper_vertex(r,error,sizeof error);
     GLuint f=v?shader(r,GL_FRAGMENT_SHADER,fs,error,sizeof error):0,program=0;
     if(v&&f)program=link_program(r,v,f,error,sizeof error);
-    if(v)glDeleteShader(v);
     if(f)glDeleteShader(f);
     if(!program){fprintf(stderr,"RGDS64 background shader: %s\n",error);return 0;}
     use_program(r,program);
@@ -918,18 +937,15 @@ int rg64_enable_sampled_depth(rg64 *r){
 static int init_depth_probe(rg64 *r){
     if(r->depth_probe_program)return 1;
     if(!init_present(r))return 0;
-    const char *vs="#version 300 es\n"
-        "void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));"
-        "gl_Position=vec4(p*2.0-1.0,0.0,1.0);}\n";
     const char *fs="#version 300 es\nprecision highp float;precision highp int;"
         "uniform highp sampler2D depth_image;uniform ivec2 coord[32];out vec4 frag;"
         "void main(){uint z=uint(clamp(texelFetch(depth_image,coord[int(gl_FragCoord.x)],0).r,0.0,1.0)*262143.0+0.5);"
         "frag=vec4(float(z&255u),float((z>>8)&255u),float((z>>16)&255u),255.0)/255.0;}\n";
     char error[1024]={0};
-    GLuint v=shader(r,GL_VERTEX_SHADER,vs,error,sizeof error);
+    GLuint v=helper_vertex(r,error,sizeof error);
     GLuint f=v?shader(r,GL_FRAGMENT_SHADER,fs,error,sizeof error):0,program=0;
     if(v&&f)program=link_program(r,v,f,error,sizeof error);
-    if(v)glDeleteShader(v);if(f)glDeleteShader(f);
+    if(f)glDeleteShader(f);
     if(!program){fprintf(stderr,"depth probe shader: %s\n",error);return 0;}
     GLuint color=alloc_texture(r,RG64_DEPTH_BATCH_MAX,1,NULL),fbo=0;
     if(color){
@@ -1259,8 +1275,28 @@ int rg64_get_stats(const rg64 *r,rg64_stats *out){
     if(!r||!out)return 0;
     *out=r->stats;return 1;
 }
+/* Normalize only state proven unread by the generated shader. This
+ * avoids breaking an ordered batch for a dead bank or unused tile ID.
+ * A one-entry CPU dependency cache avoids decoding every triangle. */
+static void canonical_batch(rg64 *r,rg64_state *s,rg64_material *m){
+    m->combine_w0&=0xffffffu;
+    if(m->cycles==1){m->combine_w0&=0x1ffu;m->combine_w1&=0x0ffc01ffu;}
+    if(r->dependency_w0!=m->combine_w0||r->dependency_w1!=m->combine_w1||r->dependency_cycles!=m->cycles){
+        r->dependency_w0=m->combine_w0;r->dependency_w1=m->combine_w1;r->dependency_cycles=m->cycles;
+        r->dependency_mask=rg64_material_texture_mask(m);
+    }
+    if(!(r->dependency_mask&1u)){s->texture=0;m->tile[0]=(rg64_tile){0};}
+    if(!(r->dependency_mask&2u)){m->texture1=0;m->tile[1]=(rg64_tile){0};}
+}
 static int submit(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count,int resident_decal){
     if(!valid_draw(r,s,m,v,count))return 0;
+    rg64_state normalized_state;
+    rg64_material normalized_material;
+    if(r->batch_canonical&&m){
+        normalized_state=*s;normalized_material=*m;
+        canonical_batch(r,&normalized_state,&normalized_material);
+        s=&normalized_state;m=&normalized_material;
+    }
     if(r->batch_count){
         /* Preserve original comparison order and never reorder draws. */
         int decal=resident_decal!=r->batch_resident_decal;

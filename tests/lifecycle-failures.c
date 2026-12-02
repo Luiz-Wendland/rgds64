@@ -6,8 +6,15 @@
 #include <string.h>
 static const char *fail_uniform;
 static int fail_buffer_gen,fail_upload;
+static unsigned vs_compiles;
 GLint __real_glGetUniformLocation(GLuint,const GLchar *);
 void __real_glGenBuffers(GLsizei,GLuint *);
+void __real_glCompileShader(GLuint);
+void __wrap_glCompileShader(GLuint shader){
+    GLint type=0;glGetShaderiv(shader,GL_SHADER_TYPE,&type);
+    if(type==GL_VERTEX_SHADER)vs_compiles++;
+    __real_glCompileShader(shader);
+}
 void __real_glBufferSubData(GLenum,GLintptr,GLsizeiptr,const void *);
 GLint __wrap_glGetUniformLocation(GLuint p,const GLchar *name){
     if(fail_uniform&&!strcmp(fail_uniform,name)){
@@ -39,7 +46,8 @@ int main(void){
     rg64_background bg={.width=8,.height=8,.step_s=1024,.step_t=1024,.force_opaque=1};
     fail_uniform="frame";
     CHECK(!rg64_draw_background(r,tex,&bg)&&!fail_uniform);
-    CHECK(rg64_draw_background(r,tex,&bg));
+    unsigned helpers=vs_compiles;
+    CHECK(rg64_draw_background(r,tex,&bg)&&vs_compiles==helpers);
     uint8_t pixel[4];CHECK(rg64_read_pixel(r,2,2,pixel)&&!memcmp(pixel,red,4));
     CHECK(rg64_enable_sampled_depth(r));
     uint32_t c=rg64_color_create(r,8,8),d=rg64_depth_create(r,8,8);
@@ -47,10 +55,16 @@ int main(void){
     uint32_t z;
     fail_uniform="coord[0]";
     CHECK(!rg64_read_depth18(r,d,2,2,&z)&&!fail_uniform);
-    CHECK(rg64_read_depth18(r,d,2,2,&z)&&z==262143u);
+    CHECK(rg64_read_depth18(r,d,2,2,&z)&&z==262143u&&vs_compiles==helpers);
     const rg64_vertex v[3]={{{-1,-1,0,1},{0,0},{255,255,255,255}},
         {{3,-1,0,1},{0,0},{255,255,255,255}},{{-1,3,0,1},{0,0},{255,255,255,255}}};
     const rg64_state state={.texture=tex};
+    rg64_material m={.cycles=1,.combine_w0=(15u<<5)|31u,
+        .combine_w1=(15u<<24)|(7u<<21)|(7u<<18)|(3u<<6)|(7u<<3)|3u,
+        .primitive={255,0,0,255}};
+    fail_uniform="prim";
+    CHECK(!rg64_draw_material(r,&state,&m,v,3)&&!fail_uniform);
+    CHECK(rg64_draw_material(r,&state,&m,v,3)&&rg64_read_pixel(r,2,2,pixel)&&!memcmp(pixel,red,4));
     fail_upload=1;CHECK(!rg64_draw(r,&state,v,3)&&!fail_upload);
     CHECK(!rg64_draw(r,&state,v,3)&&!rg64_begin(r,clear));
     rg64_destroy(r);r=NULL;
