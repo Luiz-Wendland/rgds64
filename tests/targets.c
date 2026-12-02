@@ -289,10 +289,11 @@ static int strict_decal_semantics(void){
     CHECK(rg64_enable_sampled_depth(r));
     uint32_t color=rg64_color_create(r,4,4),z=rg64_depth_create(r,4,4);
     CHECK(color&&z&&rg64_bind_target(r,color,z)&&rg64_begin(r,bg));
-    /* Gradient ~180 -> normalized DZ=256. Z=200000 is exactly packed
-     * at step 16. RDP DEC tolerance=2048, not legacy cap of 1023. */
-    receiver_plane(v,200000,180,blue);CHECK(rg64_submit_material(r,&writer,&shade,v,3));
-    const unsigned incoming[]={197952,197951,202048,202049};
+    /* Gradient ~180 -> normalized DZ=256. Z=240000 is exactly packed
+     * at step 8 (exponent 3, no near-Z multiplier). RDP DEC tolerance
+     * is 2048, not the legacy cap of 1023. */
+    receiver_plane(v,240000,180,blue);CHECK(rg64_submit_material(r,&writer,&shade,v,3));
+    const unsigned incoming[]={237952,237951,242048,242049};
     const int pass[]={1,0,1,0};
     for(unsigned i=0;i<4;i++){
         CHECK(rg64_clear(r,RG64_CLEAR_COLOR,bg,1.f));

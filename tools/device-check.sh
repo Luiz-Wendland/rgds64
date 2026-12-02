@@ -14,6 +14,15 @@ log="${1:-rgds64-device.log}"
   ./rgds64-combiner
   ./rgds64-tiles
   ./rgds64-targets
+  if [ -x ./rgds64-oot-tmem-feedback-test ]; then
+    RG64_OOT_EXPORT_DIRECT=0 ./rgds64-oot-tmem-feedback-test
+    RG64_OOT_EXPORT_DIRECT=1 ./rgds64-oot-tmem-feedback-test --direct
+  fi
+  if [ -x ./rgds64-oot-memory-blend-test ]; then
+    ./rgds64-oot-memory-blend-test
+  fi
+  RG64_RECEIVER_DZ=1 RG64_RECEIVER_DZ_STRICT=1 RG64_DECAL_DIRECT=0 ./rgds64-targets --strict-dz
+  RG64_RECEIVER_DZ=1 RG64_RECEIVER_DZ_STRICT=1 RG64_DECAL_DIRECT=1 ./rgds64-targets --strict-dz
   ./rgds64-miyoo64-test
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT HUP INT TERM
