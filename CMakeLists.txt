@@ -168,6 +168,35 @@ if(RG64_OOT_SOURCE)
         add_library(RGDS64::oot_local ALIAS rgds64-oot-local)
         target_link_libraries(rgds64-oot-local PUBLIC rgds64-oot-native rgds-owner rgds-native-sdl)
         target_compile_options(rgds64-oot-local PRIVATE -Wall -Wextra -Wpedantic)
+        # Game executables may contain their own gx_* globals/functions.
+        # A separate ELF DSO with a tiny exported ABI isolates those symbols
+        # and keeps large renderer globals outside fixed guest ELF addresses.
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+            set_target_properties(rgds64 rgds64-oot-adapter rgds64-oot-native rgds-owner rgds-native-sdl
+                PROPERTIES POSITION_INDEPENDENT_CODE ON)
+            add_library(rgds64-oot-local-shared SHARED adapters/oot/local.c)
+            add_library(RGDS64::oot_local_shared ALIAS rgds64-oot-local-shared)
+            set_target_properties(rgds64-oot-local-shared PROPERTIES
+                OUTPUT_NAME rgds64-oot-local VERSION 1.0.0 SOVERSION 1 SKIP_BUILD_RPATH TRUE)
+            target_include_directories(rgds64-oot-local-shared PUBLIC include)
+            target_link_libraries(rgds64-oot-local-shared PRIVATE rgds64-oot-native rgds-owner rgds-native-sdl)
+            target_link_options(rgds64-oot-local-shared PRIVATE
+                "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/adapters/oot/local.map" "-Wl,--no-undefined")
+            set_property(TARGET rgds64-oot-local-shared APPEND PROPERTY LINK_DEPENDS
+                "${CMAKE_CURRENT_SOURCE_DIR}/adapters/oot/local.map")
+            add_executable(rgds64-oot-local-dso-test tests/oot-local.c)
+            target_compile_definitions(rgds64-oot-local-dso-test PRIVATE TEST_DSO_ISOLATION)
+            target_link_options(rgds64-oot-local-dso-test PRIVATE -Wl,--export-dynamic)
+            target_link_libraries(rgds64-oot-local-dso-test PRIVATE rgds64-oot-local-shared Threads::Threads)
+            add_test(NAME oot-local-dso COMMAND ${CMAKE_COMMAND} -E env
+                "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:rgds64-oot-local-shared>"
+                $<TARGET_FILE:rgds64-oot-local-dso-test>)
+            set_tests_properties(oot-local-dso PROPERTIES
+                ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1" TIMEOUT 60)
+            add_test(NAME oot-local-abi COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/audit-native-library.py"
+                $<TARGET_FILE:rgds64-oot-local-shared>)
+        endif()
         add_executable(rgds64-oot-local-test tests/oot-local.c)
         target_link_libraries(rgds64-oot-local-test PRIVATE rgds64-oot-local)
         add_test(NAME oot-local-threaded COMMAND rgds64-oot-local-test)

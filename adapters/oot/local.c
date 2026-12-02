@@ -1,5 +1,5 @@
 #define SDL_MAIN_HANDLED
-#include <SDL.h>
+#include <SDL2/SDL.h>
 #include "rg64_oot_local.h"
 #include "rg64_oot_native.h"
 #include "rg64_oot_zc_wire.h"
@@ -26,7 +26,8 @@ struct rg64_oot_local {
     SDL_GLContext context;
     SDL_LogOutputFunction log;
     void *log_data;
-    int video,logging,width,height,in_swap,swap_error;
+    int video,logging,width,height;
+    atomic_int in_swap,swap_error;
     atomic_int fatal,stopping,quit;
     atomic_uint_least64_t vi;
     uint64_t swaps,depth_queries,color_syncs;
@@ -40,8 +41,8 @@ static int error(rg64_oot_local *s,const char *msg){
 }
 static void log_sdl(void *p,int category,SDL_LogPriority priority,const char *msg){
     rg64_oot_local *s=p;
-    if(s->in_swap&&category==SDL_LOG_CATEGORY_VIDEO&&priority>=SDL_LOG_PRIORITY_ERROR)
-        s->swap_error=1;
+    if(atomic_load(&s->in_swap)&&category==SDL_LOG_CATEGORY_VIDEO&&priority>=SDL_LOG_PRIORITY_ERROR)
+        atomic_store(&s->swap_error,1);
     if(s->log)s->log(s->log_data,category,priority,msg);
 }
 static int init(void *p){
@@ -119,8 +120,9 @@ static int tick(void *p){
                                        old_w!=s->width||old_h!=s->height);
     if(!result)return error(s,"native VI presentation failed");
     if(result==RG64_NATIVE_PRESENTED&&s->window){
-        s->swap_error=0;s->in_swap=1;SDL_GL_SwapWindow(s->window);s->in_swap=0;
-        if(s->swap_error)return error(s,"SDL video error during native swap");
+        atomic_store(&s->swap_error,0);atomic_store(&s->in_swap,1);
+        SDL_GL_SwapWindow(s->window);atomic_store(&s->in_swap,0);
+        if(atomic_load(&s->swap_error))return error(s,"SDL video error during native swap");
         s->swaps++;
     }
     return 1;
@@ -145,6 +147,7 @@ rg64_oot_local *rg64_oot_local_start(const rg64_oot_local_config *c,char *e,size
     if(!s){if(e&&n)snprintf(e,n,"local backend allocation failed");return NULL;}
     s->config=*c;atomic_init(&s->vi,0);atomic_init(&s->fatal,0);
     atomic_init(&s->stopping,0);atomic_init(&s->quit,0);
+    atomic_init(&s->in_swap,0);atomic_init(&s->swap_error,0);
     if(!atomic_is_lock_free(&s->vi)){
         if(e&&n)snprintf(e,n,"local VI requires lock-free 64-bit atomics");free(s);return NULL;
     }

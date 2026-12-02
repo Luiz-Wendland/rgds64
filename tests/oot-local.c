@@ -9,6 +9,12 @@
 #define MAP_FIXED_NOREPLACE 0x100000
 #endif
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"local test line %d: %s\n",__LINE__,#x);goto done;}}while(0)
+#ifdef TEST_DSO_ISOLATION
+/* Export intentionally conflicting donor symbols from the game executable.
+ * The DSO must resolve its own hidden interpreter state, not these globals. */
+uint32_t gx_ram_end=0xdeadbeefu;
+void gx_rdp_init(void){fprintf(stderr,"interposed donor initializer\n");_Exit(91);}
+#endif
 typedef struct {rg64_oot_local *s;uintptr_t addr;} Vi;
 static void *vi_thread(void *p){Vi *v=p;return (void*)(uintptr_t)!rg64_oot_local_vi(v->s,v->addr);}
 static int wait_present(rg64_oot_local *s,uint64_t want,rg64_oot_local_stats *st){
@@ -53,6 +59,9 @@ int main(int argc,char **argv){
     CHECK(st.swaps==(unsigned)window*3&&!rg64_oot_local_failed(s));
     rg64_oot_local_stop(s);
     CHECK(!rg64_oot_local_task(s,base,&commands)&&!rg64_oot_local_vi(s,color));
+#ifdef TEST_DSO_ISOLATION
+    CHECK(gx_ram_end==0xdeadbeefu);
+#endif
     puts("Native threaded OoT: direct guest data, VI, color sync, teardown passed");
     rc=0;
 done:
