@@ -29,15 +29,17 @@ IDs. It is separate from the existing Miyoo handheld packed 28-byte vertex
 adapter. It validates lengths, preserves GL clip positions and normalized UV,
 maps a single varying color and eligible combiner selects, and submits
 supported batches to RGDS64. It does not yet handle the full state interface
-or hook the actual SM64 game loop. Specifically, fog, noise, texture-edge
-alpha, multiple varying colors and some combiner selectors are not mapped.
+or hook the actual SM64 game loop. Specifically, fog, noise, multiple varying colors and some combiner selectors are not
+mapped. Texture-edge cutouts use the common opaque-cutout path with threshold
+77 on the quantized 8-bit combiner output; compare edges against game frames
+before claiming equivalence.
 The submission helper requires the caller to gate out non-default sampler,
 decal and viewport semantics; a static candidate is not a verified frame.
 
-Without a ROM, the pinned SM64 startup table yielded 14 candidates out of 26.
-The first blockers for the other 12: four fog, three texture edge, three
-noise and two multiple color inputs. The table is not runtime coverage.
-ROM-free Mesa checks rendered a synthetic shade and texture batch through
+Without a ROM, the pinned SM64 startup table yielded 17 candidates out of 26.
+The first blockers for the other nine: four fog, three noise and two
+multiple color inputs. The table is not runtime coverage.
+ROM-free Mesa checks rendered synthetic shade, texture and alpha cutout batches through
 actual RGDS64 and checked pixels. No game boot or hardware validation.
 
 ```sh
