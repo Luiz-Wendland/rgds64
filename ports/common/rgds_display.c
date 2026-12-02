@@ -37,8 +37,17 @@ int rgds_display_size(RgdsDisplay *d,int *w,int *h){
 int rgds_display_swap(RgdsDisplay *d){
     if(!d||!d->window)return 0;
     atomic_store(&d->swap_error,0);atomic_store(&d->in_swap,1);
+    /* SDL2's void swap API can report failure through either the video
+     * log or SDL_GetError. Do not confuse a previous optional call's
+     * error (e.g. swap interval) with failure of this swap. */
+    SDL_ClearError();
     SDL_GL_SwapWindow(d->window);atomic_store(&d->in_swap,0);
-    return !atomic_load(&d->swap_error);
+    const char *msg=SDL_GetError();
+    if(atomic_load(&d->swap_error)||(msg&&*msg)){
+        fprintf(stderr,"[rgds-display] swap failed: %s\n",msg&&*msg?msg:"SDL video error (see preceding log)");
+        return 0;
+    }
+    return 1;
 }
 int rgds_display_quit_requested(RgdsDisplay *d){
     if(!d||!d->window)return 0;

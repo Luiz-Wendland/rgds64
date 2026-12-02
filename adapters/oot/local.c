@@ -222,7 +222,9 @@ static int tick(void *p){
                     addr,(now_ns()-swap_start)/1e6,menu);
                 s->visual_swaps++;
             }
-            else {
+            /* A trace is an observer, not a scheduler. Menu redraws
+             * must never commit the gameplay clock or enter its sample. */
+            if(!menu) {
                 s->clock=candidate;
                 if(rgds_swap_window_record(&s->swap_window,now_ns(),1000000000u,&s->sample)){
                     s->sample_valid=1;s->hud_dirty=1;
