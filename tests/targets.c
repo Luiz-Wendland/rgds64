@@ -34,7 +34,7 @@ static int pixel(rg64 *r,int width,int height,int x,int y,const uint8_t want[4])
 static int borrowed_context(void){
     int rc=1;
     EGLDisplay display=eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    EGLContext context=EGL_NO_CONTEXT;
+    EGLContext context=EGL_NO_CONTEXT,other=EGL_NO_CONTEXT;
     EGLSurface surface=EGL_NO_SURFACE,replacement=EGL_NO_SURFACE;
     rg64 *r=NULL;
     if(display==EGL_NO_DISPLAY||!eglInitialize(display,NULL,NULL))return 0;
@@ -117,11 +117,32 @@ static int borrowed_context(void){
     CHECK(eglGetCurrentContext()==context&&eglGetCurrentSurface(EGL_DRAW)==replacement);
     CHECK(!glIsTexture(texture)&&!glIsTexture(color));
     CHECK(eglSwapBuffers(display,replacement));
+    /* Independent borrowed contexts may share EGLDisplay, not GL names.
+     * Misbound operations must not mutate the other context. */
+    r=rg64_attach_current(8,8,err,sizeof err);CHECK(r);
+    other=eglCreateContext(display,config,EGL_NO_CONTEXT,ctx);CHECK(other!=EGL_NO_CONTEXT);
+    CHECK(eglMakeCurrent(display,surface,surface,other));
+    CHECK(!rg64_flush(r)&&!rg64_begin(r,clear)&&!rg64_texture_create(r,1,1,red));
+    CHECK(glGetError()==GL_NO_ERROR);
+    CHECK(eglMakeCurrent(display,replacement,replacement,context));
+    CHECK(rg64_begin(r,clear)&&rg64_submit(r,&plain,queued,3));
+    /* Model platform notification of irrecoverable loss. No attempt to
+     * replay queued work or delete old GL names in a replacement. */
+    rg64_abandon_context(r);
+    CHECK(!rg64_flush(r)&&!rg64_begin(r,clear));
+    CHECK(eglMakeCurrent(display,surface,surface,other));
+    rg64_destroy(r);r=NULL;
+    CHECK(eglDestroyContext(display,context));context=EGL_NO_CONTEXT;
+    r=rg64_attach_current(8,8,err,sizeof err);CHECK(r);
+    CHECK(rg64_begin(r,blue_clear)&&pixel(r,8,8,4,4,blue));
+    rg64_destroy(r);r=NULL;
+    CHECK(eglGetCurrentContext()==other&&glGetError()==GL_NO_ERROR);
     rc=0;
 done:
     if(r)rg64_destroy(r);
     eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
     if(context!=EGL_NO_CONTEXT)eglDestroyContext(display,context);
+    if(other!=EGL_NO_CONTEXT)eglDestroyContext(display,other);
     if(replacement!=EGL_NO_SURFACE)eglDestroySurface(display,replacement);
     if(surface!=EGL_NO_SURFACE)eglDestroySurface(display,surface);
     eglTerminate(display);

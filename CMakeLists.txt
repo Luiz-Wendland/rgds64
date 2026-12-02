@@ -143,7 +143,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang
         target_include_directories(rgds64-lifecycle-failures PRIVATE "${RG64_GRAPHICS_INCLUDE}")
     endif()
     target_link_options(rgds64-lifecycle-failures PRIVATE
-        "-Wl,--wrap=glGetUniformLocation" "-Wl,--wrap=glGenBuffers" "-Wl,--wrap=glBufferSubData" "-Wl,--wrap=glCompileShader")
+        "-Wl,--wrap=glGetUniformLocation" "-Wl,--wrap=glGenBuffers" "-Wl,--wrap=glBufferSubData" "-Wl,--wrap=glCompileShader" "-Wl,--wrap=glGetError")
     add_test(NAME lifecycle-failures COMMAND rgds64-lifecycle-failures)
     set_tests_properties(lifecycle-failures PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
     add_test(NAME shader-reuse COMMAND rgds64-shader-reuse)

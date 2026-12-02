@@ -5,11 +5,16 @@
 #include <stdio.h>
 #include <string.h>
 static const char *fail_uniform;
-static int fail_buffer_gen,fail_upload;
+static int fail_buffer_gen,fail_upload,fail_context;
 static unsigned vs_compiles;
 GLint __real_glGetUniformLocation(GLuint,const GLchar *);
 void __real_glGenBuffers(GLsizei,GLuint *);
 void __real_glCompileShader(GLuint);
+GLenum __real_glGetError(void);
+GLenum __wrap_glGetError(void){
+    if(fail_context){fail_context=0;return 0x0507u;}
+    return __real_glGetError();
+}
 void __wrap_glCompileShader(GLuint shader){
     GLint type=0;glGetShaderiv(shader,GL_SHADER_TYPE,&type);
     if(type==GL_VERTEX_SHADER)vs_compiles++;
@@ -67,6 +72,10 @@ int main(void){
     CHECK(rg64_draw_material(r,&state,&m,v,3)&&rg64_read_pixel(r,2,2,pixel)&&!memcmp(pixel,red,4));
     fail_upload=1;CHECK(!rg64_draw(r,&state,v,3)&&!fail_upload);
     CHECK(!rg64_draw(r,&state,v,3)&&!rg64_begin(r,clear));
+    rg64_destroy(r);r=NULL;
+    r=rg64_create(8,8,error,sizeof error);CHECK(r&&rg64_begin(r,clear));
+    fail_context=1;CHECK(!rg64_clear(r,RG64_CLEAR_COLOR,clear,1.f)&&!fail_context);
+    CHECK(!rg64_flush(r)&&!rg64_texture_create(r,1,1,red));
     rg64_destroy(r);r=NULL;
     r=rg64_create(8,8,error,sizeof error);CHECK(r&&rg64_begin(r,clear));
     puts("owned display isolation, partial init rollback, lazy retry and fatal stream failure passed");rc=0;

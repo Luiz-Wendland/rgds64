@@ -76,6 +76,13 @@ int rg64_refresh_drawable(rg64 *r,int *width,int *height);
  * lost borrowed context, destroy releases host bookkeeping only; the EGL
  * owner must destroy the old context to release its GPU objects. */
 void rg64_destroy(rg64 *r);
+/* When EGL/GL reports irrecoverable context loss, discard all pending
+ * work and invalidate this renderer. No further GL work is permitted.
+ * Destroy it before creating/attaching a replacement, and re-create
+ * all GPU-owned resources from the runtime's own valid state.
+ * Borrowed context destruction/recreation remains the platform's duty.
+ * Not a suspend/resume or transient context-switch API. */
+void rg64_abandon_context(rg64 *r);
 int rg64_begin(rg64 *r, const float rgba[4]);
 
 /* GPU-resident images. Color IDs can also be used as texture IDs.
