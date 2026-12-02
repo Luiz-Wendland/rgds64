@@ -96,3 +96,13 @@ after the display boundary is verified; no claim of game boot or FPS.
 ### BananaOS GBM presentation checkpoint
 
 The [hardware report](https://github.com/Luiz-Wendland/rgds64/issues/2#issuecomment-7329599601) records a successful run of the existing `68eaaee` artifact through the official Ports launcher using BananaOS's patched SDL `offscreen` / `SDL_BANANA_PANELS=stack` GBM path. The synthetic paced run completed 600 frames in 10.006 s; six mixed real captures completed 600 unpaced frames in 16.711 s (27.85 ms/frame including drain), with exact pre/post RGBA validation and no measured in-loop renderer readbacks. The previous headless Ports result was 26.04 ms/frame. Direct visual confirmation of the physical panel and SDL-internal copy behavior are still outstanding. KMSDRM fails at the first swap; do not treat the workaround as a fix for KMSDRM. This clears a presentation workload checkpoint, not the playable-runtime or 60 FPS acceptance gate. Prioritize isolated ARM64 game integration, visual fidelity and mixed-scene performance; keep the installed game untouched.
+
+### Primary route: ARM32 game + resident ARM64 GPU bridge
+
+Keep the original game ABI while moving the real display-list interpreter
+and rasterizer to ARM64. The copy bridge is only a reference. Share actual
+N64 RAM by memfd, retain GPU target identity across tasks, use VI-selected
+SDL/GBM presentation without routine readbacks, and make CPU access
+exceptions explicit. The AArch64 whole-game ABI experiment remains separate.
+The next milestone is the first real boot/gameplay in an isolated Ports
+entry, not another capture replay score.

@@ -1,0 +1,84 @@
+#define _GNU_SOURCE
+#include "rg64_oot_zc_client.h"
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0x100000
+#endif
+#define CHECK(x) do{if(!(x)){fprintf(stderr,"zero-copy test failed at %d: %s\n",__LINE__,#x);goto done;}}while(0)
+int main(int argc,char **argv){
+    if(argc<2||argc>3||(argc==3&&strcmp(argv[2],"--window")))return 2;
+    int window=argc==3,rc=1,fd=-1;
+    const uint32_t base=RG64_ZC_BASE,shared=4u<<20,color=base+0x10000,depth=base+0x40000;
+    const uint32_t static_base=base+shared,end=static_base+8192;
+    rg64_zc *z=NULL;void *statics=MAP_FAILED;
+    uint8_t *fb=(uint8_t*)(uintptr_t)color;
+    fd=rg64_zc_map_ram(shared);CHECK(fd>=0);
+    statics=mmap((void*)(uintptr_t)static_base,8192,PROT_READ|PROT_WRITE,
+        MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0);
+    CHECK(statics!=MAP_FAILED&&(uintptr_t)statics==static_base);
+    uint32_t *dl=(uint32_t*)(uintptr_t)base,*static_dl=statics;
+    const uint32_t first[]={
+        0xff10013fu,color,0xef300000u,0,0xf7000000u,0xf801f801u,
+        0xf6000000u|(1276u<<12)|956u,0,0xdf000000u,0
+    };
+    const uint32_t second[]={
+        0xf7000000u,0x07c107c1u,0xf6000000u|(636u<<12)|956u,0,0xdf000000u,0
+    };
+    memcpy(dl,first,sizeof first);memcpy(static_dl,second,sizeof second);
+    memset(fb,0x5a,RG64_ZC_COLOR_BYTES);
+    CHECK(mprotect((uint8_t*)statics+4096,4096,PROT_READ)==0);
+    z=rg64_zc_open(argv[1],fd,shared,end,window);CHECK(z);
+    rg64_zc_reply r;uint64_t copied=0,initial=0;
+    CHECK(rg64_zc_stats(z,&r,&initial)&&initial==8192&&r.readbacks==0);
+    CHECK(rg64_zc_task(z,base,&r)&&r.tasks==1&&r.readbacks==0);
+    CHECK(rg64_zc_present(z,color));
+    CHECK(fb[0]==0x5a&&fb[1]==0x5a);
+    CHECK(rg64_zc_task(z,static_base,&r)&&r.tasks==2&&r.readbacks==0);
+    /* VI notification is asynchronous, and must select the resident target. */
+    rg64_zc_vi(z,color);
+    struct timespec delay={0,10000000};
+    int seen=0;
+    for(int i=0;i<200;i++){
+        CHECK(rg64_zc_stats(z,&r,&copied));
+        if(r.presents>=2){seen=1;break;}
+        nanosleep(&delay,NULL);
+    }
+    CHECK(seen&&r.readbacks==0&&copied==initial&&fb[0]==0x5a);
+    CHECK(rg64_zc_sync_color(z,color,RG64_ZC_COLOR_BYTES));
+    CHECK(fb[0]==0x07&&fb[1]==0xc1&&fb[RG64_ZC_COLOR_BYTES-2]==0xf8&&fb[RG64_ZC_COLOR_BYTES-1]==1);
+    CHECK(rg64_zc_stats(z,&r,&copied)&&r.readbacks==1&&copied==initial);
+    CHECK(rg64_zc_sync_color(z,color,2));
+    CHECK(rg64_zc_stats(z,&r,&copied)&&r.readbacks==1);
+    /* CPU ownership change: update a pixel and invalidate explicitly. The
+       later partial GPU draw must preserve the CPU-written pixel. */
+    fb[0]=0x00;fb[1]=0x3f;
+    CHECK(rg64_zc_invalidate(z,color,2));
+    const uint32_t partial[]={0xf7000000u,0xffffFFFFu,
+        0xf6000000u|(1276u<<12)|956u,(640u<<12),0xdf000000u,0};
+    memcpy(static_dl,partial,sizeof partial);
+    CHECK(rg64_zc_task(z,static_base,&r)&&r.tasks==3&&r.readbacks==1);
+    CHECK(rg64_zc_sync_color(z,color,RG64_ZC_COLOR_BYTES));
+    CHECK(fb[0]==0x00&&fb[1]==0x3f&&fb[RG64_ZC_COLOR_BYTES-2]==0xff);
+    CHECK(rg64_zc_stats(z,&r,&copied)&&r.readbacks==2&&copied==initial+4096);
+    const uint32_t clear_depth[]={0xfe000000u,depth,0xff10013fu,depth,
+        0xef300000u,0,0xf7000000u,0xfffcfffcu,
+        0xf6000000u|(1276u<<12)|956u,0,0xdf000000u,0};
+    memcpy(dl,clear_depth,sizeof clear_depth);
+    CHECK(rg64_zc_task(z,base,&r)&&r.tasks==4&&r.readbacks==2);
+    uint32_t word=0;CHECK(rg64_zc_depth(z,depth,160,120,&word)&&word==0xfffcu);
+    CHECK(rg64_zc_present(z,color));
+    CHECK(rg64_zc_stats(z,&r,&copied)&&r.readbacks==3&&r.depth_queries==1&&r.tasks==4);
+    CHECK(rg64_zc_present(z,0));
+    printf("zero-copy passed: tasks=%u presents=%u shared_ram_copy=0 normal_present_readbacks=0 exceptional_readbacks=%u static_copied=%llu\n",
+        r.tasks,r.presents,r.readbacks,(unsigned long long)copied);
+    rc=0;
+done:
+    rg64_zc_close(z);
+    if(statics!=MAP_FAILED)munmap(statics,8192);
+    if(fd>=0){munmap((void*)(uintptr_t)base,shared);close(fd);}
+    return rc;
+}

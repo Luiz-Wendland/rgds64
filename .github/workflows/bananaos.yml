@@ -18,7 +18,7 @@ jobs:
           repository: cacuracaptors/oot-miyoomini
           ref: 2a7f3799fc56d76db6587f0770b2585de25bf8a5
           path: donor/oot-miyoo
-      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build qemu-user squashfs-tools curl xz-utils file binutils
+      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build qemu-user squashfs-tools curl xz-utils file binutils gcc-arm-linux-gnueabihf
       - uses: actions/cache@v4
         with:
           path: .banana-downloads
@@ -35,7 +35,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p package
-          cp build-banana/rgds64-{smoke,combiner,tiles,targets,oot-replay,oot-window,oot-bridge,oot-bridge-test,miyoo64-test} package/
+          cp build-banana/rgds64-{smoke,combiner,tiles,targets,oot-replay,oot-window,oot-bridge,oot-bridge-test,oot-zc,oot-zc-test,miyoo64-test} package/
           cp tools/device-check.sh tools/diagnose-corpus.sh third_party/oot-miyoo-LICENSE.txt banana-sdk/provenance.txt package/
           rootfs="$PWD/banana-sdk/rootfs"
           for binary in package/rgds64-*; do
@@ -53,6 +53,14 @@ jobs:
           rc=0
           qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-oot-bridge || rc=$?
           test "$rc" -eq 2
+          rc=0
+          qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-oot-zc || rc=$?
+          test "$rc" -eq 2
+          arm-linux-gnueabihf-gcc -std=gnu11 -O2 -static -pthread -Iinclude \
+            tests/zc.c adapters/oot/zc_client.c -o package/oot-zc-test-armhf
+          readelf -h -l package/oot-zc-test-armhf | tee package/armhf-client-audit.txt
+          readelf -h package/oot-zc-test-armhf | grep -q 'Machine:.*ARM'
+          if readelf -l package/oot-zc-test-armhf | grep -q INTERP; then exit 1; fi
       - uses: actions/upload-artifact@v4
         with:
           name: rgds64-bananaos-0.5.3.6-diagnostics

@@ -43,3 +43,43 @@ owner from SSH. A bridge smoke can be run under the official Ports profile:
 
 Actual ARM32 game integration is maintained in the isolated oot-rgds-test
 GPU bridge branch; use matching protocol version and pinned sources.
+
+## Zero-copy resident path (primary development target)
+
+The copy/writeback bridge above is now a diagnostic reference only. The new
+`rgds64-oot-zc` worker uses protocol v1 in `rg64_oot_zc_wire.h`, separate
+from the copy bridge protocol. The ARM32 parent maps the real N64 RAM
+(4 MiB) at 0x80000000 using a sealed memfd; the ARM64 worker maps the same
+physical pages at the same guest addresses. No full per-task RAM snapshot,
+no framebuffer copy-back in ordinary task completion. Readable ARM32 ELF
+statics outside the shared heap are mirrored once, with changed writable
+pages refreshed before tasks. This is an explicitly measured exception,
+not a claim that every byte of the runtime is shared. The static mirror
+assumes stable mappings and the game's existing input-lifetime contract.
+
+Persistent GPU color/depth registries use guest address identity across
+actual tasks. RDP state and TMEM persist; no capture reset. A bounded socket
+request submits a display list, an atomic VI mailbox selects the image to
+present. The ARM64 worker owns the only SDL/GBM context and swaps without a
+normal frame readback. The game keeps independent VI timing and evdev.
+The validated BananaOS SDL offscreen stack must be used; KMSDRM is not the
+primary path. CPU-generated color uploads, framebuffer-to-TMEM sync and
+explicit CPU color reads are exceptions. CPU depth reads use an opt-in
+sampleable depth texture and one RGBA pixel readback with approximate
+N64 Z18 compression. CPU writes require sync/invalidation. Unsupported
+size/format/alias/S2DEX/depth-to-TMEM cases fail with a stage, not a silent
+fallback; this is still an initial gameplay experiment.
+
+The native CI test submits live commands from a shared 4 MiB mapping and
+from an ARM32-style static range, checks persistent partial fills, no
+normal presentation readback, explicit readback, invalidation, changed
+static-page accounting, VI mailbox and a sampled depth query. Xvfb uses
+the same path with real SDL swaps. The target package also includes
+`oot-zc-test-armhf` (static ARM32) so the device can validate mixed ABI IPC
+with the ARM64 worker. Native CI is not physical GBM validation.
+
+The actual ARM32 runtime hooks are maintained in the isolated
+`oot-rgds-test/experimental/gpu-zero-copy` branch. Use its documented
+launch wrapper; do not launch a competing renderer alongside banana-ui or
+the installed Zelda. Full CPU-access/asset lifetime audit, pause-menu
+render targets and physical panel confirmation are still required.

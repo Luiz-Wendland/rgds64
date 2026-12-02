@@ -146,9 +146,11 @@ static int target(int use_depth){
         d=image((uintptr_t)gx.zimgRaw,1);
         if(!d||!init_depth(d))return 0;
     }
-    if(!c||!bind(c->id,d?d->id:0)||!current_scissor())return 0;
-    if(a.live)c->dirty=1;
-    return 1;
+    return c&&bind(c->id,d?d->id:0)&&current_scissor();
+}
+static void mark_color_write(void){
+    if(a.live)for(unsigned i=0;i<a.nc;++i)if(a.color[i].id==a.bound_c)
+        a.color[i].dirty=1;
 }
 static uint32_t texture(const GxTex *t){
     if(!t||!t->px)return 0;
@@ -356,6 +358,7 @@ void oot_gpu_tri(const GxVtx *p,const GxVtx *q,const GxVtx *r){
         if(!probe_begin(&probe,x0,y0,x1,y1))return;
     }
     if(!rg64_submit_material(a.r,&s,&m,v,3)){fail("triangle submission");return;}
+    mark_color_write();
     if(!probe_end(&probe,"triangle",&s,zmin,zmax))return;
     a.triangles++;
 }
@@ -405,6 +408,7 @@ void oot_gpu_fill(uint32_t w0,uint32_t w1){
             Probe probe;
             if(!probe_begin(&probe,b[0],b[1],b[2],b[3]))return;
             if(!rg64_clear(a.r,RG64_CLEAR_COLOR,clear,1.f)){fail("fill rectangle");return;}
+            mark_color_write();
             if(!probe_end(&probe,"color-clear",NULL,0.f,0.f))return;
         }
     }else{
@@ -417,6 +421,7 @@ void oot_gpu_fill(uint32_t w0,uint32_t w1){
             Probe probe;
             if(!probe_begin(&probe,b[0],b[1],b[2],b[3]))return;
             if(!rg64_submit_material(a.r,&s,&m,v,6)){fail("combiner fill");return;}
+            mark_color_write();
             if(!probe_end(&probe,"combiner-fill",&s,0.f,0.f))return;
         }
     }
@@ -438,6 +443,7 @@ void oot_gpu_rect(uint32_t w0,uint32_t w1,uint32_t h1,uint32_t h2,int flip){
         Probe probe;
         if(!probe_begin(&probe,b[0],b[1],b[2],b[3]))return;
         if(!rg64_submit_material(a.r,&s,&m,v,6)){fail("texture rectangle");return;}
+        mark_color_write();
         if(!probe_end(&probe,"texture-rectangle",&s,0.f,0.f))return;
     }
     a.rectangles++;
