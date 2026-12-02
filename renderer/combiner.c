@@ -230,7 +230,10 @@ static void cycle(Source *s,const CombCycle *c,int second,const char *target,int
 }
 /* GPU translation of shift_coord, wrap_coord, fetch and gx_tex_sample in
  * the same Miyoo gfx_tri.c donor. Two-cycle texture mapping is independent
- * of this sampling logic. Fetch addresses decoded RGBA8 texels directly. */
+ * of this sampling logic. Fetch addresses decoded RGBA8 texels directly.
+ * Like GLideN64's Fast three-point filter, select the diagonal anchor
+ * before sampling: three texels, not four on the upper half. Preserve
+ * Miyoo's fixed-point weights, rounding, wrapping and clamp exactly. */
 static void tile_source(Source *s) {
     emit(s,"%s",
         "int wrap_coord(int i,int cm,int mask,int clipw){\n"
@@ -243,12 +246,13 @@ static void tile_source(Source *s) {
         " return ivec4(floor(texelFetch(tex,q,0)*255.0+0.5));}\n"
         "ivec4 sample_tile(highp sampler2D tex,vec4 transform,ivec4 cm,ivec2 clipwh,bool three){\n"
         " ivec2 st=ivec2(floor(t*transform.xy-transform.zw));\n"
-        " ivec2 p=st>>5;ivec4 a=fetch_tile(tex,p,cm,clipwh);if(!three)return a;\n"
-        " ivec2 f=st&31;ivec4 b=fetch_tile(tex,p+ivec2(1,0),cm,clipwh);\n"
-        " ivec4 c=fetch_tile(tex,p+ivec2(0,1),cm,clipwh);ivec4 v;\n"
-        " if(f.x+f.y>=32){ivec4 d=fetch_tile(tex,p+ivec2(1,1),cm,clipwh);\n"
-        " v=d+(((32-f.x)*(c-d)+(32-f.y)*(b-d)+16)>>5);}\n"
-        " else v=a+((f.x*(b-a)+f.y*(c-a)+16)>>5);\n"
+        " ivec2 p=st>>5;if(!three)return fetch_tile(tex,p,cm,clipwh);\n"
+        " ivec2 f=st&31;bool upper=f.x+f.y>=32;\n"
+        " ivec2 anchor=p+ivec2(upper?1:0);ivec2 w=upper?ivec2(32-f.y,32-f.x):f;\n"
+        " ivec4 a=fetch_tile(tex,anchor,cm,clipwh);\n"
+        " ivec4 b=fetch_tile(tex,p+ivec2(1,0),cm,clipwh);\n"
+        " ivec4 c=fetch_tile(tex,p+ivec2(0,1),cm,clipwh);\n"
+        " ivec4 v=a+((w.x*(b-a)+w.y*(c-a)+16)>>5);\n"
         " return clamp(v,ivec4(0),ivec4(255));}\n");
 }
 static void sample_source(Source *s,unsigned mask,unsigned modes,unsigned i){

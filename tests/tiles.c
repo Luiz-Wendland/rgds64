@@ -20,6 +20,18 @@ static int pixel(rg64 *r,rg64_state *s,rg64_material *m,float u,float v,const ui
     if(scissor&&(p[(0*4+1)*4+3]!=0||p[(3*4+3)*4+3]!=0))return 0;
     return 1;
 }
+/* Independent four-corner donor formula. The two triangle halves meet
+ * at fs+ft=32; include that diagonal, both extremes and signed rounding.
+ * Use only nonnegative division after a bias to emulate arithmetic shift. */
+static int floor_div32(int n){return n>=0?n/32:-((-n+31)/32);}
+static void reference_three(int fs,int ft,uint8_t want[4]){
+    for(int ch=0;ch<4;ch++){
+        int a=texels[ch],b=texels[4+ch],c=texels[8+ch],d=texels[12+ch];
+        int v=fs+ft>=32?d+floor_div32((32-fs)*(c-d)+(32-ft)*(b-d)+16):
+                        a+floor_div32(fs*(b-a)+ft*(c-a)+16);
+        want[ch]=(uint8_t)(v<0?0:v>255?255:v);
+    }
+}
 int main(void){
     char error[1024];rg64 *r=rg64_create(4,4,error,sizeof error);
     if(!r){fprintf(stderr,"%s\n",error);return 1;}
@@ -48,6 +60,22 @@ int main(void){
     const uint8_t lower[4]={40,40,30,255},upper[4]={140,120,30,255};
     ok=ok&&pixel(r,&s,&m,8,8,lower,0);
     ok=ok&&pixel(r,&s,&m,24,24,upper,1);
+    /* Vary both axes, including negative upper-half deltas and the
+     * exact diagonal. All samples use the real GLES shader. */
+    const int fractions[][2]={{0,0},{0,31},{31,0},{31,31},{1,30},{1,31},{1,1},
+        {15,16},{16,16},{16,17},{17,15},{30,1},{30,2},{7,24},{7,25},{7,26}};
+    for(unsigned i=0;i<sizeof fractions/sizeof fractions[0];i++){
+        uint8_t want[4];int u=fractions[i][0],v=fractions[i][1];
+        reference_three(u,v,want);
+        ok=ok&&pixel(r,&s,&m,(float)u,(float)v,want,0);
+    }
+    /* Upper triangle crossing a negative masked boundary. Mirror/clamp
+     * still apply to each selected corner, not to the interpolation. */
+    m.tile[0].masks=1;m.tile[0].maskt=1;
+    ok=ok&&pixel(r,&s,&m,-8,-8,lower,0);
+    m.tile[0].cms=1;m.tile[0].cmt=1;
+    ok=ok&&pixel(r,&s,&m,-8,-8,texels,0);
+    m.tile[0].cms=0;m.tile[0].cmt=0;m.tile[0].masks=0;m.tile[0].maskt=0;
     /* Read TEXEL1 using its own tile rather than tile 0. */
     s.texture=0;m.texture1=tex;
     m.combine_w1=(m.combine_w1&~((7u<<6)|7u))|(2u<<6)|2u;
