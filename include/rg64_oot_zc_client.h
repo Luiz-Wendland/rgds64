@@ -1,0 +1,23 @@
+#ifndef RG64_OOT_ZC_CLIENT_H
+#define RG64_OOT_ZC_CLIENT_H
+#include "rg64_oot_zc_wire.h"
+/* Map actual guest RAM at BASE before the game initializes it. The returned
+ * fd is CLOEXEC; parent owns the fd and mapping. Never overwrite a mapping. */
+int rg64_zc_map_ram(uint32_t bytes);
+typedef struct rg64_zc rg64_zc;
+/* The rest of the 16 MiB range can contain the ARM32 ELF's static assets:
+ * mirror its readable mappings once and update changed writable pages only.
+ * The shared RAM itself is NEVER snapshotted or copied back. */
+rg64_zc *rg64_zc_open(const char *absolute_worker,int fd,uint32_t shared_bytes,uint32_t end,int window);
+int rg64_zc_task(rg64_zc *z,uint32_t dl,rg64_zc_reply *reply);
+int rg64_zc_sync_color(rg64_zc *z,uint32_t addr,uint32_t bytes);
+int rg64_zc_invalidate(rg64_zc *z,uint32_t addr,uint32_t bytes);
+int rg64_zc_depth(rg64_zc *z,uint32_t addr,int x,int y,uint32_t *word);
+/* Nonblocking VI notification. Zero address means black. */
+void rg64_zc_vi(rg64_zc *z,uint32_t address);
+/* Synchronous present used by tests, NOT the VI callback. */
+int rg64_zc_present(rg64_zc *z,uint32_t address);
+int rg64_zc_stats(rg64_zc *z,rg64_zc_reply *reply,uint64_t *static_copied);
+int rg64_zc_failed(rg64_zc *z);
+void rg64_zc_close(rg64_zc *z);
+#endif

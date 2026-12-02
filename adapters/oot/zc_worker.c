@@ -1,0 +1,219 @@
+#define _GNU_SOURCE
+#define SDL_MAIN_HANDLED
+#include <SDL.h>
+#include "oot_gpu_hooks.h"
+#include "rg64_oot_zc_wire.h"
+#include <errno.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0x100000
+#endif
+typedef struct {
+    rg64 *r;SDL_Window *window;SDL_GLContext context;
+    SDL_LogOutputFunction old_log;void *old_log_data;
+    int logging,in_swap,swap_error;
+    int width,height,region_w,region_h;
+    uint32_t tasks,presents,depth_queries,color_syncs;
+} Worker;
+static void log_sdl(void *user,int category,SDL_LogPriority priority,const char *message){
+    Worker *w=user;
+    if(category==SDL_LOG_CATEGORY_VIDEO&&priority>=SDL_LOG_PRIORITY_ERROR&&w->in_swap)w->swap_error=1;
+    if(w->old_log)w->old_log(w->old_log_data,category,priority,message);
+}
+static int number(const char *s,int min,int max){
+    if(!s)return -1;
+    char *end;long n=strtol(s,&end,10);return end!=s&&!*end&&n>=min&&n<=max?(int)n:-1;
+}
+static int setup(Worker *w,int window){
+    char error[1024]={0};
+    if(!window){
+        setenv("EGL_PLATFORM","surfaceless",1);w->width=320;w->height=240;
+        w->r=rg64_create(320,240,error,sizeof error);
+    }else{
+        unsetenv("EGL_PLATFORM");
+        SDL_SetMainReady();
+        if(SDL_Init(SDL_INIT_VIDEO)!=0){fprintf(stderr,"zero-copy SDL init: %s\n",SDL_GetError());return 0;}
+        SDL_LogGetOutputFunction(&w->old_log,&w->old_log_data);SDL_LogSetOutputFunction(log_sdl,w);w->logging=1;
+        if(SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,SDL_GL_CONTEXT_PROFILE_ES)<0||
+           SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,3)<0||
+           SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION,0)<0||
+           SDL_GL_SetAttribute(SDL_GL_RED_SIZE,8)<0||SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE,8)<0||
+           SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE,8)<0||SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE,8)<0||
+           SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER,1)<0||SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS,0)<0)
+            return 0;
+        int width=number(getenv("RG64_ZC_WINDOW_WIDTH"),1,8192),height=number(getenv("RG64_ZC_WINDOW_HEIGHT"),1,8192);
+        if(width<0)width=640;if(height<0)height=480;
+        w->window=SDL_CreateWindow("RGDS64 live GPU",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,
+            width,height,SDL_WINDOW_OPENGL|SDL_WINDOW_ALLOW_HIGHDPI);
+        if(!w->window){fprintf(stderr,"zero-copy SDL window: %s\n",SDL_GetError());return 0;}
+        w->context=SDL_GL_CreateContext(w->window);
+        if(!w->context||SDL_GL_MakeCurrent(w->window,w->context)!=0)return 0;
+        SDL_GL_GetDrawableSize(w->window,&w->width,&w->height);
+        if(w->width<=0||w->height<=0)return 0;
+        if(SDL_GL_SetSwapInterval(0)!=0)fprintf(stderr,"zero-copy SDL swap interval: %s\n",SDL_GetError());
+        w->r=rg64_attach_current(w->width,w->height,error,sizeof error);
+        w->region_w=number(getenv("RG64_ZC_TOP_WIDTH"),1,8192);
+        w->region_h=number(getenv("RG64_ZC_TOP_HEIGHT"),1,8192);
+        if((w->region_w>0)!=(w->region_h>0))return 0;
+        if(w->r&&!rg64_refresh_drawable(w->r,&w->width,&w->height))return 0;
+        fprintf(stderr,"zero-copy SDL: driver=%s drawable=%dx%d region=%dx%d\n",
+            SDL_GetCurrentVideoDriver(),w->width,w->height,w->region_w,w->region_h);
+    }
+    if(!w->r){fprintf(stderr,"zero-copy renderer: %s\n",error);return 0;}
+    return rg64_set_present_mode(w->r,RG64_PRESENT_TEXTURE)&&oot_gpu_live_start(w->r);
+}
+static void cleanup(Worker *w){
+    gx_tex_flush();
+    if(w->r)oot_gpu_stop();
+    if(w->context)SDL_GL_DeleteContext(w->context);
+    if(w->window)SDL_DestroyWindow(w->window);
+    if(w->logging)SDL_LogSetOutputFunction(w->old_log,w->old_log_data);
+    SDL_Quit();
+}
+static int present(Worker *w,uint32_t address){
+    if(w->window&&!rg64_refresh_drawable(w->r,&w->width,&w->height))return 0;
+    int rw=w->region_w>0?w->region_w:w->width,rh=w->region_h>0?w->region_h:w->height;
+    if(rw>w->width||rh>w->height||rw<=0||rh<=0)return 0;
+    if(address){
+        uint32_t id;
+        if(!oot_gpu_live_color(address,&id))return 0;
+        int dw=rw,dh=rh;
+        if((int64_t)rw*3>(int64_t)rh*4)dw=(int)((int64_t)rh*4/3);
+        else dh=(int)((int64_t)rw*3/4);
+        if(!rg64_present_color(w->r,id,(rw-dw)/2,(rh-dh)/2,dw,dh,0))return 0;
+    }
+    if(!oot_gpu_live_default_target())return 0;
+    if(!address){
+        static const float black[4]={0,0,0,1};
+        if(!rg64_begin(w->r,black))return 0;
+    }
+    if(w->window){
+        w->swap_error=0;w->in_swap=1;SDL_ClearError();SDL_GL_SwapWindow(w->window);w->in_swap=0;
+        const char *err=SDL_GetError();
+        if(w->swap_error||(err&&*err)){fprintf(stderr,"zero-copy SDL swap: %s\n",err);return 0;}
+        if(!rg64_refresh_drawable(w->r,&w->width,&w->height))return 0;
+    }
+    w->presents++;return 1;
+}
+static int events(Worker *w){
+    if(!w->window)return 1;
+    SDL_Event e;while(SDL_PollEvent(&e)){
+        if(e.type==SDL_QUIT||(e.type==SDL_WINDOWEVENT&&e.window.event==SDL_WINDOWEVENT_CLOSE))return 0;
+    }
+    return 1;
+}
+static int valid(uint32_t addr,uint32_t bytes,uint32_t end){
+    return bytes&&addr>=RG64_ZC_BASE&&addr<end&&bytes<=end-addr;
+}
+static int send_reply(int sock,Worker *w,rg64_zc_reply *r){
+    rg64_stats stats={0};
+    if(w->r&&!rg64_get_stats(w->r,&stats))return 0;
+    r->tasks=w->tasks;r->presents=w->presents;r->readbacks=(uint32_t)stats.readbacks;
+    r->depth_queries=w->depth_queries;r->color_syncs=w->color_syncs;r->draws=(uint32_t)stats.draw_calls;
+    ssize_t n;do{n=send(sock,r,sizeof *r,MSG_NOSIGNAL);}while(n<0&&errno==EINTR);
+    return n==(ssize_t)sizeof *r;
+}
+static int vi_pending(Worker *w,rg64_zc_control *c,uint32_t *seen){
+    uint32_t seq=__atomic_load_n(&c->vi_seq,__ATOMIC_SEQ_CST);
+    if(seq==*seen||(seq&1))return 1;
+    uint32_t addr=__atomic_load_n(&c->vi_addr,__ATOMIC_SEQ_CST);
+    if(__atomic_load_n(&c->vi_seq,__ATOMIC_SEQ_CST)!=seq)return 1;
+    if(addr&&!valid(addr,RG64_ZC_COLOR_BYTES,c->end))return 0;
+    if(!present(w,addr))return 0;
+    *seen=seq;return 1;
+}
+int main(int argc,char **argv){
+    if(argc!=5||strcmp(argv[1],"--serve")||(strcmp(argv[4],"--window")&&strcmp(argv[4],"--headless"))){
+        fprintf(stderr,"usage: %s --serve socket-fd memfd --window|--headless\n",argv[0]);return 2;
+    }
+    setvbuf(stdout,NULL,_IONBF,0);
+    int sock=number(argv[2],3,65535),mem=number(argv[3],3,65535),type=0;
+    socklen_t len=sizeof type;struct stat st;
+    if(sock<0||mem<0||sock==mem||getsockopt(sock,SOL_SOCKET,SO_TYPE,&type,&len)<0||
+       type!=SOCK_SEQPACKET||fstat(mem,&st)<0||!S_ISREG(st.st_mode)||st.st_size!=RG64_ZC_FILE_BYTES)return 2;
+    void *ram=mmap((void*)(uintptr_t)RG64_ZC_BASE,RG64_ZC_SPAN,PROT_READ|PROT_WRITE,
+                   MAP_SHARED|MAP_FIXED_NOREPLACE,mem,0);
+    if(ram==MAP_FAILED||(uintptr_t)ram!=RG64_ZC_BASE){
+        if(ram!=MAP_FAILED)munmap(ram,RG64_ZC_SPAN);
+        return 1;
+    }
+    rg64_zc_control *c=mmap(NULL,RG64_ZC_CONTROL_BYTES,PROT_READ|PROT_WRITE,MAP_SHARED,mem,RG64_ZC_SPAN);
+    close(mem);
+    if(c==MAP_FAILED){munmap(ram,RG64_ZC_SPAN);return 1;}
+    Worker w={0};int ok=0,ready=0;
+    if(c->magic!=RG64_ZC_MAGIC||c->version!=RG64_ZC_VERSION||!c->shared_bytes||
+       c->shared_bytes>RG64_ZC_SPAN||c->end<RG64_ZC_BASE+c->shared_bytes||
+       c->end>RG64_ZC_BASE+RG64_ZC_SPAN)goto done;
+    gx_ram_end=c->end;gx_hr_max=gx_hr_max_opt=320;gx_hr_fixo=1;gx_fast=0;gx_brilho=0;gx_pontilhado=0;
+    gx_rdp_init();
+    if(!setup(&w,!strcmp(argv[4],"--window")))goto done;
+    fprintf(stderr,"zero-copy renderer: %s\n",rg64_gpu_name(w.r));
+    rg64_zc_reply hello={.magic=RG64_ZC_MAGIC,.version=RG64_ZC_VERSION,.op=RG64_ZC_HELLO};
+    if(!send_reply(sock,&w,&hello))goto done;
+    ready=1;ok=1;uint32_t seq=0,vi_seen=0;
+    while(!__atomic_load_n(&c->stop,__ATOMIC_ACQUIRE)){
+        if(!events(&w)){ok=0;break;}
+        if(!vi_pending(&w,c,&vi_seen)){fprintf(stderr,"zero-copy VI presentation failed\n");ok=0;break;}
+        struct pollfd p={.fd=sock,.events=POLLIN};int rc;
+        do{rc=poll(&p,1,4);}while(rc<0&&errno==EINTR);
+        if(rc==0)continue;
+        if(rc<0){ok=0;break;}
+        if(!(p.revents&POLLIN))break;
+        rg64_zc_request q;ssize_t n;do{n=recv(sock,&q,sizeof q,MSG_TRUNC);}while(n<0&&errno==EINTR);
+        if(n==0)break;
+        if(n!=(ssize_t)sizeof q){ok=0;break;}
+        rg64_zc_reply r={.magic=RG64_ZC_MAGIC,.version=RG64_ZC_VERSION,.sequence=q.sequence,.op=q.op};
+        if(q.magic!=RG64_ZC_MAGIC||q.version!=RG64_ZC_VERSION||seq==UINT32_MAX||q.sequence!=seq+1)r.status=RG64_ZC_BAD_REQUEST;
+        else{
+            seq=q.sequence;int success=0;
+            switch(q.op){
+            case RG64_ZC_TASK:
+                if(!valid(q.address,8,c->end)||(q.address&7u))break;
+                if(!oot_gpu_live_begin_task())break;
+                /* Preserve the actual RDP/TMEM state. The guest RAM is
+                   already mapped; do not restore captures or clear it. */
+                gx_hr_pass_begin();
+                rc=gx_render(q.address,NULL);r.commands=gx.nCmd;
+                success=!rc&&!gx.nBad&&oot_gpu_live_end_task();
+                if(success)w.tasks++;
+                break;
+            case RG64_ZC_SYNC_COLOR:
+                if(valid(q.address,q.bytes,c->end)){
+                    success=oot_gpu_live_sync(q.address,q.bytes,r.colors,RG64_ZC_MAX_COLORS,&r.count);
+                    if(success)w.color_syncs++;
+                }
+                break;
+            case RG64_ZC_INVALIDATE:
+                success=valid(q.address,q.bytes,c->end)&&oot_gpu_live_invalidate(q.address,q.bytes);break;
+            case RG64_ZC_DEPTH:
+                if(q.x<320&&q.y<240&&valid(q.address,RG64_ZC_COLOR_BYTES,c->end)){
+                    success=oot_gpu_live_depth(q.address,(int)q.x,(int)q.y,&r.value);
+                    if(success)w.depth_queries++;
+                }
+                break;
+            case RG64_ZC_PRESENT:
+                success=(!q.address||valid(q.address,RG64_ZC_COLOR_BYTES,c->end))&&present(&w,q.address);break;
+            case RG64_ZC_STATS:success=1;break;
+            default:r.status=RG64_ZC_BAD_REQUEST;break;
+            }
+            if(!success&&!r.status)r.status=RG64_ZC_RENDER_FAILED;
+        }
+        if(!send_reply(sock,&w,&r)||r.status){fprintf(stderr,"zero-copy worker: failed op=%u seq=%u status=%u\n",q.op,q.sequence,r.status);ok=0;break;}
+    }
+done:
+    if(!ok)__atomic_store_n(&c->failed,1,__ATOMIC_RELEASE);
+    if(ready){
+        rg64_stats stats={0};rg64_get_stats(w.r,&stats);
+        fprintf(stderr,"zero-copy summary: tasks=%u presents=%u readbacks=%llu color_syncs=%u depth_queries=%u\n",
+            w.tasks,w.presents,(unsigned long long)stats.readbacks,w.color_syncs,w.depth_queries);
+    }
+    cleanup(&w);munmap(c,RG64_ZC_CONTROL_BYTES);munmap(ram,RG64_ZC_SPAN);close(sock);
+    return ok?0:1;
+}
