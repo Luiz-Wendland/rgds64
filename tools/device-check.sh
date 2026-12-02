@@ -20,6 +20,14 @@ log="${1:-rgds64-device.log}"
   ./rgds64-oot-replay --fixture "$tmp/synthetic.cap"
   ./rgds64-oot-replay "$tmp/synthetic.cap" "$tmp/synthetic.ppm"
   ./rgds64-oot-replay --selftest-decal
+  if [ -x ./rgds64-oot-depth-init-test ]; then
+    ./rgds64-oot-depth-init-test --legacy
+    ./rgds64-oot-depth-init-test
+  fi
+  if [ -x ./rgds64-oot-opaque-blend-test ]; then
+    ./rgds64-oot-opaque-blend-test --legacy
+    ./rgds64-oot-opaque-blend-test
+  fi
   ./rgds64-oot-replay --sequence 12 "$tmp/synthetic.cap"
   # Do NOT open SDL/KMS from this SSH diagnostic; it requires display ownership.
 ) > "$log" 2>&1

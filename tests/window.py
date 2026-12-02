@@ -13,6 +13,14 @@ with tempfile.TemporaryDirectory() as tmp:
         smoke = subprocess.run(common + ["--smoke"], check=True, text=True, capture_output=True)
         counts = "present_blits=8 present_draws=0" if mode == "blit" else "present_blits=0 present_draws=8"
         assert "Window smoke passed: frames=8 readbacks=0 " + counts in smoke.stdout, smoke.stdout
+        for extra in ([], ["--finish"]):
+            moving = subprocess.run(common + ["--motion", "--trace-swaps", "--interval", "0", "--smoke"] + extra,
+                                    check=True, text=True, capture_output=True)
+            assert "GLES caps: version=" in moving.stdout, moving.stdout
+            assert "GLES cap GL_EXT_shader_framebuffer_fetch=" in moving.stdout, moving.stdout
+            assert "Window smoke passed: frames=8 readbacks=0 " + counts in moving.stdout, moving.stdout
+            assert "Motion pattern completed: frames=8" in moving.stdout, moving.stdout
+            assert moving.stdout.count("[pattern-swap] phase=") == 8, moving.stdout
         run = subprocess.run(common + [str(capture)], check=True, text=True, capture_output=True)
         assert "Window: SDL=" in run.stdout, run.stdout
         assert "frames=8 " in run.stdout and "readbacks=0 " + counts in run.stdout, run.stdout

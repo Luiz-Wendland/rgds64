@@ -35,7 +35,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p package
-          cp build-banana/rgds64-{smoke,combiner,tiles,targets,oot-replay,oot-window,oot-bridge,oot-bridge-test,oot-zc,oot-zc-test,oot-s2dex-test,miyoo64-test,zc-diagnostics-test,fi-wire-test,panfrost-profile-test,oot-zc-fi-test,fi-snapshot-test,native-menu-test,native-clock-test,native-memory-test,native-layout-test,native-pcm-test,oot-native-test,native-owner-test,oot-local-test,oot-local-dso-test,oot-local-compat-test} package/
+          cp build-banana/rgds64-{smoke,combiner,tiles,targets,oot-replay,oot-window,oot-bridge,oot-bridge-test,oot-zc,oot-zc-test,oot-s2dex-test,miyoo64-test,zc-diagnostics-test,fi-wire-test,panfrost-profile-test,oot-zc-fi-test,fi-snapshot-test,native-menu-test,native-clock-test,native-memory-test,native-layout-test,native-pcm-test,oot-native-test,oot-depth-init-test,oot-opaque-blend-test,native-owner-test,oot-local-test,oot-local-dso-test,oot-local-compat-test} package/
           cp -L build-banana/librgds64-oot-local.so.1 package/
           cp build-banana/librgds64-oot-local-compat.a package/
           cp include/rg64_oot_local.h include/rg64_oot_guest.h include/rg64_oot_zc_client.h include/rg64_oot_zc_wire.h include/rg64_fi_wire.h include/rgds64.h package/

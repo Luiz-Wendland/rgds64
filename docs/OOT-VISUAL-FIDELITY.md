@@ -89,3 +89,101 @@ translucency and unknown modes retain their old behavior. Test both
 paths against the real donor pixel pipeline, comparing RGBA5551 words.
 This is not complete RDP blending, coverage, dithering, or hardware
 certification. Test depth import and opaque blend separately first.
+
+
+## External reference study (pinned source snapshots)
+
+Do not restart the native port or replace its interpreter. Compare
+implementations at the semantic boundary, not by copying desktop flags.
+The donor software renderer is the immediate reference; Angrylion and
+paraLLEl-RDP are independent hardware-accuracy references. Donor
+equivalence and hardware equivalence are different targets.
+
+| Source | Evidence | Adaptation |
+| --- | --- | --- |
+| [GLideN64 GLInfo](https://github.com/gonetz/GLideN64/blob/a04081ad6a966a9413bea63a55f502e0dc98bb18/src/Graphics/OpenGLContext/opengl_GLInfo.cpp) and [shader builder](https://github.com/gonetz/GLideN64/blob/a04081ad6a966a9413bea63a55f502e0dc98bb18/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramBuilderCommon.cpp) | Distinct framebuffer-fetch, image/interlock and fallback depth paths, per-cycle blender selectors | Decode muxes; classify ordinary opaque, alpha, local programmable and feedback-dependent modes. Enable extensions only after real-context tests. |
+| [GLideN64 GraphicsDrawer](https://github.com/gonetz/GLideN64/blob/a04081ad6a966a9413bea63a55f502e0dc98bb18/src/GraphicsDrawer.cpp) | Depth mode selects GL compare and polygon offset; force blender is not enough to determine factors | First validate existing bounded donor decal candidate, then actual compressed depth test if needed. |
+| [GLideN64 framebuffer notes](https://github.com/gonetz/GLideN64/blob/a04081ad6a966a9413bea63a55f502e0dc98bb18/src/FrameBufferEmulationIssues.txt) and [FBInfo](https://github.com/gonetz/GLideN64/blob/a04081ad6a966a9413bea63a55f502e0dc98bb18/src/FrameBufferInfo.cpp) | OoT pause reuses the depth buffer as color and CPU modifies alpha; address-based read/write tracking | Make ownership explicit per range/format/stride/generation; trace every role transition and add pause/partial-update tests. |
+| [libultraship OpenGL backend](https://github.com/HarbourMasters/libultraship/blob/759b13401cd6903daa67a00a753066f791622e78/src/fast/backends/gfx_opengl.cpp) | Decal slope-scaled bias, explicit FBO copies and CPU depth queries | Use only as a practical HLE reference. Native code already has a bounded decal candidate; avoid transplanting a desktop bias constant. |
+| [Shipwright framebuffer effects](https://github.com/HarbourMasters/Shipwright/blob/5b388a253f3e234e380d18f5db2a2b366b63f26e/soh/soh/framebuffer_effects.c) | Separate pause, blur, reusable and native-resolution framebuffers; once-per-game-frame copy | Retain direct GPU copies for recognized full-screen effects, make their lifetime explicit; preserve native RGBA16 CPU export when required. |
+| [RT64 framebuffer manager](https://github.com/rt64/rt64/blob/d9817c68ffd7328cd0af383af124971489366e18/src/hle/rt64_framebuffer_manager.h) | Address ranges, TMEM copies, reinterpretation and write timestamps | Small native ownership table, not an RT64 transplant. Never silently accept arbitrary partial aliases. |
+| [paraLLEl-RDP depth](https://github.com/Themaister/parallel-rdp/blob/1cecd042b2619bc505c12bfdc713808386f2b54d/parallel-rdp/shaders/depth_test.h), [blender](https://github.com/Themaister/parallel-rdp/blob/1cecd042b2619bc505c12bfdc713808386f2b54d/parallel-rdp/shaders/blender.h) | Coverage, hidden DZ, depth mode and memory color are coupled; Vulkan compute differential conformance | Use as independent specification and test design. Do not claim D24+GL_LEQUAL or a constant bias is hardware-exact. |
+
+References are for behavioral research; no external renderer code was
+imported. Review licenses before any future source import.
+
+## Ordered GLES fidelity implementation
+
+1. Establish physical presentation independently of OoT. Run the moving
+   ROM-free pattern below, first with the exact stock BananaOS 0.5.3.6
+   SDL/GBM path. Compare one variable at a time, video plus host trace.
+   If the pattern tears, do not change game assets to fix it. The tagged
+   SDL patches at 1ebc80c8b545098f23c3bee97f58fe71415469c3 drop the pending
+   count after timeout and advance GBM buffer ownership. Do not release
+   a buffer merely because a wait timed out; inspect per-CRTC completion,
+   actual framebuffer identity, error and teardown semantics before a
+   firmware patch. No firmware change in this branch.
+2. Re-run paired game capture with the verified diagnostic package at
+   320x240/20Hz. Do not use scanout as the renderer reference.
+3. CPU-owned depth import and exact opaque selectors: independently
+   compare opt-ins against reference fixtures, then real scenes.
+4. Decals: run existing --selftest-decal and A/B RG64_ZC_DECAL_TOLERANCE=1.
+   Include flat/sloped near and far rejected cases, paths and Link shadow.
+   A compressed Z14 compare and per-pixel DZ are later work if the bias
+   remains insufficient.
+5. Blender: implement local no-memory selectors (including fog/constant
+   colors and alpha coverage selection), then exact memory-dependent
+   equations only for captured modes. Fixed-function GL blend for
+   representable modes; coherent framebuffer fetch if advertised and
+   proven by overlapping primitive tests; otherwise separate texture
+   copies with flushes and per-primitive correctness. A batch-wide copy
+   is not correct if later overlapping primitives need earlier writes.
+   Noncoherent extensions need their documented barriers. Never sample
+   an attached render target through an ordinary texture sampler.
+6. Color/depth ownership: compare actual range/format/stride/generation
+   transitions across pause, blur, JPEG, inventory, and TMEM loads.
+   Export only GPU-owned bytes actually required by CPU reads; validate
+   full-overwrite versus partial-write invalidation. Add read-after-write,
+   partial overlap rejection and color-depth-color tests before expanding
+   accepted aliases. Avoid interpreting stale RAM as a new GPU image.
+7. Match reference RGBA5551 quantization, alpha test, three-point filter,
+   TMEM/TLUT invalidation and rectangle edges on captured modes. Add
+   coverage and VI filtering only with specific failing tests; no FXAA
+   or postprocessing to conceal faults.
+8. Freeze a private corpus of title, Kokiri, Hyrule field, Kakariko,
+   interiors, inventory, water, fog, shadow and scene changes. Record
+   renderer revision, ROM/cart identity, resolution, mode, GPU driver,
+   exact first failing draw and per-region differences. Keep captures
+   private. Prioritize deterministic correctness, then optimize. No
+   60Hz interpolation or new HUD before this gate.
+
+## ROM-free physical motion diagnostic
+
+Use the BananaOS SDK-built rgds64-oot-window (not a desktop ARM64
+binary). Launch through an isolated port with the same SDL/DRM panel
+environment as the game and exclusive display ownership. Do not launch
+a second KMS client over the active launcher. Preserve panel restoration.
+
+    unset SDL_BANANA_READBACK
+    ./rgds64-oot-window --smoke --motion --size 320 240 --frames 600 --hz 20 --interval 0 --present texture
+
+The stripe should remain vertically continuous and the two eight-bit
+phase markers should match. Film with a camera: rolling shutter can
+produce apparent discontinuities, so compare repeated video runs and
+the physical view. A host swap is not a confirmed physical flip.
+For additional isolated runs change only one of:
+SDL_BANANA_READBACK=1, --interval 1, --finish, --present blit,
+or --hz 60 (60 is a diagnostic pattern, not a gameplay claim).
+--trace-swaps prints bounded host swap timings and the phase ID;
+SDL_BANANA_TRACE=1 adds firmware tracing but changes timing.
+The context prints GLES version and extension flags. These flags
+alone do not prove that framebuffer fetch, interlock or PLS works.
+No image readback in the moving pattern. CI can validate the drawing
+and swap path under Xvfb/llvmpipe, not physical DRM or Panfrost.
+
+The BananaOS diagnostic package contains only public code and synthetic
+fixtures, including depth and opaque-blend tests. Run tools/device-check.sh
+for the headless checks before physical presentation. Use separate test
+installation and do not replace the working game until hardware evidence
+supports the fix. Exact private game package provenance must still be
+verified before renderer substitution.
