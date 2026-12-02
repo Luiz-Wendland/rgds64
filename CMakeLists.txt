@@ -98,6 +98,13 @@ add_test(NAME decal-direct-rgba COMMAND "${CMAKE_COMMAND}"
     "-DTEST=$<TARGET_FILE:rgds64-targets>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/decal-direct.cmake")
 set_tests_properties(decal-direct-rgba PROPERTIES TIMEOUT 60)
+add_executable(rgds64-texture-order tests/texture-order.c)
+target_link_libraries(rgds64-texture-order PRIVATE rgds64)
+add_test(NAME texture-order-control COMMAND rgds64-texture-order)
+set_tests_properties(texture-order-control PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1;RG64_TEXTURE_BATCH_SAFE=0")
+add_test(NAME texture-order-optimized COMMAND rgds64-texture-order --optimized)
+set_tests_properties(texture-order-optimized PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1;RG64_TEXTURE_BATCH_SAFE=1")
+
 
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")

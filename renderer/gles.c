@@ -57,7 +57,7 @@ struct rg64 {
     GLuint target_fbo, copy_read_fbo, copy_draw_fbo;
     Image *colors, *depths, *textures;
     uint32_t active_color, active_depth;
-    int scissor_enabled;
+    int scissor_enabled, scissor_box[4];
     rg64_vertex batch[BATCH_VERTICES];
     size_t batch_count;
     rg64_state batch_state;
@@ -68,12 +68,15 @@ struct rg64 {
     rg64_stats stats;
     rg64_profile profile;
     int profiling, failed;
-    int shader_metrics, receiver_dz, decal_direct;
+    int shader_metrics, receiver_dz, decal_direct, texture_batch_safe;
     uint64_t vertex_compiles, fragment_compiles, program_links;
     uint64_t compile_failures, link_failures, vertex_ns, fragment_ns, link_ns;
     uint64_t material_evictions, depth_blits, depth_readbacks, depth_samples;
     uint64_t depth_blit_ns, depth_readback_ns, receiver_dz_blits, receiver_dz_blit_ns;
     uint64_t direct_decal_batches, direct_decal_attach_ns, decal_snapshot_bytes;
+    uint64_t texture_creates,texture_updates,texture_deletes,texture_uploaded_bytes;
+    uint64_t texture_flush_avoided,scissor_noops,vertex_upload_ns,vertex_uploaded_bytes;
+    uint64_t batch_break_state,batch_break_material,batch_break_decal;
 };
 static int flush_pending(rg64 *r, int reason);
 static int tile_equal(const rg64_tile *a,const rg64_tile *b);
@@ -287,6 +290,8 @@ static rg64 *allocate_renderer(int w,int h,char *out,size_t n){
     r->receiver_dz=receiver&&strcmp(receiver,"1")==0;
     const char *direct=getenv("RG64_DECAL_DIRECT");
     r->decal_direct=direct&&strcmp(direct,"1")==0;
+    const char *safe=getenv("RG64_TEXTURE_BATCH_SAFE");
+    r->texture_batch_safe=safe&&!strcmp(safe,"1");
     if(r->receiver_dz||r->decal_direct)
         fprintf(stderr,"[rg64-decal-config] receiver_dz=%d direct=%d\n",r->receiver_dz,r->decal_direct);
     r->display=EGL_NO_DISPLAY;r->surface=EGL_NO_SURFACE;r->context=EGL_NO_CONTEXT;
@@ -439,6 +444,13 @@ void rg64_destroy(rg64 *r) {
             (unsigned long long)r->receiver_dz_blits,(unsigned long long)r->receiver_dz_blit_ns,
             (unsigned long long)r->direct_decal_batches,(unsigned long long)r->direct_decal_attach_ns,
             (unsigned long long)r->decal_snapshot_bytes);
+        fprintf(stderr,"[rg64-resource-metrics] texture_create=%llu texture_update=%llu texture_delete=%llu texture_bytes=%llu texture_flush_avoided=%llu scissor_noops=%llu vertex_upload_ns=%llu vertex_bytes=%llu batch_break_state=%llu batch_break_material=%llu batch_break_decal=%llu\n",
+            (unsigned long long)r->texture_creates,(unsigned long long)r->texture_updates,
+            (unsigned long long)r->texture_deletes,(unsigned long long)r->texture_uploaded_bytes,
+            (unsigned long long)r->texture_flush_avoided,(unsigned long long)r->scissor_noops,
+            (unsigned long long)r->vertex_upload_ns,(unsigned long long)r->vertex_uploaded_bytes,
+            (unsigned long long)r->batch_break_state,(unsigned long long)r->batch_break_material,
+            (unsigned long long)r->batch_break_decal);
     }
     free(r);
 }
@@ -488,11 +500,18 @@ int rg64_begin(rg64 *r,const float rgba[4]){
     return rg64_clear(r,RG64_CLEAR_COLOR|((!r->active_color||r->active_depth)?RG64_CLEAR_DEPTH:0),rgba,1.f);
 }
 int rg64_scissor(rg64 *r,int x,int y,int w,int h){
-    if(!r||x<0||y<0||w<0||h<0||x>r->width||y>r->height||
+    if(!r||r->failed||x<0||y<0||w<0||h<0||x>r->width||y>r->height||
        w>r->width-x||h>r->height-y)return 0;
+    const int box[4]={x,y,w,h};
+    if(r->texture_batch_safe&&r->scissor_enabled&&!memcmp(box,r->scissor_box,sizeof box)){
+        if(r->shader_metrics)r->scissor_noops++;
+        return 1;
+    }
     if(!rg64_flush(r))return 0;
-    glEnable(GL_SCISSOR_TEST);glScissor(x,r->height-y-h,w,h);r->scissor_enabled=1;
-    return glGetError()==GL_NO_ERROR;
+    glEnable(GL_SCISSOR_TEST);glScissor(x,r->height-y-h,w,h);
+    if(!gl_ok("scissor")){r->failed=1;return 0;}
+    r->scissor_enabled=1;memcpy(r->scissor_box,box,sizeof box);
+    return 1;
 }
 static GLuint alloc_texture(rg64 *r,int w,int h,const void *rgba){
     if(!r||r->failed||w<=0||h<=0)return 0;
@@ -515,6 +534,7 @@ uint32_t rg64_texture_create(rg64 *r,int w,int h,const void *rgba){
     if(!id){free(entry);return 0;}
     entry->id=id;entry->width=w;entry->height=h;
     entry->next=r->textures;r->textures=entry;
+    if(r->shader_metrics){r->texture_creates++;r->texture_uploaded_bytes+=(uint64_t)w*h*4u;}
     if(r->profiling){
         r->profile.texture_creates++;
         r->profile.texture_bytes+=(uint64_t)w*(uint64_t)h*4u;
@@ -526,9 +546,20 @@ static Image *find_image(Image *p,uint32_t id){
     for(;p;p=p->next)if(p->id==id)return p;
     return NULL;
 }
+/* A pending batch owns a copy of both texture IDs. Ordinary texture
+ * mutation may bypass that batch only if neither ID references it.
+ * Targets, snapshots and presentation retain their existing boundaries. */
+static int texture_barrier(rg64 *r,uint32_t id){
+    if(!r||r->failed)return 0;
+    if(!r->texture_batch_safe)return rg64_flush(r);
+    if(r->batch_count&&(r->batch_state.texture==id||
+       (r->batch_has_material&&r->batch_material.texture1==id)))return rg64_flush(r);
+    if(r->batch_count&&r->shader_metrics)r->texture_flush_avoided++;
+    return 1;
+}
 int rg64_texture_upload(rg64 *r,uint32_t id,int w,int h,const void *rgba){
     Image *im=r?find_image(r->textures,id):NULL;
-    if(!im||!rgba||im->width!=w||im->height!=h||!rg64_flush(r))return 0;
+    if(!im||!rgba||im->width!=w||im->height!=h||!texture_barrier(r,id))return 0;
     uint64_t started=profile_start(r);
     bind_texture(r,0,id);
     glTexSubImage2D(GL_TEXTURE_2D,0,0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
@@ -536,15 +567,19 @@ int rg64_texture_upload(rg64 *r,uint32_t id,int w,int h,const void *rgba){
         r->profile.texture_bytes+=(uint64_t)w*h*4u;
         r->profile.texture_create_ns+=profile_elapsed(started);
     }
-    return gl_ok("texture update");
+    int ok=gl_ok("texture update");
+    if(ok&&r->shader_metrics){r->texture_updates++;r->texture_uploaded_bytes+=(uint64_t)w*h*4u;}
+    return ok;
 }
 int rg64_texture_delete(rg64 *r,uint32_t t){
-    if(!r||!t||t==r->white||t==r->black||!rg64_flush(r))return 0;
+    if(!r||!t||t==r->white||t==r->black||!texture_barrier(r,t))return 0;
     Image **p=&r->textures;
     while(*p&&(*p)->id!=t)p=&(*p)->next;
     if(!*p)return 0;
     Image *gone=*p;*p=gone->next;
-    delete_texture(r,t);free(gone);return glGetError()==GL_NO_ERROR;
+    delete_texture(r,t);free(gone);int ok=glGetError()==GL_NO_ERROR;
+    if(ok&&r->shader_metrics)r->texture_deletes++;
+    return ok;
 }
 /* GLES3 core color-renderable R8; one byte per pixel of auxiliary metadata.
  * Use RGBA fragment outputs with alpha one (also when the visible draw blends). */
@@ -1046,6 +1081,7 @@ static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
     /* Only init_gl binds this VAO/VBO. Append instead of overwriting range
      * zero while queued draws may still consume it. Orphan on wrap/growth;
      * the driver retains old stores until pending draws finish. */
+    uint64_t vertex_started=r->shader_metrics?profile_clock():0;
     if(bytes>r->capacity){
         const size_t minimum=STREAM_VERTICES*sizeof *v;
         r->capacity=bytes>minimum?bytes:minimum;r->stream_used=0;
@@ -1057,6 +1093,7 @@ static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
         r->stream_used=0;r->stats.vertex_orphans++;
     }
     glBufferSubData(GL_ARRAY_BUFFER,(GLintptr)r->stream_used,(GLsizeiptr)bytes,v);
+    if(r->shader_metrics){r->vertex_upload_ns+=profile_elapsed(vertex_started);r->vertex_uploaded_bytes+=bytes;}
     apply_draw_state(r,s);
     /* A second output is enabled only on real depth-writing draws. The
      * same fragment/depth tests therefore govern both Z and its DZ code.
@@ -1151,9 +1188,18 @@ int rg64_get_stats(const rg64 *r,rg64_stats *out){
 }
 static int submit(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count,int resident_decal){
     if(!valid_draw(r,s,m,v,count))return 0;
-    if(r->batch_count&&(resident_decal!=r->batch_resident_decal||!state_equal(s,&r->batch_state)||!!m!=r->batch_has_material||
-       (m&&!material_equal(m,&r->batch_material)))){
-        if(!flush_pending(r,FLUSH_STATE))return 0;
+    if(r->batch_count){
+        /* Preserve original comparison order and never reorder draws. */
+        int decal=resident_decal!=r->batch_resident_decal;
+        int state=!decal&&!state_equal(s,&r->batch_state);
+        int material=!decal&&!state&&(!!m!=r->batch_has_material||
+            (m&&!material_equal(m,&r->batch_material)));
+        if(decal||state||material){
+            if(r->shader_metrics){
+                r->batch_break_decal+=decal;r->batch_break_state+=state;r->batch_break_material+=material;
+            }
+            if(!flush_pending(r,FLUSH_STATE))return 0;
+        }
     }
     while(count){
         if(!r->batch_count){

@@ -65,7 +65,8 @@ typedef struct {
     uint64_t triangles,rectangles,uploads,bg_draws,bg_uploads,bg_hits,bg_resident,generation;
     uint64_t depth_cache_hits,depth_far_hits,resident_copies,live_epoch;
     uint64_t depth_duplicate_hits,depth_tile_hits,depth_probe_calls,depth_probe_samples;
-    int depth_tile_cache,fog_trace;
+    int depth_tile_cache,fog_trace,texture_reuse;
+    uint64_t texture_reuses,texture_creations,texture_upload_bytes;
     unsigned fog_count;
     uint64_t fog_overflow;
     FogCount fog_modes[FOG_LIMIT];
@@ -331,13 +332,28 @@ static uint32_t texture(const GxTex *t){
         }
         if(!e->id||(slot->id&&e->age<slot->age))slot=e;
     }
-    if(slot->id){
-        if(!rg64_texture_delete(a.r,slot->id)){fail("texture eviction");return 0;}
+    uint32_t id=0;
+    /* The donor key includes decoded texture content. Retain the exact
+     * existing LRU identity policy; only recycle same-sized GPU storage.
+     * Upload observes the renderer's pending texture dependencies. */
+    if(slot->id&&a.texture_reuse&&slot->w==t->w&&slot->h==t->h){
+        id=slot->id;
+        if(!rg64_texture_upload(a.r,id,t->w,t->h,t->px)){fail("texture reuse upload");return 0;}
+        a.texture_reuses++;
         if(a.profile)a.texture_evictions++;
+    }else{
+        /* Allocate before replacing a valid victim. */
+        id=rg64_texture_create(a.r,t->w,t->h,t->px);
+        if(!id){fail("texture upload");return 0;}
+        if(slot->id){
+            if(!rg64_texture_delete(a.r,slot->id)){
+                rg64_texture_delete(a.r,id);fail("texture eviction");return 0;
+            }
+            if(a.profile)a.texture_evictions++;
+        }
+        a.texture_creations++;
     }
-    slot->id=0;
-    uint32_t id=rg64_texture_create(a.r,t->w,t->h,t->px);
-    if(!id){fail("texture upload");return 0;}
+    a.texture_upload_bytes+=(uint64_t)t->w*t->h*4u;
     *slot=(Tex){t->key,++resources.age,t->w,t->h,id};a.uploads++;
     return id;
 }
@@ -918,6 +934,8 @@ int oot_gpu_live_start(rg64 *r){
     a.live=1;const char *trace=getenv("RG64_ZC_TRACE");a.trace=trace&&strcmp(trace,"0");
     const char *tiles=getenv("RG64_OOT_DEPTH_TILE_CACHE");
     a.depth_tile_cache=tiles&&!strcmp(tiles,"1");
+    const char *reuse=getenv("RG64_OOT_TEXTURE_REUSE");
+    a.texture_reuse=reuse&&!strcmp(reuse,"1");
     const char *fog=getenv("RG64_OOT_FOG_TRACE");
     a.fog_trace=fog&&!strcmp(fog,"1");
     const char *opaque=getenv("RG64_OOT_OPAQUE_BLEND");
@@ -1368,6 +1386,9 @@ int oot_gpu_live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr){
     return ok?1:0;
 }
 void oot_gpu_stop(void){
+    if(a.live)fprintf(stderr,"[oot-texture-storage] reuse=%d creates=%llu reuses=%llu bytes=%llu\n",
+        a.texture_reuse,(unsigned long long)a.texture_creations,
+        (unsigned long long)a.texture_reuses,(unsigned long long)a.texture_upload_bytes);
     if(a.fog_trace){
         fprintf(stderr,"[oot-fog-summary] modes=%u overflow_triangles=%llu opaque_option=%d legacy_blend=%d\n",
             a.fog_count,(unsigned long long)a.fog_overflow,a.opaque_blender,a.legacy_blender);
