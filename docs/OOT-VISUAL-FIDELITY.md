@@ -305,3 +305,13 @@ writing depth. The fixture imports CPU-owned depth explicitly and does
 not cover actual shadow alpha textures, coverage, depth already resident
 from preceding GPU tasks, or flicker on Mali. It does not enable the
 tolerance in gameplay.
+
+`oot-depth-resident-shadow` repeats that comparison with the initial
+CPU-depth import disabled. The floor and nearer occluder are rendered
+into resident GLES depth in one task. The same shadow is rendered in a
+second task without copying depth back or seeding it from RAM. GLES
+still loses the shadow in the +8 sample without the existing opt-in;
+the opt-in preserves it, leaves the foreground occlusion intact, and
+retains the expected depth on both sides. This isolates the depth-edge
+effect from import/ownership bugs without asserting it is the only
+source of flicker in gameplay.

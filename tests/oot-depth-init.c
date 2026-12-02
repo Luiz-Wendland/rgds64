@@ -23,13 +23,42 @@ static void select_fb(uint32_t addr){
     gx.zimgRaw=gx.zimg=(uint8_t*)(uintptr_t)Z;
     gx.maxYc=gx.maxYz=239;gx.hrActive=0;gx.cle=0;
 }
+static void draw_quad(const GxVtx v[4]){
+    oot_gpu_tri(&v[0],&v[1],&v[2]);oot_gpu_tri(&v[0],&v[2],&v[3]);
+}
+static void draw_resident_floor(const GxVtx v[4],unsigned zbase){
+    GxVtx f[4];
+    memcpy(f,v,sizeof f);
+    gx.omH=0;gx.omL=GX_RM_Z_CMP|GX_RM_Z_UPD;
+    gx.combW0=(15u<<5)|31u;
+    gx.combW1=(15u<<24)|(7u<<21)|(7u<<18)|(4u<<6)|(7u<<3)|4u;
+    for(unsigned i=0;i<4;i++){
+        f[i].r=f[i].g=0;f[i].b=f[i].a=255;
+        f[i].sz=(float)zbase/GX_Z18_SCALE;
+    }
+    draw_quad(f);
+    f[1].sx=f[2].sx=160;
+    for(unsigned i=0;i<4;i++)f[i].sz=(float)(zbase-512)/GX_Z18_SCALE;
+    draw_quad(f);
+}
+static void set_shadow_material(uint32_t shadow_mode){
+    gx.omH=GX_CYC_2<<GX_CYC_SHIFT;
+    gx.omL=shadow_mode;
+    /* RGB black with alpha 128 from primitive in both cycles. */
+    gx.combW0=(15u<<20)|(31u<<15)|(7u<<12)|(7u<<9)|(15u<<5)|31u;
+    gx.combW1=(15u<<28)|(15u<<24)|(7u<<21)|(7u<<18)|(3u<<15)|
+              (7u<<12)|(3u<<9)|(3u<<6)|(7u<<3)|3u;
+    memset(gx.prim,0,4);gx.prim[3]=128;
+    gx.fogc[0]=64;gx.fogc[1]=gx.fogc[2]=0;
+}
 int main(int argc,char **argv){
     int legacy=argc==2&&!strcmp(argv[1],"--legacy"),rc=1,started=0;
+    const int resident=argc==2&&!strcmp(argv[1],"--resident-shadow");
     rg64 *r=NULL;
     void *mem=mmap((void*)(uintptr_t)BASE,SPAN,PROT_READ|PROT_WRITE,
                    MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0);
     CHECK(mem==(void*)(uintptr_t)BASE);
-    if(legacy)CHECK(!unsetenv("RG64_OOT_RESTORE_DEPTH"));
+    if(legacy||resident)CHECK(!unsetenv("RG64_OOT_RESTORE_DEPTH"));
     else CHECK(!setenv("RG64_OOT_RESTORE_DEPTH","1",1));
     uint8_t *fb=(void*)(uintptr_t)FB,*ref=(void*)(uintptr_t)REF,*z=(void*)(uintptr_t)Z;
     gx_ram_end=BASE+SPAN;gx_rdp_init();
@@ -49,7 +78,7 @@ int main(int argc,char **argv){
     v[0].sx=0;v[0].sy=0;v[1].sx=320;v[1].sy=0;
     v[2].sx=320;v[2].sy=240;v[3].sx=0;v[3].sy=240;
     for(unsigned i=0;i<4;i++){v[i].sz=.5f;v[i].w=1;v[i].r=v[i].a=255;}
-    for(int pass=0;pass<2;pass++){
+    if(!resident)for(int pass=0;pass<2;pass++){
         /* CPU owns both complete ranges before writing. */
         CHECK(oot_gpu_live_invalidate(FB,320*240*2));
         CHECK(oot_gpu_live_invalidate(Z,320*240*2));
@@ -84,7 +113,7 @@ int main(int argc,char **argv){
      * to 18-bit sample units with 1023*256, not the D24 range max. A
      * half-depth decal on a CPU-restored floor must not be pushed behind
      * the floor by the conversion itself. Test both sides of the limit. */
-    if(!legacy){
+    if(!legacy&&!resident){
         CHECK(oot_gpu_live_invalidate(FB,320*240*2));
         CHECK(oot_gpu_live_invalidate(Z,320*240*2));
         const int z18=(int)(.5f*GX_Z18_SCALE);
@@ -118,14 +147,6 @@ int main(int argc,char **argv){
         const uint32_t shadow_mode=(3u<<30)|(2u<<26)|(1u<<20)|
                                    0x0340u| /* IM_RD | CVG_DST_SAVE */
                                    GX_RM_FORCE_BL|GX_RM_Z_CMP|GX_RM_ZMODE_DEC;
-        gx.omH=GX_CYC_2<<GX_CYC_SHIFT;
-        gx.omL=shadow_mode;
-        /* RGB black with alpha 128 from primitive in both cycles. */
-        gx.combW0=(15u<<20)|(31u<<15)|(7u<<12)|(7u<<9)|(15u<<5)|31u;
-        gx.combW1=(15u<<28)|(15u<<24)|(7u<<21)|(7u<<18)|(3u<<15)|
-                  (7u<<12)|(3u<<9)|(3u<<6)|(7u<<3)|3u;
-        memset(gx.prim,0,4);gx.prim[3]=128;
-        gx.fogc[0]=64;gx.fogc[1]=gx.fogc[2]=0;
         const int shadow_shade[4]={255,255,255,128};
         for(int bias=0;bias<=1;bias++)for(int delta=-8;delta<=8;delta+=16){
             CHECK(oot_gpu_diagnostics(0,0,bias?OOT_DIAG_DECAL_TOLERANCE:OOT_DIAG_NORMAL));
@@ -136,12 +157,26 @@ int main(int argc,char **argv){
                 set16(z+i,gx_zcomp(x<160?zbase-512:zbase)<<2);
                 set16(fb+i,0x003f);set16(ref+i,0x003f);
             }
+            set_shadow_material(shadow_mode);
             const int z18=(int)zbase+delta;
             for(unsigned i=0;i<4;i++){v[i].sz=(float)z18/GX_Z18_SCALE;v[i].a=128;}
             select_fb(REF);gx_pipe_begin();
             for(unsigned i=0;i<4;i++)gx_pipe_px(xy[i][0],xy[i][1],z18,1,16,shadow_shade,0,0);
+            if(resident){
+                /* Do not seed GLES depth from guest RAM, nor read back
+                 * between the floor task and the overlay task. */
+                memset(z,0,320*240*2);
+                select_fb(FB);
+                rg64_stats before,after;
+                CHECK(rg64_get_stats(r,&before));
+                CHECK(oot_gpu_live_begin_task());
+                draw_resident_floor(v,zbase);
+                CHECK(oot_gpu_live_end_task());
+                CHECK(rg64_get_stats(r,&after)&&after.readbacks==before.readbacks);
+            }
+            set_shadow_material(shadow_mode);
             select_fb(FB);CHECK(oot_gpu_live_begin_task());
-            oot_gpu_tri(&v[0],&v[1],&v[2]);oot_gpu_tri(&v[0],&v[2],&v[3]);
+            draw_quad(v);
             CHECK(oot_gpu_live_end_task());
             uint32_t addresses[16];unsigned count=0;
             CHECK(oot_gpu_live_sync(FB,320*240*2,addresses,16,&count)&&count==1);
@@ -152,11 +187,13 @@ int main(int argc,char **argv){
                 const uint16_t want=get16(ref+p)&0xfffeu,got=get16(fb+p)&0xfffeu;
                 CHECK(want==(occluded?0x003eu:0x101eu));
                 CHECK(got==(!bias&&delta>0?0x003eu:want));
-                CHECK(depths[i]==get16(z+p)); /* Read-only decal: unchanged depth. */
+                const uint32_t expected_depth=resident?
+                    gx_zcomp(occluded?zbase-512:zbase)<<2:get16(z+p);
+                CHECK(depths[i]==expected_depth); /* Read-only decal. */
             }
         }
     }
-    puts(legacy?"Legacy far-depth mismatch reproduced against software reference":
+    puts(resident?"Two-task resident floor reproduces depth-edge shadow flicker":legacy?"Legacy far-depth mismatch reproduced against software reference":
                 "Imported depth matches donor occlusion and CPU depth queries across invalidation");
     rc=0;
 done:
