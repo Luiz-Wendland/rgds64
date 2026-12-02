@@ -119,5 +119,8 @@
       "common": "rgds_menu_draw.h",
       "target": "port/src/pc/gfx/rgds_menu_draw.h"
     }
+  ],
+  "stage_support": [
+    "rgds-panels.sh"
   ]
 }

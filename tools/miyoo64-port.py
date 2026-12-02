@@ -43,6 +43,14 @@ def overlay_paths(cfg):
         yield ROOT / "ports" / "common" / name, dst
 
 
+def stage_support(cfg):
+    for name in cfg.get("stage_support", []):
+        if (not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or name in (".", "..")
+                or name in cfg.get("stage", {}).values() or name == "state"):
+            raise ValueError("invalid staged support filename")
+        yield ROOT / "ports" / "common" / name
+
+
 def manifest(game):
     if not re.fullmatch(r"[a-z0-9-]+", game):
         raise ValueError("invalid game ID")
@@ -57,6 +65,8 @@ def manifest(game):
             raise ValueError("patch path must be a recipe-local filename")
         identity.update((path.parent / name).read_bytes())
     for src, _ in overlay_paths(cfg):
+        identity.update(src.read_bytes())
+    for src in stage_support(cfg):
         identity.update(src.read_bytes())
     if "stage" in cfg:
         launcher = cfg["stage"]["launcher"]
@@ -282,6 +292,8 @@ def stage(recipe_dir, cfg, identity, work, output_dir):
     entry.mkdir()
     shutil.copyfile(binary, entry / deploy["binary_name"])
     (entry / deploy["binary_name"]).chmod(0o755)
+    for support in stage_support(cfg):
+        shutil.copyfile(support, entry / support.name)
     launcher = output_dir / deploy["launcher"]
     shutil.copyfile(recipe_dir / deploy["launcher"], launcher)
     launcher.chmod(0o755)
