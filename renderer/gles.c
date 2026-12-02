@@ -729,7 +729,7 @@ int rg64_set_present_mode(rg64 *r,int mode){
     if(mode==RG64_PRESENT_TEXTURE&&!init_present(r))return 0;
     r->present_mode=mode;return 1;
 }
-static int present_texture(rg64 *r,uint32_t src,int x,int y,int w,int h,int linear){
+static int present_texture(rg64 *r,uint32_t src,int x,int y,int w,int h,int linear,int clear_outside){
     if(!init_present(r))return 0;
     glBindFramebuffer(GL_FRAMEBUFFER,0);
     GLenum status=glCheckFramebufferStatus(GL_FRAMEBUFFER);
@@ -738,7 +738,7 @@ static int present_texture(rg64 *r,uint32_t src,int x,int y,int w,int h,int line
         glBindFramebuffer(GL_FRAMEBUFFER,r->active_color?r->target_fbo:0);return 0;
     }
     glDisable(GL_SCISSOR_TEST);
-    if(x||y||w!=r->surface_width||h!=r->surface_height){
+    if(clear_outside&&(x||y||w!=r->surface_width||h!=r->surface_height)){
         glClearColor(0.f,0.f,0.f,1.f);glClear(GL_COLOR_BUFFER_BIT);
     }
     glViewport(x,r->surface_height-y-h,w,h);
@@ -769,7 +769,7 @@ int rg64_present_color(rg64 *r,uint32_t src,int x,int y,int w,int h,int linear){
     if(!s||!rg64_flush(r)){
         fprintf(stderr,"RGDS64 present: missing source or flush failed\n");return 0;
     }
-    if(r->present_mode==RG64_PRESENT_TEXTURE)return present_texture(r,src,x,y,w,h,linear);
+    if(r->present_mode==RG64_PRESENT_TEXTURE)return present_texture(r,src,x,y,w,h,linear,1);
     glBindFramebuffer(GL_READ_FRAMEBUFFER,r->copy_read_fbo);
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,src,0);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
@@ -944,6 +944,35 @@ int rg64_draw(rg64 *r,const rg64_state *s,const rg64_vertex *v,size_t count){
 }
 int rg64_draw_material(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count){
     return m&&valid_draw(r,s,m,v,count)&&rg64_flush(r)&&draw_now(r,s,m,v,count);
+}
+int rg64_present_layer(rg64 *r,uint32_t src,int x,int y,int w,int h,int linear){
+    if(!r||!find_image(r->colors,src)||x<0||y<0||w<=0||h<=0||
+       (linear!=0&&linear!=1)||x>r->surface_width||w>r->surface_width-x||
+       y>r->surface_height||h>r->surface_height-y||
+       eglGetCurrentContext()!=r->context||eglGetCurrentSurface(EGL_DRAW)!=r->surface||
+       !rg64_flush(r))return 0;
+    return present_texture(r,src,x,y,w,h,linear,0);
+}
+int rg64_read_color_rgba(rg64 *r,uint32_t color,void *pixels,size_t size){
+    Image *im=r?find_image(r->colors,color):NULL;
+    if(!im||!pixels||(size_t)im->width>SIZE_MAX/4/(size_t)im->height||
+       size<(size_t)im->width*im->height*4||!rg64_flush(r))return 0;
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,r->copy_read_fbo);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,color,0);
+    int ok=glCheckFramebufferStatus(GL_READ_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+    if(ok)glReadPixels(0,0,im->width,im->height,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);
+    glBindFramebuffer(GL_FRAMEBUFFER,r->active_color?r->target_fbo:0);
+    if(!gl_ok("diagnostic color image read")||!ok)return 0;
+    r->stats.readbacks++;return 1;
+}
+int rg64_read_region_rgba(rg64 *r,int x,int y,int w,int h,void *pixels,size_t size){
+    if(!r||!pixels||x<0||y<0||w<=0||h<=0||x>r->width||w>r->width-x||
+       y>r->height||h>r->height-y||(size_t)w>SIZE_MAX/4/(size_t)h||
+       size<(size_t)w*h*4||!rg64_flush(r))return 0;
+    glReadPixels(x,r->height-y-h,w,h,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+    if(!gl_ok("diagnostic region read"))return 0;
+    r->stats.readbacks++;return 1;
 }
 int rg64_read_rgba(rg64 *r,void *pixels,size_t size){
     if(!r||!pixels||(size_t)r->width>SIZE_MAX/4/(size_t)r->height||size<(size_t)r->width*r->height*4)return 0;

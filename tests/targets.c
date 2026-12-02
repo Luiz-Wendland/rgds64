@@ -78,6 +78,19 @@ static int borrowed_context(void){
     CHECK(pixel(r,8,8,1,6,black)&&pixel(r,8,8,2,2,black));
     CHECK(rg64_present_color(r,color,0,0,8,8,1));
     CHECK(pixel(r,8,8,0,7,blue)&&pixel(r,8,8,7,0,red));
+    /* Lower layer must not clear or overwrite the already-composed top. */
+    uint32_t layer=rg64_color_create(r,4,4);CHECK(layer);
+    CHECK(rg64_bind_target(r,layer,0)&&rg64_begin(r,blue_clear));
+    CHECK(rg64_bind_target(r,0,0));
+    CHECK(rg64_present_color(r,color,0,0,8,4,0));
+    CHECK(rg64_present_layer(r,layer,0,4,8,4,0));
+    CHECK(pixel(r,8,8,7,7,red)&&pixel(r,8,8,7,0,blue));
+    uint8_t upper[8*4*4],source[4*4*4];
+    CHECK(rg64_read_region_rgba(r,0,0,8,4,upper,sizeof upper));
+    CHECK(rg64_read_color_rgba(r,color,source,sizeof source));
+    CHECK(!memcmp(upper+4*(8*3+7),red,4)&&!memcmp(source+4*15,red,4));
+    CHECK(pixel(r,8,8,7,0,blue));
+    CHECK(rg64_color_delete(r,layer));
     CHECK(rg64_resize_drawable(r,8,8));
     /* Ordinary texture ownership must be released even when the external
        context outlives RGDS64. */

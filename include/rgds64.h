@@ -91,6 +91,8 @@ int rg64_copy_color(rg64 *r, uint32_t dst, uint32_t src);
  * readback, wait or swap. Caller performs platform swap/pacing. Requires
  * a non-multisampled drawable and source color image owned by renderer. */
 int rg64_present_color(rg64 *r,uint32_t src,int x,int y,int width,int height,int linear);
+/* Draw a second opaque region without clearing any pixels outside it. */
+int rg64_present_layer(rg64 *r,uint32_t src,int x,int y,int width,int height,int linear);
 /* Alternative GPU-only texture presentation. Set before presenting.
  * BLIT remains the headless default; TEXTURE avoids default-framebuffer
  * blit format restrictions. No readback, swap or forced GPU wait. */
@@ -151,6 +153,10 @@ int rg64_draw_material(rg64 *r, const rg64_state *state, const rg64_material *ma
                        const rg64_vertex *vertices, size_t count);
 /* Diagnostic only: bottom-left origin, tightly packed RGBA8. */
 int rg64_read_rgba(rg64 *r, void *pixels, size_t size);
+/* Diagnostic-only synchronized reads, bottom-up RGBA8, no guest-memory
+ * writes or target identity changes. Region coordinates are top-left. */
+int rg64_read_color_rgba(rg64 *r,uint32_t color,void *pixels,size_t size);
+int rg64_read_region_rgba(rg64 *r,int x,int y,int w,int h,void *pixels,size_t size);
 /* Diagnostic only: one RGBA8 pixel in top-left target coordinates.
  * Both read functions flush and synchronize; never use per draw in gameplay. */
 int rg64_read_pixel(rg64 *r, int x, int y, uint8_t rgba[4]);
