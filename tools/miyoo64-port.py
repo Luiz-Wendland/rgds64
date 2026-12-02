@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,9 @@ SDK_NAMES = {
     "RG64_SDL_LIBRARY": "BANANA_SDL",
     "RG64_GLES_LIBRARY": "BANANA_GLES",
 }
+PACKAGE_RECORD = ".rgds64-package.json"
+PACKAGE_SCHEMA = 1
+SHA256 = re.compile(r"[0-9a-f]{64}")
 SDK_RECORD = re.compile(r'^set\(([A-Z0-9_]+) "([^"\r\n]+)"(?:\s[^\r\n]*)?\)$')
 
 
@@ -243,61 +247,224 @@ def audit_aarch64_runtime(binary, rootfs):
             "libraries": sorted(str(p.relative_to(rootfs)) for p in seen - {binary})}
 
 
+def digest(path):
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def write_json(path, data):
+    with tempfile.NamedTemporaryFile("w", prefix=".rgds-tmp-", dir=path.parent,
+                                     delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            json.dump(data, f, indent=2, sort_keys=True)
+            f.write("\n")
+            f.close()
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def contained(root, relative):
+    path = root / relative
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise ValueError(f"recipe path escapes its private root: {relative}")
+    return path
+
+
+def validate_elf(binary):
+    """Check a runnable AArch64 ELF, without executing it."""
+    if not stat.S_ISREG(binary.lstat().st_mode):
+        raise ValueError("runtime executable must be a regular file")
+    header = output("readelf", "-hW", binary)
+    if (not re.search(r"Class:\s+ELF64\b", header)
+            or not re.search(r"Machine:\s+AArch64\b", header)
+            or not re.search(r"Type:\s+(?:EXEC|DYN)\b", header)):
+        raise ValueError("output is not an AArch64 ELF64 executable")
+    dynamic = output("readelf", "-dW", binary)
+    if "(RPATH)" in dynamic or "(RUNPATH)" in dynamic:
+        raise ValueError("build unexpectedly embeds a library search path")
+
+
+def build_root(cfg, identity, work):
+    source = checked_work(cfg, identity, work)
+    contained(work, source.relative_to(work))
+    return contained(source, cfg["build"]["directory"])
+
+
+def stage_entries(recipe_dir, cfg):
+    layout = cfg["stage"]
+    if set(layout) != {"launcher", "directory", "binary_name"}:
+        raise ValueError("unknown staging layout")
+    names = tuple(layout.values())
+    if (len(set(names)) != len(names) or
+            any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name)
+                or name == "state" for name in names)):
+        raise ValueError("invalid staging name")
+    launcher = Path(layout["launcher"])
+    entry = Path(layout["directory"])
+    files = {launcher: (recipe_dir / launcher, True),
+             entry / layout["binary_name"]: (None, True)}
+    for support in stage_support(cfg):
+        relative = entry / support.name
+        if relative in files:
+            raise ValueError("duplicate package file")
+        files[relative] = (support, False)
+    return entry, files
+
+
+def validate_build_receipt(cfg, identity, receipt):
+    if not isinstance(receipt, dict) or set(receipt) != {
+        "schema", "game", "donor_commit", "recipe_sha256", "binary_sha256",
+        "compiler_target", "sdk_provenance_sha256", "runtime"
+    } or (receipt.get("schema"), receipt.get("game"), receipt.get("donor_commit"),
+          receipt.get("recipe_sha256")) != (PACKAGE_SCHEMA, cfg["game"],
+                                          cfg["donor"]["commit"], identity):
+        raise ValueError("build receipt differs; rebuild using this recipe")
+    for key in ("binary_sha256", "sdk_provenance_sha256"):
+        if not isinstance(receipt[key], str) or not SHA256.fullmatch(receipt[key]):
+            raise ValueError(f"invalid {key} in build receipt")
+    machine = receipt["compiler_target"]
+    if not isinstance(machine, str) or not re.fullmatch(r"aarch64[A-Za-z0-9_.-]*", machine):
+        raise ValueError("invalid compiler target in build receipt")
+    audit = receipt["runtime"]
+    if cfg["build"].get("audit_aarch64_runtime"):
+        if (not isinstance(audit, dict) or set(audit) != {"interpreter", "library_count", "libraries"} or
+                audit["interpreter"] != "/lib/ld-linux-aarch64.so.1" or
+                not isinstance(audit["libraries"], list) or
+                audit["library_count"] != len(audit["libraries"]) or not audit["libraries"]):
+            raise ValueError("missing BananaOS dependency audit")
+        if (any(not isinstance(item, str) or not re.fullmatch(
+                r"(?:[A-Za-z0-9_+.-]+/)*[A-Za-z0-9_+.-]+", item) or
+                any(part in ("..", ".") for part in item.split("/"))
+                for item in audit["libraries"]) or
+                audit["libraries"] != sorted(set(audit["libraries"]))):
+            raise ValueError("invalid runtime library inventory")
+    elif audit is not None:
+        raise ValueError("unexpected BananaOS dependency audit")
+
+
 def build(cfg, identity, work, sdk, jobs):
-    src = checked_work(cfg, identity, work)
+    cwd = build_root(cfg, identity, work)
+    src = work / cfg["donor"]["subdirectory"]
     recipe = cfg["build"]
     if recipe["kind"] != "make-bananaos":
         raise ValueError("unimplemented build driver")
-    rom = src / cfg["private_input"]["path"]
+    # Never let a failed build leave a previously valid receipt.
+    build_record = work / ".rgds64-build.json"
+    build_record.unlink(missing_ok=True)
+    rom = contained(src, cfg["private_input"]["path"])
     if not rom.is_file() or rom.stat().st_size != cfg["private_input"]["bytes"]:
         raise ValueError(f"provide your own matching ROM at {rom}")
     if hashlib.sha1(rom.read_bytes()).hexdigest() != cfg["private_input"]["sha1"]:
         raise ValueError("ROM does not match the pinned version")
-    if not (src / recipe["directory"] / "assets.json").is_file():
+    if not (cwd / "assets.json").is_file():
         raise ValueError(f"missing donor data: restore in the private tree with {shlex.join(['sh', str(src / 'tools/decomp_data.sh')])}")
     params = sdk_arguments(sdk) | recipe["make_variables"]
-    cwd = src / recipe["directory"]
+    provenance = digest(sdk / "provenance.txt")
+    binary = contained(cwd, recipe["target"])
+    binary.unlink(missing_ok=True)  # require a fresh link, retain intermediate objects
     run("make", f"-j{jobs}", *(f"{k}={v}" for k, v in params.items()), cwd=cwd)
-    binary = cwd / recipe["target"]
-    elf_header = output("readelf", "-h", binary)
-    if "ELF64" not in elf_header or "AArch64" not in elf_header:
-        raise ValueError("output is not AArch64 ELF64")
-    dynamic = output("readelf", "-d", binary)
-    if "(RPATH)" in dynamic or "(RUNPATH)" in dynamic:
-        raise ValueError("build unexpectedly embeds a library search path")
+    if binary.parent.resolve() != binary.resolve().parent or not binary.resolve().is_relative_to(cwd.resolve()):
+        raise ValueError("linked executable path escaped the private build")
+    validate_elf(binary)
+    audit = None
     if recipe.get("audit_aarch64_runtime"):
         audit = audit_aarch64_runtime(binary, sdk / "rootfs")
         print(f"BananaOS ELF runtime verified: {audit['library_count']} AArch64 libraries.")
-    receipt = {"game": cfg["game"], "recipe_sha256": identity,
-               "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest()}
-    (work / ".rgds64-build.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    receipt = {"schema": PACKAGE_SCHEMA, "game": cfg["game"], "donor_commit": cfg["donor"]["commit"],
+               "recipe_sha256": identity, "binary_sha256": digest(binary),
+               "compiler_target": output(params["BANANA_CC"], "-dumpmachine"),
+               "sdk_provenance_sha256": provenance, "runtime": audit}
+    validate_build_receipt(cfg, identity, receipt)
+    write_json(build_record, receipt)
     print("Private local output (do not distribute):", binary)
 
 
-def stage(recipe_dir, cfg, identity, work, output_dir):
-    if output_dir.exists() or output_dir.is_relative_to(ROOT):
-        raise ValueError("private staging needs a new directory outside RGDS64")
-    receipt = json.loads((work / ".rgds64-build.json").read_text())
-    b = cfg["build"]
-    binary = work / cfg["donor"]["subdirectory"] / b["directory"] / b["target"]
-    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
-    if receipt != {"game": cfg["game"], "recipe_sha256": identity, "binary_sha256": digest}:
+def checked_receipt(cfg, identity, work):
+    cwd = build_root(cfg, identity, work)
+    master = work / ".rgds64-build.json"
+    if not stat.S_ISREG(master.lstat().st_mode):
+        raise ValueError("build receipt must be a regular file")
+    receipt = json.loads(master.read_text())
+    validate_build_receipt(cfg, identity, receipt)
+    binary = contained(cwd, cfg["build"]["target"])
+    validate_elf(binary)
+    if digest(binary) != receipt["binary_sha256"]:
         raise ValueError("binary does not match this recipe's build receipt")
-    deploy = cfg["stage"]
-    for name in deploy.values():
-        if not re.fullmatch(r"[0-9A-Za-z_.-]+", name) or name in (".", ".."):
-            raise ValueError("invalid staging name")
+    return receipt, binary
+
+
+def verify_package(recipe_dir, cfg, identity, package, sdk=None, work=None):
+    entry, files = stage_entries(recipe_dir, cfg)
+    provenance = package / PACKAGE_RECORD
+    if (not package.is_dir() or package.is_symlink() or
+            not (package / entry).is_dir() or (package / entry).is_symlink()):
+        raise ValueError("package and entry must be ordinary directories")
+    expected = {Path(PACKAGE_RECORD), entry, *files}
+    actual = {child.relative_to(package) for folder in (package, package / entry)
+              for child in folder.iterdir()}
+    if actual != expected:
+        raise ValueError("pristine package layout differs (unexpected or missing files)")
+    if not stat.S_ISREG(provenance.lstat().st_mode):
+        raise ValueError("package provenance must be a regular file")
+    record = json.loads(provenance.read_text())
+    if not isinstance(record, dict) or set(record) != {"schema", "distribution", "build", "files"} or (
+            record.get("schema"), record.get("distribution")) != (PACKAGE_SCHEMA, "private-local"):
+        raise ValueError("unsupported private package format")
+    receipt = record["build"]
+    validate_build_receipt(cfg, identity, receipt)
+    if work is not None and receipt != checked_receipt(cfg, identity, work)[0]:
+        raise ValueError("staged build provenance does not match the private worktree")
+    binary = None
+    inventory = {}
+    for relative, (source, executable) in files.items():
+        path = package / relative
+        mode = path.lstat().st_mode
+        if not stat.S_ISREG(mode) or (executable and not mode & stat.S_IXUSR):
+            raise ValueError(f"invalid file type or executable mode: {relative}")
+        checksum = digest(path)
+        if checksum != (digest(source) if source is not None else receipt["binary_sha256"]):
+            raise ValueError(f"checksum mismatch: {relative}")
+        inventory[relative.as_posix()] = checksum
+        if source is None:
+            binary = path
+    if inventory != record["files"]:
+        raise ValueError("staged file inventory does not match provenance")
+    validate_elf(binary)
+    if sdk is not None:
+        if digest(sdk / "provenance.txt") != receipt["sdk_provenance_sha256"]:
+            raise ValueError("SDK provenance does not match the package")
+        if receipt["runtime"] is not None and audit_aarch64_runtime(binary, sdk / "rootfs") != receipt["runtime"]:
+            raise ValueError("SDK runtime inventory does not match the package")
+
+
+def stage(recipe_dir, cfg, identity, work, output_dir):
+    if (output_dir.exists() or output_dir.is_relative_to(ROOT) or
+            output_dir.is_relative_to(work) or work.is_relative_to(output_dir)):
+        raise ValueError("private staging needs a new directory outside RGDS64 and the worktree")
+    receipt, binary = checked_receipt(cfg, identity, work)
+    entry, files = stage_entries(recipe_dir, cfg)
     output_dir.mkdir(mode=0o700)
-    entry = output_dir / deploy["directory"]
-    entry.mkdir()
-    shutil.copyfile(binary, entry / deploy["binary_name"])
-    (entry / deploy["binary_name"]).chmod(0o755)
-    for support in stage_support(cfg):
-        shutil.copyfile(support, entry / support.name)
-    launcher = output_dir / deploy["launcher"]
-    shutil.copyfile(recipe_dir / deploy["launcher"], launcher)
-    launcher.chmod(0o755)
-    print("Private Ports staging only. Do not upload/share the executable:", output_dir)
+    try:
+        (output_dir / entry).mkdir(mode=0o700)
+        inventory = {}
+        for relative, (source, executable) in files.items():
+            target = output_dir / relative
+            shutil.copyfile(source if source is not None else binary, target)
+            target.chmod(0o700 if executable else 0o600)
+            inventory[relative.as_posix()] = digest(target)
+        write_json(output_dir / PACKAGE_RECORD,
+                   {"schema": PACKAGE_SCHEMA, "distribution": "private-local",
+                    "build": receipt, "files": inventory})
+        verify_package(recipe_dir, cfg, identity, output_dir)
+    except (Exception, KeyboardInterrupt):
+        shutil.rmtree(output_dir)
+        raise
+    print("Verified private Ports package. Do not upload/share:", output_dir)
 
 
 def main():
@@ -322,6 +489,11 @@ def main():
     x.add_argument("game")
     x.add_argument("work", type=Path)
     x.add_argument("output", type=Path)
+    v = sub.add_parser("verify", help="verify a pristine staged BananaOS package")
+    v.add_argument("game")
+    v.add_argument("package", type=Path)
+    v.add_argument("--sdk", type=Path, help="also verify the recorded SDK and library closure")
+    v.add_argument("--work", type=Path, help="also verify against the private build receipt and ELF")
     args = ap.parse_args()
     try:
         recipe, cfg, identity = manifest(args.game)
@@ -334,6 +506,11 @@ def main():
                       args.sdk.resolve() if args.sdk else None, args.compiler, args.headers)
         elif args.command == "stage":
             stage(recipe, cfg, identity, args.work.resolve(), args.output.resolve())
+        elif args.command == "verify":
+            verify_package(recipe, cfg, identity, args.package.absolute(),
+                           args.sdk.resolve() if args.sdk else None,
+                           args.work.resolve() if args.work else None)
+            print("Pristine BananaOS package verified. No target execution attempted.")
         else:
             if args.jobs < 1:
                 raise ValueError("--jobs must be positive")
