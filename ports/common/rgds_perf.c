@@ -18,6 +18,8 @@ static uint64_t draw_sum, pace_sum, blit_sum, swap_sum, max_interval;
 static uint64_t intervals[SAMPLE_MAX];
 static unsigned frames, count, ticks;
 static int level_id = -1, area_id = -1, audio_frames = -1;
+static RgdsFast3DStats fast3d;
+static uint64_t render_calls,gpu_retry_after;
 
 struct gpu_sample {
     uint64_t client, fragment, tiler;
@@ -83,10 +85,14 @@ static struct gpu_sample sample_gpu(void)
     return current;
 }
 
-static void gpu_metric(char out[64], double elapsed, RgdsPerfSnapshot *sample)
+static void gpu_metric(char out[64], double elapsed,uint64_t now,RgdsPerfSnapshot *sample)
 {
-    const struct gpu_sample next = sample_gpu();
     snprintf(out, 64, "gpu=N/D");
+    /* A normal HUD with no exposed Panfrost counters need not walk /proc
+     * once per second. Trace mode keeps the original full sampling cadence. */
+    if(!trace&&!gpu_previous.valid&&now<gpu_retry_after)return;
+    const struct gpu_sample next = sample_gpu();
+    if(!next.valid&&!trace)gpu_retry_after=now+5*frequency;
     if (next.valid && gpu_previous.valid && next.client == gpu_previous.client &&
         next.fragment >= gpu_previous.fragment && next.tiler >= gpu_previous.tiler) {
         const double fragment = (next.fragment - gpu_previous.fragment) / (elapsed * 1.0e7);
@@ -115,12 +121,14 @@ void rgds_perf_reset_window(void)
 {
     snapshot=(RgdsPerfSnapshot){.serial=++serial,.cpu_pct_one_core=-1,.rss_mib=-1,.audio_frames=-1};
     frames = count = ticks = 0;
+    fast3d=(RgdsFast3DStats){0};render_calls=0;
     audio_frames=-1;
     draw_sum = pace_sum = blit_sum = swap_sum = max_interval = last_frame = 0;
     if(!enabled)return;
     wall_start = SDL_GetPerformanceCounter();
     cpu_start = process_ns();
     gpu_previous = sample_gpu();
+    gpu_retry_after=gpu_previous.valid?0:wall_start+5*frequency;
 }
 
 void rgds_perf_init(void)
@@ -133,12 +141,23 @@ void rgds_perf_init(void)
     if(trace)fputs("[rgds-perf] completed SDL swaps and owner ticks, not panel flips or unique frames\n",stderr);
 }
 
-void rgds_perf_set_hud(bool on)
+bool rgds_perf_set_hud(bool on)
 {
-    if(hud==on)return;
+    if(hud==on)return false;
     hud=on;
     enabled=frequency&&(trace||hud);
     rgds_perf_reset_window();
+    return true;
+}
+bool rgds_perf_trace_active(void){return enabled&&trace;}
+void rgds_perf_fast3d_frame(const RgdsFast3DStats *s)
+{
+    if(!rgds_perf_trace_active()||!s)return;
+    ++render_calls;
+    fast3d.batches+=s->batches;fast3d.triangles+=s->triangles;
+    fast3d.vertex_bytes+=s->vertex_bytes;fast3d.texture_hits+=s->texture_hits;
+    fast3d.texture_misses+=s->texture_misses;fast3d.texture_reuses+=s->texture_reuses;
+    fast3d.texture_evictions+=s->texture_evictions;
 }
 void rgds_perf_tick(void){if(enabled)++ticks;}
 const RgdsPerfSnapshot *rgds_perf_snapshot(void){return &snapshot;}
@@ -165,7 +184,7 @@ void rgds_perf_scene(int level, int area)
         return;
     level_id = level;
     area_id = area;
-    fprintf(stderr, "[rgds-perf] scene level=%d area=%d\n", level, area);
+    if(trace)fprintf(stderr, "[rgds-perf] scene level=%d area=%d\n", level, area);
 }
 
 void rgds_perf_audio(int n)
@@ -216,14 +235,20 @@ void rgds_perf_present(uint64_t start, uint64_t drawn,
     qsort(intervals,count,sizeof intervals[0],compare);
     sample.p95_ms=count?intervals[(count*95+99)/100-1]*scale:-1;
     char gpu[64];
-    gpu_metric(gpu,elapsed,&sample);
+    gpu_metric(gpu,elapsed,done,&sample);
     snapshot=sample;
-    fprintf(stderr, "[rgds-perf] level=%d area=%d swaps=%u swap_fps=%.2f ticks=%u tick_hz=%.2f interval_p95_ms=%.2f "
+    if(trace)fprintf(stderr, "[rgds-perf] level=%d area=%d swaps=%u swap_fps=%.2f ticks=%u tick_hz=%.2f interval_p95_ms=%.2f "
         "interval_max_ms=%.2f fast3d_submit_ms=%.2f pace_ms=%.2f present_setup_ms=%.2f "
-        "swap_ms=%.2f cpu_pct_one_core=%.1f rss_mib=%.1f pcm_frames=%d %s\n",
+        "swap_ms=%.2f cpu_pct_one_core=%.1f rss_mib=%.1f pcm_frames=%d "
+        "render_calls=%" PRIu64 " draw_batches=%" PRIu64 " triangles=%" PRIu64
+        " vertex_bytes=%" PRIu64 " texture_hits=%" PRIu64 " texture_misses=%" PRIu64
+        " texture_reuses=%" PRIu64 " texture_evictions=%" PRIu64 " %s\n",
         level_id,area_id,frames,sample.swap_fps,ticks,sample.tick_hz,sample.p95_ms,sample.max_ms,
-        sample.work_ms,sample.pace_ms,sample.setup_ms,sample.swap_ms,cpu,sample.rss_mib,audio_frames,gpu);
+        sample.work_ms,sample.pace_ms,sample.setup_ms,sample.swap_ms,cpu,sample.rss_mib,audio_frames,
+        render_calls,fast3d.batches,fast3d.triangles,fast3d.vertex_bytes,fast3d.texture_hits,
+        fast3d.texture_misses,fast3d.texture_reuses,fast3d.texture_evictions,gpu);
     frames = count = ticks = 0;
+    fast3d=(RgdsFast3DStats){0};render_calls=0;
     draw_sum = pace_sum = blit_sum = swap_sum = max_interval = 0;
     wall_start = done;
     cpu_start = cpu_now;

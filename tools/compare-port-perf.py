@@ -11,6 +11,8 @@ MATCH = ("port", "level", "area", "firmware", "resolution", "present_fps", "sequ
 TIMES = ("interval_p95_ms", "interval_max_ms", "fast3d_submit_ms", "pace_ms",
          "present_setup_ms", "swap_ms")
 GPU = ("gpu_fragment_pct", "gpu_vertex_tiler_pct")
+FAST3D = ("draw_batches", "triangles", "vertex_bytes", "texture_hits", "texture_misses",
+          "texture_reuses", "texture_evictions")
 
 def load(path):
     m = json.loads(path.read_text())
@@ -61,6 +63,20 @@ def load(path):
                             raise ValueError(f"invalid {k} at line {number}")
                 elif any(k in v for k in GPU):
                     raise ValueError(f"ambiguous GPU data at line {number}")
+                if "tick_hz" in v:
+                    row["tick_hz"] = float(v["tick_hz"])
+                    if not math.isfinite(row["tick_hz"]) or row["tick_hz"] < 0:
+                        raise ValueError(f"invalid tick_hz at line {number}")
+                if "render_calls" in v:
+                    render_calls = int(v["render_calls"])
+                    if render_calls < 0:
+                        raise ValueError(f"invalid render_calls at line {number}")
+                    for k in FAST3D:
+                        count = int(v[k])
+                        if count < 0:
+                            raise ValueError(f"invalid {k} at line {number}")
+                        if render_calls:
+                            row[k + "_per_render"] = count / render_calls
                 rows.append(row)
             except KeyError as e:
                 raise ValueError(f"missing {e.args[0]} at line {number}") from e
@@ -77,6 +93,9 @@ def describe(m, rows):
         medians["cpu_pct_one_core"] = statistics.median(r["cpu_pct_one_core"] for r in rows)
     if all(all(k in r for k in GPU) for r in rows):
         for k in GPU:
+            medians[k] = statistics.median(r[k] for r in rows)
+    for k in ("tick_hz", *(k + "_per_render" for k in FAST3D)):
+        if all(k in r for r in rows):
             medians[k] = statistics.median(r[k] for r in rows)
     return {"build": m["build"], "windows": len(rows), "window_medians": medians,
             "worst_completed_swap_interval_ms": max(r["interval_max_ms"] for r in rows)}

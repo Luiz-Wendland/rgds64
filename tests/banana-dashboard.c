@@ -6,9 +6,12 @@
 static uint32_t pixels[320*240];
 static unsigned height;
 static void fill(void *ctx,int x,int y,int w,int h,unsigned rgb){
-    (void)ctx;
+    const int *band=ctx;
     assert(x>=0&&y>=0&&w>0&&h>0&&x+w<=320&&y+h<=(int)height);
-    for(int yy=y;yy<y+h;yy++)for(int xx=x;xx<x+w;xx++)pixels[yy*320+xx]=rgb;
+    for(int yy=y;yy<y+h;yy++){
+        if(band&&(yy<band[0]||yy>=band[1]))continue;
+        for(int xx=x;xx<x+w;xx++)pixels[yy*320+xx]=rgb;
+    }
 }
 int main(void){
     const char *rows[]={"BOB-OMB BATTLEFIELD","ACT 1 / STARS 2/7","COINS 17 LIVES 4","POWER 8/8 TOTAL 9","SPEED 1X"};
@@ -24,6 +27,20 @@ int main(void){
         if(!full)for(unsigned i=320*120;i<320*240;i++)assert(!pixels[i]);
     }
     height=240;
+    static uint32_t partial[320*240];
+    rgds_menu_dashboard(fill,NULL,1,1,rows,5,metrics,6,history,48,16.7f);
+    rows[2]="COINS 18 LIVES 4";
+    int game[2]={0,108};
+    rgds_menu_dashboard(fill,game,1,1,rows,5,metrics,6,history,48,16.7f);
+    memcpy(partial,pixels,sizeof partial);
+    rgds_menu_dashboard(fill,NULL,1,1,rows,5,metrics,6,history,48,16.7f);
+    assert(!memcmp(partial,pixels,sizeof partial));
+    metrics[1]="P95 17.1 MAX 33.0 MS";history[47]=33;
+    int perf[2]={108,225};
+    rgds_menu_dashboard(fill,perf,1,1,rows,5,metrics,6,history,48,16.7f);
+    memcpy(partial,pixels,sizeof partial);
+    rgds_menu_dashboard(fill,NULL,1,1,rows,5,metrics,6,history,48,16.7f);
+    assert(!memcmp(partial,pixels,sizeof partial));
     rgds_menu_dashboard(fill,NULL,1,1,rows,5,NULL,0,NULL,0,0);
     puts("Dashboard: bounds, frame-budget colors, compact and companion modes passed");
 }

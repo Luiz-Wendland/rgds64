@@ -11,7 +11,8 @@ int main(void){
     SDL_setenv("RGDS_PERF","0",1);
     rgds_perf_init();
     assert(!rgds_perf_now());
-    rgds_perf_set_hud(true);
+    assert(rgds_perf_set_hud(true));
+    assert(!rgds_perf_set_hud(true)&&!rgds_perf_trace_active());
     assert(rgds_perf_now()==100&&!rgds_perf_snapshot()->valid);
     for(unsigned i=0;i<60;i++){
         if(i%2==0)rgds_perf_tick();

@@ -37,6 +37,12 @@ with tempfile.TemporaryDirectory() as tmp:
     assert r["baseline"]["window_medians"]["gpu_fragment_pct"] == 16
     assert abs(r["candidate_minus_baseline"]["cpu_pct_one_core"] + 10) < 1e-9
     assert "gpu_fragment_pct" not in r["candidate_minus_baseline"]
+    detailed = missing.replace("gpu=N/D", "tick_hz=30.0 render_calls=60 draw_batches=120 triangles=600 vertex_bytes=48000 texture_hits=60 texture_misses=6 texture_reuses=30 texture_evictions=0 gpu=N/D")
+    write("new", detailed)
+    r = test()
+    assert r["candidate"]["window_medians"]["draw_batches_per_render"] == 2
+    assert r["candidate"]["window_medians"]["vertex_bytes_per_render"] == 800
+    assert "draw_batches_per_render" not in r["candidate_minus_baseline"]
     write("new", missing, resolution="640x480")
     test("mismatched condition")
     write("new", scene + missing)

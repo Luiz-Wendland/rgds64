@@ -12,7 +12,13 @@ typedef struct {
     int audio_frames;
     float history_ms[RGDS_PERF_HISTORY];
 } RgdsPerfSnapshot;
-void rgds_perf_set_hud(bool on);
+typedef struct {
+    uint64_t batches,triangles,vertex_bytes,texture_hits,texture_misses,
+             texture_reuses,texture_evictions;
+} RgdsFast3DStats;
+bool rgds_perf_set_hud(bool on);
+bool rgds_perf_trace_active(void);
+void rgds_perf_fast3d_frame(const RgdsFast3DStats *stats);
 void rgds_perf_tick(void);
 const RgdsPerfSnapshot *rgds_perf_snapshot(void);
 void rgds_perf_hud_text(char out[RGDS_PERF_HUD_LINES][RGDS_PERF_HUD_COLS],

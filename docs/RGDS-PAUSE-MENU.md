@@ -354,7 +354,7 @@ test CRT, fast-forward and rumble.
 ### Measured performance dashboard
 
 Performance HUD works without RGDS_PERF=1; either option enables the same
-one-second collector and run.log samples. The display separates completed
+one-second collector; only RGDS_PERF=1 writes continuous benchmark logs. The display separates completed
 SDL swaps from completed game-loop iterations, with the selected targets
 (30/30, 60/30 interpolated, or 60/60 fast-forward). These are not physical
 panel flips or unique rendered poses. P95 and maximum use swap intervals;
@@ -480,3 +480,15 @@ redraw the full visible surface. RGDS_SM64_SKIP_COVERED_CLEAR=1 is an A/B
 experiment only: skip clear when ordinary blits provably cover the entire
 output. Integer borders, missing lower plane, effects and fallback menus
 retain the clear. Default keeps the tile driver's fast-clear path.
+
+### Measurement overhead and A/B counters
+
+HUD-only sampling avoids continuous SD-card benchmark writes and backs off
+unavailable DRM counters for five seconds. Explicit RGDS_PERF=1 keeps full
+one-second logs, now including render calls, submitted batches, triangles,
+vertex bytes, cache hits/misses/reuses/evictions. Collect these renderer
+counters only in trace mode; no additional timestamp per batch. The paired
+comparison tool reports counters normalized per render and tick rate, with
+unknown values omitted. Partial dashboard redraws are checked against a
+complete redraw for pixel equality. Trace and HUD settings must match in
+both A/B runs, along with scene, rate, resolution and firmware.

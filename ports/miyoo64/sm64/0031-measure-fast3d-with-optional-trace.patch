@@ -1,0 +1,69 @@
+--- a/super-mario-64/port/src/pc/gfx/gfx_pc.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_pc.c
+@@ -22,3 +22,6 @@
+ #ifdef RGDS_BANANAOS
+ #include "rgds_texture_index.h"
++#include "rgds_perf.h"
++static bool profile_fast3d;
++static RgdsFast3DStats fast3d_stats;
+ #endif
+@@ -185,3 +188,10 @@
+ static void gfx_flush(void) {
+     if (buf_vbo_len > 0) {
++#ifdef RGDS_BANANAOS
++        if(profile_fast3d){
++            fast3d_stats.batches++;
++            fast3d_stats.triangles+=buf_vbo_num_tris;
++            fast3d_stats.vertex_bytes+=buf_vbo_len*sizeof(float);
++        }
++#endif
+         gfx_rapi->draw_triangles(buf_vbo, buf_vbo_len, buf_vbo_num_tris);
+@@ -280,4 +290,12 @@
+     int protect=other?(int)(other-native_textures):-1;
+     bool hit;
++    const bool full=texture_index.used==RGDS_TEXTURE_SLOTS;
+     unsigned slot=rgds_texture_get(&texture_index,native_texture_key(tile,fmt,siz),protect,&hit);
++    if(profile_fast3d){
++        if(hit)fast3d_stats.texture_hits++;
++        else{
++            fast3d_stats.texture_misses++;
++            if(full)fast3d_stats.texture_evictions++;
++        }
++    }
+     struct TextureHashmapNode *entry=&native_textures[slot];
+@@ -530,4 +548,7 @@
+     /* Redundant LOAD/TILE commands need not break a compatible batch. */
+-    if(native_texture_same(tile,native_texture_key(tile,fmt,siz)))return;
++    if(native_texture_same(tile,native_texture_key(tile,fmt,siz))){
++        if(profile_fast3d)fast3d_stats.texture_reuses++;
++        return;
++    }
+     gfx_flush();
+ #endif
+@@ -1730,2 +1751,6 @@
+ void gfx_run(Gfx *commands) {
++#ifdef RGDS_BANANAOS
++    profile_fast3d=rgds_perf_trace_active();
++    if(profile_fast3d)fast3d_stats=(RgdsFast3DStats){0};
++#endif
+     gfx_sp_reset();
+@@ -1746,3 +1771,9 @@
+     gfx_run_dl(commands);
+     gfx_flush();
++#ifdef RGDS_BANANAOS
++    if(profile_fast3d){
++        rgds_perf_fast3d_frame(&fast3d_stats);
++        profile_fast3d=false;
++    }
++#endif
+     gfx_rapi->end_frame();
+--- a/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
+@@ -115,5 +115,5 @@
+ static void banana_timing_reset(void) {
+     present_clock = (RgdsPresentClock){0};
+-    rgds_perf_set_hud(banana_menu.hud);
+-    rgds_perf_reset_window();
++    if(!rgds_perf_set_hud(banana_menu.hud))
++        rgds_perf_reset_window();
+ }
