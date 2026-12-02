@@ -37,7 +37,8 @@ struct rg64 {
     EGLDisplay display;
     EGLContext context;
     EGLSurface surface;
-    int owns_egl,display_initialized;
+    int owns_egl,display_initialized,borrowed_claimed;
+    struct rg64 *borrowed_next;
     GLuint program, material_vertex_shader, helper_vertex_shader, vao, vbo, white, black;
     GLuint present_program,present_sampler[2],present_vao;
     int present_mode,sampled_depth;
@@ -90,6 +91,36 @@ struct rg64 {
  * renderer. Standalone create owns the default display exclusively;
  * applications with multiple contexts must use attach_current instead. */
 static atomic_int standalone_display;
+/* This registry protects ownership, not any GL object or draw state.
+ * No lock is held across EGL/GL calls and no lock is taken on the hot path. */
+static atomic_flag claim_lock=ATOMIC_FLAG_INIT;
+static rg64 *borrowed_renderers;
+static void lock_claims(void){while(atomic_flag_test_and_set_explicit(&claim_lock,memory_order_acquire)){}}
+static void unlock_claims(void){atomic_flag_clear_explicit(&claim_lock,memory_order_release);}
+static int claim_standalone(void){
+    lock_claims();
+    int ok=!borrowed_renderers&&!atomic_load(&standalone_display);
+    if(ok)atomic_store(&standalone_display,1);
+    unlock_claims();return ok;
+}
+static int claim_borrowed(rg64 *r){
+    lock_claims();
+    int ok=!atomic_load(&standalone_display);
+    for(rg64 *p=borrowed_renderers;p&&ok;p=p->borrowed_next)
+        if(p->display==r->display&&p->context==r->context)ok=0;
+    if(ok){r->borrowed_next=borrowed_renderers;borrowed_renderers=r;r->borrowed_claimed=1;}
+    unlock_claims();return ok;
+}
+static void release_claim(rg64 *r){
+    lock_claims();
+    if(r->owns_egl)atomic_store(&standalone_display,0);
+    if(r->borrowed_claimed){
+        rg64 **p=&borrowed_renderers;
+        while(*p&&*p!=r)p=&(*p)->borrowed_next;
+        if(*p)*p=r->borrowed_next;
+    }
+    unlock_claims();
+}
 static int flush_pending(rg64 *r, int reason);
 static int tile_equal(const rg64_tile *a,const rg64_tile *b);
 static Image *find_image(Image *p,uint32_t id);
@@ -361,9 +392,8 @@ rg64 *rg64_create(int w,int h,char *out,size_t n) {
     }
     rg64 *r=allocate_renderer(w,h,out,n);
     if(!r)return NULL;
-    int expected=0;
-    if(!atomic_compare_exchange_strong(&standalone_display,&expected,1)){
-        err(out,n,"standalone EGL display already owned");free(r);return NULL;
+    if(!claim_standalone()){
+        err(out,n,"standalone renderer conflicts with an existing EGL owner");free(r);return NULL;
     }
     r->owns_egl=1;
     r->display=eglGetDisplay(EGL_DEFAULT_DISPLAY);
@@ -406,11 +436,16 @@ rg64 *rg64_attach_current(int w,int h,char *out,size_t n){
     }
     glGetIntegerv(GL_MAJOR_VERSION,&major);
     if(major<3){err(out,n,"GLES3 required");free(r);return NULL;}
+    if(!claim_borrowed(r)){
+        err(out,n,"EGL context already claimed or standalone renderer active");free(r);return NULL;
+    }
     /* Fresh dedicated context required; establish tracked binding/state
        defaults and remove platform setup state before renderer initialization. */
     glBindFramebuffer(GL_FRAMEBUFFER,0);
-    glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,0);
-    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,0);
+    for(unsigned unit=0;unit<sizeof r->bound_textures/sizeof r->bound_textures[0];++unit){
+        glActiveTexture(GL_TEXTURE0+unit);glBindTexture(GL_TEXTURE_2D,0);glBindSampler(unit,0);
+    }
+    glActiveTexture(GL_TEXTURE0);
     glDisable(GL_SCISSOR_TEST);glDisable(GL_DITHER);glDisable(GL_CULL_FACE);
     glDisable(GL_STENCIL_TEST);glDisable(GL_RASTERIZER_DISCARD);
     glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glDepthRangef(0.f,1.f);
@@ -499,6 +534,8 @@ void rg64_destroy(rg64 *r) {
             if(r->helper_vertex_shader)glDeleteShader(r->helper_vertex_shader);
             if(r->owns_egl)eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
         }
+        if(!r->owns_egl&&!r->context_lost&&!context_current(r)&&r->borrowed_claimed)
+            fprintf(stderr,"RGDS64 destroy: borrowed context not current; EGL owner must destroy it to reclaim GL objects\n");
         if(r->owns_egl&&r->display_initialized){
             if(r->context!=EGL_NO_CONTEXT&&eglGetCurrentContext()==r->context)
                 eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
@@ -507,7 +544,7 @@ void rg64_destroy(rg64 *r) {
             eglTerminate(r->display);
         }
     }
-    if(r->owns_egl)atomic_store(&standalone_display,0);
+    release_claim(r);
     free_images(r->colors,0,0);free_images(r->depths,1,0);free_images(r->textures,0,0);
     if(r->shader_metrics){
         fprintf(stderr,"[rg64-renderer-metrics] vertex_compiles=%llu fragment_compiles=%llu program_links=%llu compile_failures=%llu link_failures=%llu vertex_ns=%llu fragment_ns=%llu link_ns=%llu cache_hits=%llu cache_misses=%llu evictions=%llu depth_blits=%llu depth_readbacks=%llu depth_samples=%llu depth_blit_ns=%llu depth_readback_ns=%llu receiver_dz_blits=%llu receiver_dz_blit_ns=%llu direct_decal_batches=%llu direct_decal_attach_ns=%llu decal_snapshot_bytes=%llu\n",
@@ -585,6 +622,7 @@ int rg64_scissor(rg64 *r,int x,int y,int w,int h){
        w>r->width-x||h>r->height-y)return 0;
     const int box[4]={x,y,w,h};
     if(r->texture_batch_safe&&r->scissor_enabled&&!memcmp(box,r->scissor_box,sizeof box)){
+        if(!context_current(r)||(!r->active_color&&!drawable_current(r)))return 0;
         if(r->shader_metrics)r->scissor_noops++;
         return 1;
     }
@@ -655,7 +693,7 @@ int rg64_texture_upload(rg64 *r,uint32_t id,int w,int h,const void *rgba){
 int rg64_texture_sampling(rg64 *r,uint32_t id,int linear,unsigned wrap_s,unsigned wrap_t){
     Image *im=r?find_image(r->textures,id):NULL;
     if(!im||r->failed||(linear!=0&&linear!=1)||wrap_s>RG64_WRAP_MIRROR||wrap_t>RG64_WRAP_MIRROR)return 0;
-    if(im->linear==linear&&im->wrap_s==wrap_s&&im->wrap_t==wrap_t)return 1;
+    if(im->linear==linear&&im->wrap_s==wrap_s&&im->wrap_t==wrap_t)return context_current(r);
     if(!texture_barrier(r,id))return 0;
     const GLint wrap[]={GL_CLAMP_TO_EDGE,GL_REPEAT,GL_MIRRORED_REPEAT};
     bind_texture(r,0,id);
@@ -788,11 +826,14 @@ int rg64_bind_target(rg64 *r,uint32_t color,uint32_t depth){
 }
 static int delete_image(rg64 *r,uint32_t id,int depth){
     if(!r||!id||id==(depth?r->active_depth:r->active_color)||!rg64_flush(r))return 0;
-    if(depth&&id==r->decal_source)r->decal_source=0;
     Image **p=depth?&r->depths:&r->colors;
     while(*p&&(*p)->id!=id)p=&(*p)->next;
     if(!*p)return 0;
     Image *gone=*p;*p=gone->next;
+    if(depth){
+        if(id==r->decal_source)r->decal_source=0;
+        if(id==r->decal_scratch){r->decal_scratch=0;r->decal_source=0;}
+    }else if(id==r->blend_scratch)r->blend_scratch=0;
     if(depth&&!r->sampled_depth)glDeleteRenderbuffers(1,&gone->id);
     else delete_texture(r,gone->id);
     if(gone->receiver_dz)delete_texture(r,gone->receiver_dz);
@@ -817,7 +858,8 @@ int rg64_copy_color(rg64 *r,uint32_t dst,uint32_t src){
     glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);
     glBindFramebuffer(GL_FRAMEBUFFER,r->active_color?r->target_fbo:0);
     if(r->scissor_enabled)glEnable(GL_SCISSOR_TEST);
-    ok=ok&&renderer_error(r)==GL_NO_ERROR;
+    int valid=gl_ok(r,"color copy");
+    ok=ok&&valid;
     if(ok)r->stats.color_copies++;
     return ok;
 }
@@ -866,7 +908,8 @@ int rg64_copy_depth(rg64 *r,uint32_t dst,uint32_t src){
     glBindFramebuffer(GL_FRAMEBUFFER,r->active_color?r->target_fbo:0);
     if(r->scissor_enabled)glEnable(GL_SCISSOR_TEST);
     if(dst==r->decal_source||dst==r->decal_scratch)r->decal_source=0;
-    return ok&&gl_ok(r,"scratch depth copy");
+    int valid=gl_ok(r,"depth copy");
+    return ok&&valid;
 }
 static int init_present(rg64 *r){
     if(r->present_program)return 1;
@@ -1142,6 +1185,11 @@ static int valid_draw(const rg64 *r,const rg64_state *s,const rg64_material *m,c
 }
 static int draw_one(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count,int resident_decal,int memory_blend){
     if(!valid_draw(r,s,m,v,count))return 0;
+    /* Only resolve ownership at an actual draw boundary, not each
+     * submitted triangle. Color and texture IDs share a GL namespace;
+     * sampled depth and hidden metadata are not public color sources. */
+    if((s->texture&&!find_image(r->textures,s->texture)&&!find_image(r->colors,s->texture))||
+       (m&&m->texture1&&!find_image(r->textures,m->texture1)&&!find_image(r->colors,m->texture1)))return 0;
     size_t bytes=count*sizeof *v;
     int direct=r->decal_direct&&resident_decal;
     /* The direct path is strictly read-only, with a real sampled depth

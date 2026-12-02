@@ -54,6 +54,10 @@ static int borrowed_context(void){
     rg64 *conflict=rg64_create(8,8,err,sizeof err);
     if(conflict){rg64_destroy(conflict);CHECK(0);}
     CHECK(eglGetCurrentContext()==context);
+    rg64 *duplicate=rg64_attach_current(8,8,err,sizeof err);
+    if(duplicate){rg64_destroy(duplicate);CHECK(0);}
+    /* The duplicate attempt cannot modify the original GL state. */
+    CHECK(eglGetCurrentContext()==context&&glGetError()==GL_NO_ERROR);
     uint32_t color=rg64_color_create(r,4,4);CHECK(color);
     const uint8_t red[4]={255,0,0,255},black[4]={0,0,0,255};
     const float clear[4]={1,0,0,1};

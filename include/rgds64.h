@@ -62,6 +62,8 @@ rg64 *rg64_create(int width, int height, char *error, size_t error_size);
 /* Attach to a caller-owned, fresh GLES3 EGL context and drawable. RGDS64
  * requires exclusive GL state ownership until destroy; caller owns swap,
  * window, current-context lifetime and EGL teardown. Destroy while current.
+ * Duplicate attachment to the same EGL context is rejected. A standalone
+ * instance may not coexist with a borrowed renderer in this library.
  * A non-EGL/GLX context is unsupported. */
 rg64 *rg64_attach_current(int width,int height,char *error,size_t error_size);
 /* Update a borrowed drawable size and refresh a replaced EGL draw/read

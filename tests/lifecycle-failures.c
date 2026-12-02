@@ -64,6 +64,10 @@ int main(void){
     const rg64_vertex v[3]={{{-1,-1,0,1},{0,0},{255,255,255,255}},
         {{3,-1,0,1},{0,0},{255,255,255,255}},{{-1,3,0,1},{0,0},{255,255,255,255}}};
     const rg64_state state={.texture=tex};
+    rg64_state invalid=state;invalid.texture=d;
+    CHECK(!rg64_draw(r,&invalid,v,3)&&glGetError()==GL_NO_ERROR);
+    invalid.texture=0x7fffffffu;
+    CHECK(!rg64_draw(r,&invalid,v,3)&&glGetError()==GL_NO_ERROR);
     rg64_material m={.cycles=1,.combine_w0=(15u<<5)|31u,
         .combine_w1=(15u<<24)|(7u<<21)|(7u<<18)|(3u<<6)|(7u<<3)|3u,
         .primitive={255,0,0,255}};
