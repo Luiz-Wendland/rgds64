@@ -71,6 +71,8 @@ static void set_test_material(uint32_t shadow_mode,int textured){
 int main(int argc,char **argv){
     int legacy=argc==2&&!strcmp(argv[1],"--legacy"),rc=1,started=0;
     const int tilecache=argc==2&&!strcmp(argv[1],"--tile-cache");
+    const int texture_reuse=argc==2&&!strcmp(argv[1],"--texture-reuse");
+    const int texture_cache=texture_reuse||(argc==2&&!strcmp(argv[1],"--texture-cache"));
     const int next=argc==2&&(!strcmp(argv[1],"--next-shadow")||!strcmp(argv[1],"--next-path"));
     const int textured=argc==2&&(!strcmp(argv[1],"--resident-path")||!strcmp(argv[1],"--next-path"));
     const int sloped=textured||(argc==2&&!strcmp(argv[1],"--resident-slope"));
@@ -99,6 +101,36 @@ int main(int argc,char **argv){
     v[0].sx=0;v[0].sy=0;v[1].sx=320;v[1].sy=0;
     v[2].sx=320;v[2].sy=240;v[3].sx=0;v[3].sy=240;
     for(unsigned i=0;i<4;i++){v[i].sz=.5f;v[i].w=1;v[i].r=v[i].a=255;}
+    if(texture_cache){
+        memset(fb,0,320*240*2);
+        select_fb(FB);
+        gx.geom=0;gx.omL=0;gx.omH=0;
+        gx.combW0=(15u<<5)|31u;
+        gx.combW1=(15u<<24)|(7u<<21)|(7u<<18)|(1u<<6)|(7u<<3)|1u;
+        gx.texTile=0;gx.tile[0]=(GxTile){.cms=2,.cmt=2};
+        uint32_t texel=0xff0000ffu;
+        GxTex tex={.w=1,.h=1,.clipw=1,.cliph=1,.px=&texel};
+        CHECK(rg64_profile_begin(r)&&oot_gpu_live_begin_task());
+        /* The bounded donor cache has 128 slots. Fill it, force one
+         * same-size eviction, and submit the last key again (cache hit). */
+        for(unsigned i=0;i<130;i++){
+            unsigned k=i<129?i:128;
+            tex.key=(uint64_t)k+1;
+            texel=k&1?0xffff0000u:0xff0000ffu;
+            gx.texDirty=0;gx.rtex[0]=&tex;gx.rtex[1]=NULL;
+            draw_quad(v);
+        }
+        CHECK(oot_gpu_live_end_task());
+        rg64_profile profile;
+        CHECK(rg64_get_profile(r,&profile));
+        CHECK(profile.texture_creates==(texture_reuse?128u:129u)&&profile.texture_bytes==129u*4u);
+        uint32_t addresses[16];unsigned count=0;
+        CHECK(oot_gpu_live_sync(FB,320*240*2,addresses,16,&count)&&count==1);
+        CHECK(get16(fb+pixel(160,120))==0xf801u);
+        fprintf(stderr,"texture LRU creates=%llu bytes=%llu\n",
+            (unsigned long long)profile.texture_creates,(unsigned long long)profile.texture_bytes);
+        rc=0;goto done;
+    }
     if(tilecache){
         memset(fb,0,320*240*2);
         for(unsigned i=0;i<320u*240u;i++)set16(z+2*i,0xfffcu);
