@@ -74,7 +74,8 @@ static double gpu_engines(RgdsGpuMetrics *h,uint64_t now,int profile_active){
         bits=rgds_gpu_fdinfo(f,&id,ns);fclose(f);
         if(!bits||nseen==64)continue;
         int dup=0;for(unsigned i=0;i<nseen;i++)if(seen[i]==id)dup=1;
-        if(dup)continue;seen[nseen++]=id;valid|=bits;
+        if(dup)continue;
+        seen[nseen++]=id;valid|=bits;
         for(unsigned i=0;i<4;i++)if(bits&(1u<<i))sums[i]+=ns[i];
     }
     closedir(d);double busiest=-1;

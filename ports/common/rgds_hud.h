@@ -1,5 +1,5 @@
-#ifndef RGDS_HUD_H
-#define RGDS_HUD_H
+#ifndef RGDS_HUD_INCLUDED
+#define RGDS_HUD_INCLUDED
 #include "rgds_telemetry.h"
 #include "rgds_menu_draw.h"
 enum { RGDS_HUD_W=256,RGDS_HUD_H=192 };
