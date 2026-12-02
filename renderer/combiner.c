@@ -246,26 +246,51 @@ static void sample_source(Source *s,unsigned mask,unsigned modes,unsigned i){
          i,i,i,i,i,mode==2?"true":"false");
 }
 int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes,int resident_decal,char *out,size_t n){
-    if(!c||!out||!n||(cycles!=1&&cycles!=2))return 0;
+    if(!c||!out||!n||(cycles!=1&&cycles!=2)||resident_decal<0||resident_decal>RG64_DEPTH_RECEIVER_WRITE)return 0;
     Source s={out,n,1};
     unsigned mask=rg64_combiner_textures(c,cycles);
     emit(&s,"#version 300 es\nprecision highp float;precision highp int;\n"
-         "in vec2 t;in vec4 shade;uniform highp int affine_shade;out vec4 frag;\n"
-         "uniform highp sampler2D tex0;uniform highp sampler2D tex1;\n"
+         "in vec2 t;in vec4 shade;uniform highp int affine_shade;\n");
+    emit(&s,resident_decal==RG64_DEPTH_RECEIVER_WRITE?"layout(location=0) out vec4 frag;\n":"out vec4 frag;\n");
+    emit(&s,"uniform highp sampler2D tex0;uniform highp sampler2D tex1;\n"
          "uniform vec4 transform0,transform1;uniform ivec4 cm0,cm1;uniform ivec2 clipwh0,clipwh1;\n"
          "uniform ivec4 prim,envc;uniform int lod,plod,alpha_ref,alpha_mode,coverage_alpha,target_height,fog_blend;uniform ivec4 fog_color;uniform int opaque_after_alpha_test;\n"
          "int cc(int a,int b,int c,int d){return clamp((((a-b)*c+128)>>8)+d,0,255);}\n");
-    if(resident_decal)emit(&s,"uniform highp sampler2D resident_z;\n");
+    if(resident_decal==RG64_DEPTH_RESIDENT||resident_decal==RG64_DEPTH_RECEIVER_DECAL)
+        emit(&s,"uniform highp sampler2D resident_z;\n");
+    if(resident_decal==RG64_DEPTH_RECEIVER_DECAL)
+        emit(&s,"uniform highp sampler2D resident_dz;\n" RG64_RECEIVER_DZ_GLSL);
+    if(resident_decal==RG64_DEPTH_RECEIVER_WRITE)
+        emit(&s,"layout(location=1) out vec4 receiver_dz;\n" RG64_RECEIVER_DZ_GLSL);
     if(modes)tile_source(&s);
     emit(&s,"void main(){ivec4 comb=ivec4(0);ivec4 sh=ivec4(floor(clamp(affine_shade!=0?shade*gl_FragCoord.w:shade,0.0,1.0)*255.0+0.5));\n");
     /* Read Z from a distinct immutable depth snapshot, never the active FBO.
        Compute derivatives before discard. Bounded approximation: no N64 DZ
        or hidden coverage; reject far-clear pixels that have no receiver. */
-    if(resident_decal)emit(&s,
+    if(resident_decal==RG64_DEPTH_RESIDENT)emit(&s,
          "float z=gl_FragCoord.z*262143.0;\n"
          "float tol=min(1023.0,16.0+2.0*(abs(dFdx(z))+abs(dFdy(z))));\n"
          "float rz=texelFetch(resident_z,ivec2(gl_FragCoord.xy),0).r*262143.0;\n"
          "if(rz>=262142.5||abs(z-rz)>tol)discard;\n");
+    /* For known receiver metadata, combine independent slope estimates
+       after quantizing the stored Z to the N64's variable precision.
+       Retain the old safety bound and unknown-metadata fallback. */
+    if(resident_decal==RG64_DEPTH_RECEIVER_DECAL)emit(&s,
+         "float z=gl_FragCoord.z*262143.0;\n"
+         "float tol=min(1023.0,16.0+2.0*(abs(dFdx(z))+abs(dFdy(z))));\n"
+         "int incoming=receiver_code(z);ivec2 pixel=ivec2(gl_FragCoord.xy);\n"
+         "float rz=texelFetch(resident_z,pixel,0).r*262143.0;\n"
+         "int rc=int(floor(texelFetch(resident_dz,pixel,0).r*16.0+0.5));\n"
+         "if(rz>=262142.5)discard;\n"
+         "if(rc>0&&rc<=16){int sz=int(floor(rz+0.5));\n"
+         "int exponent=sz>=260096?7:sz>=258048?6:sz>=253952?5:sz>=245760?4:"
+         "sz>=229376?3:sz>=196608?2:sz>=131072?1:0;\n"
+         "int step=1<<max(6-exponent,0);rz=float((sz/step)*step);\n"
+         "int rd=1<<(rc-1);if(exponent<3)rd=rd==32768?32768:max(rd*2,16>>exponent);\n"
+         "tol=float(min(1023,8*max(rd,1<<(incoming-1))));}\n"
+         "if(abs(z-rz)>tol)discard;\n");
+    if(resident_decal==RG64_DEPTH_RECEIVER_WRITE)
+        emit(&s,"int dz_code=receiver_code(gl_FragCoord.z*262143.0);\n");
     sample_source(&s,mask,modes,0);
     sample_source(&s,mask,modes,1);
     if(cycles==2)cycle(&s,&c->cy[0],0,"comb");
@@ -276,6 +301,9 @@ int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes
          "if(result.a<b[4*y+x]*16+8)discard;}\n"
          "if(fog_blend!=0)result.rgb=(fog_color.rgb*sh.a+result.rgb*(255-sh.a))/255;\n"
          "if(opaque_after_alpha_test!=0)result.a=255;\n"
-         "frag=vec4(result)/255.0;}\n");
+         "frag=vec4(result)/255.0;\n");
+    if(resident_decal==RG64_DEPTH_RECEIVER_WRITE)
+        emit(&s,"receiver_dz=vec4(float(dz_code)/16.0,0.0,0.0,1.0);\n");
+    emit(&s,"}\n");
     return s.ok;
 }
