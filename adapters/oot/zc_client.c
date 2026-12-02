@@ -28,7 +28,7 @@ struct rg64_zc {
     uint32_t shared,end,sequence;
     uint64_t static_copied;
     Range maps[MAX_MAPS];unsigned count;
-    int failed;
+    int failed,stopping;
 };
 static int valid(uint32_t addr,uint32_t bytes,uint32_t end){
     return bytes&&addr>=RG64_ZC_BASE&&addr<end&&bytes<=end-addr;
@@ -52,7 +52,7 @@ static int fail(rg64_zc *z,const char *why){
     return 0;
 }
 int rg64_zc_failed(rg64_zc *z){
-    return !z||__atomic_load_n(&z->failed,__ATOMIC_ACQUIRE)||
+    return !z||__atomic_load_n(&z->stopping,__ATOMIC_ACQUIRE)||__atomic_load_n(&z->failed,__ATOMIC_ACQUIRE)||
         __atomic_load_n(&z->control->failed,__ATOMIC_ACQUIRE);
 }
 /* Discover stable mappings above actual guest RAM, excluding the bridge's
@@ -120,10 +120,10 @@ static int request(rg64_zc *z,uint32_t op,uint32_t addr,uint32_t bytes,uint32_t 
     }
     return 1;
 }
-void rg64_zc_close(rg64_zc *z){
-    if(!z)return;
+void rg64_zc_stop(rg64_zc *z){
+    if(!z||__atomic_exchange_n(&z->stopping,1,__ATOMIC_ACQ_REL))return;
     if(z->control&&z->control!=MAP_FAILED)__atomic_store_n(&z->control->stop,1,__ATOMIC_RELEASE);
-    if(z->sock>=0){shutdown(z->sock,SHUT_RDWR);close(z->sock);}
+    if(z->sock>=0)shutdown(z->sock,SHUT_RDWR);
     if(z->child>0){
         pid_t rc=0;int status;const struct timespec delay={0,20000000};
         for(int i=0;i<100;i++){
@@ -136,6 +136,12 @@ void rg64_zc_close(rg64_zc *z){
             kill(z->child,SIGKILL);do{rc=waitpid(z->child,&status,0);}while(rc<0&&errno==EINTR);
         }
     }
+    z->child=0;
+}
+void rg64_zc_close(rg64_zc *z){
+    if(!z)return;
+    rg64_zc_stop(z);
+    if(z->sock>=0)close(z->sock);
     if(z->mirror&&z->mirror!=MAP_FAILED)munmap(z->mirror,RG64_ZC_FILE_BYTES);
     free(z->baseline);pthread_mutex_destroy(&z->lock);free(z);
 }
@@ -151,7 +157,7 @@ rg64_zc *rg64_zc_open(const char *worker,int fd,uint32_t shared,uint32_t end,int
     z->mirror=mmap(NULL,RG64_ZC_FILE_BYTES,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
     if(z->mirror==MAP_FAILED)goto bad;
     /* Reject an alias accidentally allocated over the static guest range. */
-    uintptr_t alias=(uintptr_t)z->mirror;
+    uint64_t alias=(uintptr_t)z->mirror;
     if(alias<end&&alias+RG64_ZC_FILE_BYTES>RG64_ZC_BASE)goto bad;
     z->control=(rg64_zc_control*)(z->mirror+RG64_ZC_SPAN);
     memset(z->control,0,sizeof *z->control);
@@ -183,7 +189,7 @@ bad:
 }
 int rg64_zc_task(rg64_zc *z,uint32_t dl,rg64_zc_reply *r){
     if(!z||!r||dl&7u||!mapped(z,dl,8,0))return fail(z,"invalid display list");
-    pthread_mutex_lock(&z->lock);refresh_static(z);
+    pthread_mutex_lock(&z->lock);if(!rg64_zc_failed(z))refresh_static(z);
     int ok=request(z,RG64_ZC_TASK,dl,0,0,0,r)&&r->count==0;
     if(!ok)fail(z,"task failed");pthread_mutex_unlock(&z->lock);return ok;
 }
@@ -211,7 +217,7 @@ int rg64_zc_sync_color(rg64_zc *z,uint32_t addr,uint32_t bytes){
 }
 int rg64_zc_invalidate(rg64_zc *z,uint32_t addr,uint32_t bytes){
     if(!z||!mapped(z,addr,bytes,1))return fail(z,"invalid CPU write range");
-    pthread_mutex_lock(&z->lock);refresh_static(z);rg64_zc_reply r;
+    pthread_mutex_lock(&z->lock);if(!rg64_zc_failed(z))refresh_static(z);rg64_zc_reply r;
     int ok=request(z,RG64_ZC_INVALIDATE,addr,bytes,0,0,&r);
     pthread_mutex_unlock(&z->lock);return ok;
 }

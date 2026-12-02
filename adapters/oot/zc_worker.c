@@ -205,7 +205,10 @@ int main(int argc,char **argv){
             }
             if(!success&&!r.status)r.status=RG64_ZC_RENDER_FAILED;
         }
-        if(!send_reply(sock,&w,&r)||r.status){fprintf(stderr,"zero-copy worker: failed op=%u seq=%u status=%u\n",q.op,q.sequence,r.status);ok=0;break;}
+        if(!send_reply(sock,&w,&r)||r.status){
+            if(__atomic_load_n(&c->stop,__ATOMIC_ACQUIRE))break;
+            fprintf(stderr,"zero-copy worker: failed op=%u seq=%u status=%u\n",q.op,q.sequence,r.status);ok=0;break;
+        }
     }
 done:
     if(!ok)__atomic_store_n(&c->failed,1,__ATOMIC_RELEASE);

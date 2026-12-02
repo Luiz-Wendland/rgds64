@@ -19,5 +19,8 @@ void rg64_zc_vi(rg64_zc *z,uint32_t address);
 int rg64_zc_present(rg64_zc *z,uint32_t address);
 int rg64_zc_stats(rg64_zc *z,rg64_zc_reply *reply,uint64_t *static_copied);
 int rg64_zc_failed(rg64_zc *z);
+/* Stop and reap the helper without freeing memory used by concurrent VI
+ * readers. Close/free only after all parent callers are quiescent. */
+void rg64_zc_stop(rg64_zc *z);
 void rg64_zc_close(rg64_zc *z);
 #endif
