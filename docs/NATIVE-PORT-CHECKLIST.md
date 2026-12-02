@@ -49,3 +49,13 @@ ARM64 matrix and [the extras audit](MIYOO64-EXTRAS-AUDIT.md) for donor behavior.
 - **Star Fox 64:** audit `Makefile.handheld`'s desktop `-m32` profile,
   ARMv7 bank objects and 32-bit runtime base-address casts. Validate bank
   data layout separately from ELF64 object generation.
+
+### Exclusive play session on BananaOS
+
+Experimental native SM64 and OoT claim the same nonblocking Linux file lock
+(`/tmp/.rgds64-native-play-v1.lock`) before game, SDL, audio or save
+initialization. Keep the open descriptor until exit, never unlink the lock
+file, and keep the two ports' lock paths in sync. The kernel releases the
+claim after a crash; an existing unlocked file is normal. A refusal stops
+before initialization with exit status 75. Older builds do not participate,
+and this claim does not serialize shell-only work such as launcher logs.

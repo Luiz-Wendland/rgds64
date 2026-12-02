@@ -1,0 +1,38 @@
+--- a/super-mario-64/port/src/pc/pc_main.c
++++ b/super-mario-64/port/src/pc/pc_main.c
+@@ -1,5 +1,10 @@
+ #include <stdlib.h>
+ #include <string.h>
++
++#ifdef RGDS_BANANAOS
++#include <stdio.h>
++#include "rgds_launch_guard.h"
++#endif
+
+ #ifdef TARGET_WEB
+ #include <emscripten.h>
+@@ -281,6 +286,12 @@
+ }
+ #else
+ int main(UNUSED int argc, UNUSED char *argv[]) {
++#ifdef RGDS_BANANAOS
++    if (rgds_launch_claim() < 0) {
++        perror("SM64: cannot claim native play session");
++        return 75;
++    }
++#endif
+     main_func();
+     return 0;
+ }
+--- a/super-mario-64/port/Makefile
++++ b/super-mario-64/port/Makefile
+@@ -351,6 +351,9 @@
+ # Source code files
+ LEVEL_C_FILES     := $(wildcard levels/*/leveldata.c) $(wildcard levels/*/script.c) $(wildcard levels/*/geo.c)
+ C_FILES           := $(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.c)) $(LEVEL_C_FILES)
++ifneq ($(BANANAOS),1)
++  C_FILES := $(filter-out src/pc/rgds_launch_guard.c,$(C_FILES))
++endif
+ CXX_FILES         := $(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.cpp))
+ S_FILES           := $(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.s))
+ ULTRA_C_FILES     := $(foreach dir,$(ULTRA_SRC_DIRS),$(wildcard $(dir)/*.c))

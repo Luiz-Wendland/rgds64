@@ -38,7 +38,8 @@
       "src/pc/audio/rgds_pcm.c",
       "src/pc/gfx/rgds_present_clock.c",
       "src/pc/gfx/rgds_sdl_menu_input.c",
-      "src/pc/gfx/rgds_gles_panels.c"
+      "src/pc/gfx/rgds_gles_panels.c",
+      "src/pc/rgds_launch_guard.c"
     ]
   }
 }
