@@ -669,7 +669,6 @@ static int init_present(rg64 *r){
     if(v)glDeleteShader(v);
     if(f)glDeleteShader(f);
     if(!program){fprintf(stderr,"RGDS64 present shader: %s\n",error);return 0;}
-    r->present_program=program;
     use_program(r,program);
     uniform1(r,glGetUniformLocation(program,"image"),0);
     glGenVertexArrays(1,&r->present_vao);
@@ -680,7 +679,13 @@ static int init_present(rg64 *r){
         glSamplerParameteri(r->present_sampler[i],GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
         glSamplerParameteri(r->present_sampler[i],GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     }
-    return r->present_vao&&r->present_sampler[0]&&r->present_sampler[1]&&gl_ok("initialize present shader");
+    if(!r->present_vao||!r->present_sampler[0]||!r->present_sampler[1]||!gl_ok("initialize present shader")){
+        use_program(r,0);glDeleteProgram(program);
+        glDeleteVertexArrays(1,&r->present_vao);r->present_vao=0;
+        glDeleteSamplers(2,r->present_sampler);r->present_sampler[0]=r->present_sampler[1]=0;
+        return 0;
+    }
+    r->present_program=program;return 1;
 }
 static int init_background(rg64 *r){
     if(r->bg_program)return 1;
