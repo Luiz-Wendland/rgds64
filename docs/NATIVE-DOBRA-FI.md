@@ -1,0 +1,7 @@
+# Dobra + native geometry interpolation
+
+Base: 2955f76 (Foundation FI). Dobra core pinned to 28776b7d31f5b4256528957c6bbab3856e2014ce; no Dobra source copied into RGDS64. Its Next and SDL adapters are intentionally disabled inside this build: the OoT adapter already owns EGL/SDL, VI generation selection, diagnostics, menu texture cache and FI cadence. Link the generic Dobra callback library with PIC into the existing DSO; do not add another display owner or DSO ABI.
+
+RGDS_NATIVE_DOBRA=1 activates actual Dobra composition when the lower panel is available; the existing top-overlay fallback is preserved if firmware panel restoration fails. The owner selects a resident canonical/intermediate image first, then Dobra lays out and draws upper, draws cached lower menu/HUD if present, and calls the original checked swap callback exactly once. An absent lower layer clears old pixels. Dobra never changes game timing, texture ownership, panel mode, or scanout lifetime. RGDS_NATIVE_DOBRA=0 retains the previous composition path. RGDS_NATIVE_FI=1 enables 20/30/60 modes, independent of Dobra.
+
+ROM-free tests cover independent Dobra core layout/pacing, native stacked local menu, SDL path, and actual FI donor display-list substitutions with both panels compared at submission. CPU readback in the fixture is not production behavior. The test suite does not prove physical dual-panel scanout or 30/60 FPS on Mali. Existing Native ABI 1 structs and 17 versioned DSO exports unchanged. No ROM assets are included.

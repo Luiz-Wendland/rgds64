@@ -116,7 +116,7 @@ int rg64_oot_native_task(rg64_oot_native *n,uintptr_t dl,uint32_t *commands){
 }
 int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
                             unsigned mode,const void *p1,const void *p2,size_t bytes,Rg64NativeFiBatch *b){
-    if(!ready(n)||!commands||!b||!range(n,dl,8,RGDS_MEM_READ)||(dl&7u))return 0;
+    if(!ready(n)||n->prepared||!commands||!b||!range(n,dl,8,RGDS_MEM_READ)||(dl&7u))return 0;
     b->mask=0;
     unsigned want=(p1?1u:0u)|(p2?2u:0u),good=0;
     uint32_t common=0;
@@ -189,7 +189,9 @@ int rg64_oot_native_draw_prepared(rg64_oot_native *n,int x,int y,int w,int h){
 }
 int rg64_oot_native_present_fi(rg64_oot_native *n,const Rg64NativeFiBatch *b,
                                unsigned index,int x,int y,int w,int h){
-    if(!ready(n)||!present_rect_valid(n,x,y,w,h))return 0;
+    if(!ready(n))return 0;
+    if(n->attach&&!rg64_refresh_drawable(n->r,&n->width,&n->height))return fail(n);
+    if(!present_rect_valid(n,x,y,w,h))return 0;
     return rg64_oot_native_prepare_fi(n,b,index)&&rg64_oot_native_draw_prepared(n,x,y,w,h);
 }
 int rg64_oot_native_sync(rg64_oot_native *n,uintptr_t addr,uint32_t bytes){
@@ -221,7 +223,9 @@ int rg64_oot_native_prepare_present(rg64_oot_native *n,uintptr_t addr,int force)
     n->prepared=1;n->prepared_intermediate=0;return RG64_NATIVE_PRESENTED;
 }
 int rg64_oot_native_present(rg64_oot_native *n,uintptr_t addr,int x,int y,int w,int h,int force){
-    if(!ready(n)||!present_rect_valid(n,x,y,w,h))return 0;
+    if(!ready(n))return 0;
+    if(n->attach&&!rg64_refresh_drawable(n->r,&n->width,&n->height))return fail(n);
+    if(!present_rect_valid(n,x,y,w,h))return 0;
     int result=rg64_oot_native_prepare_present(n,addr,force);
     if(result!=RG64_NATIVE_PRESENTED)return result;
     return rg64_oot_native_draw_prepared(n,x,y,w,h);
