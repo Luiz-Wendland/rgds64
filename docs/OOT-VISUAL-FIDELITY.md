@@ -268,3 +268,20 @@ where the live GPU already owned depth or a previous frame's color is
 required cannot be made deterministic by a RAM snapshot alone. The six
 old public report images are evidence of discrepancies, not a
 replacement for the original private captures.
+
+### Fog range across microcode changes
+
+[GLideN64 #640](https://github.com/gonetz/GLideN64/issues/640) documented Zelda
+applying the wrong fog to Link outside the Temple of Time.
+[GLideN64's fix](https://github.com/gonetz/GLideN64/commit/7aa360c9007d5b5f8c020d68341585e1f5b24b03)
+and [libultraship's fix](https://github.com/HarbourMasters/libultraship/commit/cb246e5e94f04656067b548fbadd15b370c0dec0)
+both reset both fog coefficients on the microcode command. Zelda
+issues the S2DEX2/F3DZEX switch when drawing some room backgrounds and the
+pause map. The pinned donor counted the command but carried its old range over.
+
+The prepared interpreter now clears only the RSP coefficients when it
+dispatches the command. Fog color is RDP state and stays intact. The synthetic
+display-list regression fails before the change (a newly loaded vertex retains
+fog alpha 160 rather than zero), then checks a fresh fog command and non-fog
+vertex alpha. This does not establish which fog path is wrong in the reported
+RG DS gameplay or validate the draw sequence of a real room.

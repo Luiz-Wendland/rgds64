@@ -68,4 +68,11 @@ anchor = "            case GX_NOOP:\n"
 if code.count(anchor) != 1:
     raise SystemExit("unsupported RSP no-op dispatch")
 code = code.replace(anchor, anchor + "                if (oot_gpu_port_command(w1,w0)) break;\n")
+# The S2DEX2/F3DZEX switch resets the RSP's fog range, not the
+# RDP fog color or previously transformed vertices. Without this, newly
+# loaded geometry inherits fog from before the switch (GLideN64 #640).
+anchor = "            case GX_LOAD_UCODE:\n"
+if code.count(anchor) != 1:
+    raise SystemExit("unsupported RSP microcode load dispatch")
+code = code.replace(anchor, anchor + "                gx.fogMul = gx.fogOff = 0;\n")
 (out / "gfx_rsp.c").write_text(code, encoding="utf-8")
