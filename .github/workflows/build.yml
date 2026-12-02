@@ -1,7 +1,7 @@
 name: Renderer build
 on:
   push:
-    branches: [dev, experimental/native-portability]
+    branches: [dev, experimental/native-portability, experimental/native-runtime]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -24,6 +24,7 @@ jobs:
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRG64_OOT_SOURCE=${{ github.workspace }}/donor/oot-miyoo -DRG64_BUILD_SDL2=ON -DRG64_TEST_SDL2_WINDOW=ON
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure
+      - run: python3 tools/native-library-package.py --help
       - run: sh tools/test-banana-menu.sh
       - uses: actions/checkout@v4
         with:
@@ -37,10 +38,10 @@ jobs:
       - name: Package diagnostic binaries
         run: |
           mkdir -p package
-          cp build/rgds64-smoke build/rgds64-combiner build/rgds64-tiles build/rgds64-targets build/rgds64-oot-replay build/rgds64-oot-window build/rgds64-oot-bridge build/rgds64-oot-bridge-test build/rgds64-oot-zc build/rgds64-oot-zc-test build/rgds64-oot-s2dex-test build/rgds64-miyoo64-test build/rgds64-zc-diagnostics-test build/rgds64-fi-wire-test build/rgds64-panfrost-profile-test build/rgds64-oot-zc-fi-test build/rgds64-fi-snapshot-test build/rgds64-native-menu-test build/rgds64-native-clock-test build/rgds64-native-pcm-test build/rgds64-oot-native-test build/rgds64-native-owner-test build/rgds64-oot-local-test build/rgds64-oot-local-dso-test build/rgds64-oot-local-compat-test package/
+          cp build/rgds64-smoke build/rgds64-combiner build/rgds64-tiles build/rgds64-targets build/rgds64-oot-replay build/rgds64-oot-window build/rgds64-oot-bridge build/rgds64-oot-bridge-test build/rgds64-oot-zc build/rgds64-oot-zc-test build/rgds64-oot-s2dex-test build/rgds64-miyoo64-test build/rgds64-zc-diagnostics-test build/rgds64-fi-wire-test build/rgds64-panfrost-profile-test build/rgds64-oot-zc-fi-test build/rgds64-fi-snapshot-test build/rgds64-native-menu-test build/rgds64-native-clock-test build/rgds64-native-memory-test build/rgds64-native-layout-test build/rgds64-native-pcm-test build/rgds64-oot-native-test build/rgds64-native-owner-test build/rgds64-oot-local-test build/rgds64-oot-local-dso-test build/rgds64-oot-local-compat-test package/
           cp -L build/librgds64-oot-local.so.1 package/
           cp build/librgds64-oot-local-compat.a package/
-          cp include/rg64_oot_local.h include/rg64_oot_zc_client.h include/rg64_oot_zc_wire.h include/rg64_fi_wire.h include/rgds64.h package/
+          cp include/rg64_oot_local.h include/rg64_oot_guest.h include/rg64_oot_zc_client.h include/rg64_oot_zc_wire.h include/rg64_fi_wire.h include/rgds64.h package/
           uname -m > package/architecture.txt
           ldd build/rgds64-oot-replay > package/dependencies.txt
           file package/rgds64-* > package/elf.txt

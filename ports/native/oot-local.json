@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "oot-local",
+  "donor": "cacuracaptors/oot-miyoomini",
+  "donor_commit": "2a7f3799fc56d76db6587f0770b2585de25bf8a5",
+  "cmake_target": "rgds64-oot-local-shared",
+  "soname": "librgds64-oot-local.so.1",
+  "headers": [
+    "rg64_oot_local.h",
+    "rg64_oot_guest.h",
+    "rgds64.h"
+  ],
+  "api": "RGDS64_LOCAL_2"
+}

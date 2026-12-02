@@ -35,10 +35,10 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p package
-          cp build-banana/rgds64-{smoke,combiner,tiles,targets,oot-replay,oot-window,oot-bridge,oot-bridge-test,oot-zc,oot-zc-test,oot-s2dex-test,miyoo64-test,zc-diagnostics-test,fi-wire-test,panfrost-profile-test,oot-zc-fi-test,fi-snapshot-test,native-menu-test,native-clock-test,native-pcm-test,oot-native-test,native-owner-test,oot-local-test,oot-local-dso-test,oot-local-compat-test} package/
+          cp build-banana/rgds64-{smoke,combiner,tiles,targets,oot-replay,oot-window,oot-bridge,oot-bridge-test,oot-zc,oot-zc-test,oot-s2dex-test,miyoo64-test,zc-diagnostics-test,fi-wire-test,panfrost-profile-test,oot-zc-fi-test,fi-snapshot-test,native-menu-test,native-clock-test,native-memory-test,native-layout-test,native-pcm-test,oot-native-test,native-owner-test,oot-local-test,oot-local-dso-test,oot-local-compat-test} package/
           cp -L build-banana/librgds64-oot-local.so.1 package/
           cp build-banana/librgds64-oot-local-compat.a package/
-          cp include/rg64_oot_local.h include/rg64_oot_zc_client.h include/rg64_oot_zc_wire.h include/rg64_fi_wire.h include/rgds64.h package/
+          cp include/rg64_oot_local.h include/rg64_oot_guest.h include/rg64_oot_zc_client.h include/rg64_oot_zc_wire.h include/rg64_fi_wire.h include/rgds64.h package/
           python3 tools/audit-native-library.py package/librgds64-oot-local.so.1 --aarch64
           cp tools/device-check.sh tools/diagnose-corpus.sh tools/analyze-zc-session.py third_party/oot-miyoo-LICENSE.txt banana-sdk/provenance.txt package/
           rootfs="$PWD/banana-sdk/rootfs"
@@ -54,6 +54,7 @@ jobs:
           qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-native-owner-test
           qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-native-menu-test
           qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-native-clock-test
+          qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-native-layout-test
           qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-fi-wire-test
           qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-panfrost-profile-test
           rc=0

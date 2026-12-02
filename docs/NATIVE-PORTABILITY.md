@@ -110,3 +110,35 @@ headers with checksum and ELF ABI audit. The cross package check validates
 CPU fixtures and loader dependencies, not actual Mali gameplay. The
 game-side dynamic link/stage profile and physical boot are separate
 integration gates; do not report the local backend as playable before them.
+
+## Native runtime consolidation
+
+The new `experimental/native-runtime` branch keeps the v4 and ABI 1
+compatibility entry points but adds a direct menu view in ELF symbol
+version RGDS64_LOCAL_2. The native game no longer needs a compatibility
+client to allocate memory or call graphics. The old DSO SONAME remains
+stable; ABI 1 configuration and statistics structs are unchanged.
+
+The shared platform now owns private fixed-memory allocation, Linux
+mapping snapshots, panel aspect-fit, SDL/GLES lifecycle, owner-thread
+mailbox wakeups and the presentation clock/host swap window used by
+SM64. The snapshot checks public render/read/write ranges; it assumes
+trusted nested donor display-list pointers and stable mappings. No
+full Fast3D memory sandbox is claimed. RGDS_NATIVE_PACE=1 optionally
+limits burst swaps on the window path with interval 0. Default is off:
+the native game's VI already supplies cadence and hardware needs A/B.
+The new menu view draws the full shared menu, confirmation, help and
+optional host-swap HUD. Only canonical 20 FPS is advertised for OoT.
+It blocks game input; it is not a true pause.
+
+`tools/rgds_sdk.py` is shared by the existing SM64 Makefile recipe and
+the new manifest-driven `tools/native-library-package.py` recipe.
+Build only the DSO with the already-prepared release SDK:
+```sh
+python3 tools/native-library-package.py oot-local "$OOT_MIYOO_PINNED" "$BANANA_SDK" "$PRIVATE/oot-local-dso"
+```
+The SDK is not rebuilt or edited. The shared library link uses explicit
+firmware search paths; the artifact contains the pinned source receipt,
+SDK provenance, headers and hashes. The SM64 renderer/PCM implementation
+itself is not replaced. The new generic helpers are available for other
+ports without binding them to OoT's guest address model.

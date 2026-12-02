@@ -110,18 +110,8 @@ def prepare(recipe, cfg, identity, donor, work):
 
 
 def sdk_arguments(sdk):
-    result = {}
-    for line in (sdk / "toolchain.cmake").read_text().splitlines():
-        m = SDK_RECORD.fullmatch(line)
-        if m and m[1] in SDK_NAMES:
-            # Bootlin's compiler name is a symlink to a multicall wrapper.
-            # Check the resolved location without replacing argv[0]'s tool name.
-            p = Path(os.path.abspath(m[2]))
-            if not p.resolve(strict=True).is_relative_to(sdk) or not re.fullmatch(r"[/A-Za-z0-9_.+:-]+", str(p)):
-                raise ValueError(f"SDK path outside SDK or incompatible with donor Makefile: {p}")
-            result[SDK_NAMES[m[1]]] = str(p)
-    if set(result) != set(SDK_NAMES.values()):
-        raise ValueError("incomplete release-derived SDK config")
+    from rgds_sdk import sdk_paths
+    result = {SDK_NAMES[name]:str(path) for name,path in sdk_paths(sdk,SDK_NAMES,make_safe=True).items()}
     cc = Path(result["BANANA_CC"])
     if not output(cc, "-dumpmachine").startswith("aarch64"):
         raise ValueError("compiler is not AArch64")
