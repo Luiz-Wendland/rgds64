@@ -11,7 +11,11 @@ recipe, ABI and private staging checks.
 The isolated `SM64-GLES-Menu-exp.sh` entry keeps its own `state/`, with
 `rgds-menu.cfg` separate from its ordinary game saves. F+START pauses or
 closes the port menu. D-pad moves, physical A or START selects, and physical
-B goes back. Keyboard fallback: Esc opens/closes, arrows move, Space/Enter
+B goes back. In SM64 gameplay, the left analog stick moves Mario, the
+D-pad drives the original C-button camera, physical A jumps and B
+attacks. The right analog stick is ignored by that camera. Releasing
+menu navigation buttons before gameplay prevents stray actions.
+Keyboard fallback: Esc opens/closes, arrows move, Space/Enter
 select, Backspace goes back. The FPS row switches at a frame boundary;
 the setting and optional HUD persist per port. A `RGDS_SM64_FPS=30` or `60`
 startup override does not save itself; choosing a setting in the menu does.

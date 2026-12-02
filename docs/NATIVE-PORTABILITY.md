@@ -41,6 +41,16 @@ top panel if the handoff fails. Do not add it to an OoT launcher unless
 that launcher actually presents a companion panel. See
 [the menu guide](RGDS-PAUSE-MENU.md) for the installed-port checks.
 
+The [OoT shared-platform branch](https://github.com/Luiz-Wendland/oot-rgds-test/tree/experimental/arm64-shared-platform)
+uses the same F+START recognition and release latch in the optional private
+ARM64 profile. Its native input, 20/30/60 presentations, audio and saves
+are still game-specific; the existing worker and tested builds are unchanged.
+
+The SM64 RG DS profile maps the left stick to movement and the D-pad to
+the original N64 C buttons. The right stick does not feed camera input.
+Physical A jumps, B attacks, and the menu masks held controls until release.
+Non-BananaOS controller mappings are unchanged.
+
 OoT's worker and in-process direct API are separate render routes. A
 ROM-free direct test validates the API; it is not evidence that the game
 has been linked and booted in that mode. The SM64 renderer is not replaced

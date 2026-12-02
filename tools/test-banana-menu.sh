@@ -29,6 +29,10 @@ fi
     "$repo/tests/banana-menu-sdl.c" "$c/gfx/gfx_sdl2.c" "$c/gfx/rgds_menu.c" \
     "$c/gfx/rgds_menu_draw.c" "$c/gfx/rgds_present_clock.c" "$c/gfx/rgds_perf.c" "$c/audio/audio_sdl.c" \
     "$c/audio/rgds_pcm.c" -Wl,--wrap=SDL_GL_SwapWindow "$@" -o "$run/stack"
+"$compiler" -std=gnu11 -O2 -DRGDS_BANANAOS -D_LANGUAGE_C \
+    -I"$p/include" -I"$c/controller" "$repo/tests/banana-sm64-controller.c" \
+    "$c/controller/controller_sdl.c" "$@" -o "$run/pad"
+timeout 12 "$run/pad"
 export LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true
 for panel in bottom top; do
     mkdir "$run/$panel"

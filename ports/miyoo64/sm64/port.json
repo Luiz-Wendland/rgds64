@@ -16,7 +16,8 @@
     "0007-interpolate-gameplay-poses.patch",
     "0008-present-interpolated-frames.patch",
     "0009-rgds-pause-menu.patch",
-    "0010-use-shared-present-clock.patch"
+    "0010-use-shared-present-clock.patch",
+    "0011-rgds-classic-pad.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -80,7 +81,8 @@
     "pause stops simulation and silences audio",
     "resume restores input and audio",
     "30/60 switch applies without relaunch",
-    "settings persist across launches"
+    "settings persist across launches",
+    "left analog moves; D-pad is classic camera; right analog never moves camera"
   ],
   "distribution": "source-and-patches-only",
   "stage": {
