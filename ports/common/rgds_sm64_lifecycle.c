@@ -1,17 +1,19 @@
 #define _GNU_SOURCE
 #include "rgds_sm64_lifecycle.h"
 #include <signal.h>
+#include <stdatomic.h>
 #include <time.h>
 #include <stdint.h>
 
-static volatile sig_atomic_t resumed, terminating;
+_Static_assert(ATOMIC_BOOL_LOCK_FREE==2,"signal flags must be lock-free");
+static atomic_bool resumed, terminating;
 static int64_t previous_sleep_ns;
 static bool sampled;
 
 static void notice(int sig)
 {
-    if(sig==SIGCONT)resumed=1;
-    else terminating=1;
+    if(sig==SIGCONT)atomic_store_explicit(&resumed,true,memory_order_relaxed);
+    else atomic_store_explicit(&terminating,true,memory_order_relaxed);
 }
 bool rgds_sm64_lifecycle_install(void)
 {
@@ -27,12 +29,7 @@ bool rgds_sm64_lifecycle_resumed(void)
 {
     /* SIGCONT alone covers dark sleep as well as suspend-to-RAM. The clock
      * difference is a fallback if the system freezes us by another path. */
-    sigset_t set,old;
-    sigemptyset(&set);sigaddset(&set,SIGCONT);
-    if(sigprocmask(SIG_BLOCK,&set,&old)<0)return false;
-    bool wake=resumed!=0;
-    resumed=0;
-    sigprocmask(SIG_SETMASK,&old,NULL);
+    bool wake=atomic_exchange_explicit(&resumed,false,memory_order_relaxed);
 #ifdef CLOCK_BOOTTIME
     struct timespec b,m;
     if(clock_gettime(CLOCK_BOOTTIME,&b)==0&&clock_gettime(CLOCK_MONOTONIC,&m)==0){
@@ -43,4 +40,4 @@ bool rgds_sm64_lifecycle_resumed(void)
 #endif
     return wake;
 }
-bool rgds_sm64_lifecycle_terminating(void){return terminating!=0;}
+bool rgds_sm64_lifecycle_terminating(void){return atomic_load_explicit(&terminating,memory_order_relaxed);}

@@ -36,7 +36,7 @@
 +    }
      banana_menu_input(1, held);
  }
-@@ -581,3 +597,26 @@
+@@ -581,6 +597,39 @@
  static void gfx_sdl_poll_events(void);
  
 +#ifdef RGDS_BANANAOS
@@ -63,15 +63,10 @@
 +#endif
 +
  static void gfx_sdl_main_loop(void (*run_one_game_iter)(void)) {
-@@ -586,3 +625,7 @@
- static void gfx_sdl_main_loop(void (*run_one_game_iter)(void)) {
 +#ifdef RGDS_BANANAOS
 +    if(!rgds_sm64_lifecycle_install())banana_fail("install lifecycle signals");
 +    (void)rgds_sm64_lifecycle_resumed();
 +#endif
-     while (1) {
- #ifdef RGDS_BANANAOS
-@@ -589,3 +632,9 @@
      while (1) {
  #ifdef RGDS_BANANAOS
 +        if(rgds_sm64_lifecycle_terminating()){

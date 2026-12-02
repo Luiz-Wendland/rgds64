@@ -12,12 +12,12 @@
 @@ -125,3 +130,4 @@
  s32 osEepromLongRead(UNUSED OSMesgQueue *mq, u8 address, u8 *buffer, int nbytes) {
      u8 content[512];
-+    if(nbytes<0||nbytes>512-(unsigned)address*8u||address>64||(!buffer&&nbytes))return -1;
++    if(address>64||nbytes<0||(unsigned)nbytes>512u-(unsigned)address*8u||(!buffer&&nbytes))return -1;
      s32 ret = -1;
 @@ -163,3 +169,4 @@
  s32 osEepromLongWrite(UNUSED OSMesgQueue *mq, u8 address, u8 *buffer, int nbytes) {
      u8 content[512] = {0};
-+    if(nbytes<0||nbytes>512-(unsigned)address*8u||address>64||(!buffer&&nbytes))return -1;
++    if(address>64||nbytes<0||(unsigned)nbytes>512u-(unsigned)address*8u||(!buffer&&nbytes))return -1;
      if (address != 0 || nbytes != 512) {
 @@ -179,2 +186,19 @@
  #else
