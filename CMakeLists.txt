@@ -88,6 +88,24 @@ if(RG64_GRAPHICS_INCLUDE)
 endif()
 add_test(NAME resident-targets COMMAND rgds64-targets)
 set_tests_properties(resident-targets PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
+add_test(NAME receiver-dz-legacy COMMAND rgds64-targets --legacy-dz)
+set_tests_properties(receiver-dz-legacy PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1;RG64_RECEIVER_DZ=0")
+add_test(NAME receiver-dz-candidate COMMAND rgds64-targets --receiver-dz)
+set_tests_properties(receiver-dz-candidate PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1;RG64_RECEIVER_DZ=1")
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    add_executable(rgds64-shader-reuse tests/shader-reuse.c)
+    target_link_libraries(rgds64-shader-reuse PRIVATE rgds64)
+    if(RG64_GRAPHICS_INCLUDE)
+        target_include_directories(rgds64-shader-reuse PRIVATE "${RG64_GRAPHICS_INCLUDE}")
+    endif()
+    target_link_options(rgds64-shader-reuse PRIVATE
+        "-Wl,--wrap=glCreateShader" "-Wl,--wrap=glCompileShader" "-Wl,--wrap=glDeleteShader"
+        "-Wl,--wrap=glCreateProgram" "-Wl,--wrap=glLinkProgram" "-Wl,--wrap=glDeleteProgram")
+    add_test(NAME shader-reuse COMMAND rgds64-shader-reuse)
+    set_tests_properties(shader-reuse PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1;RG64_RECEIVER_DZ=0")
+endif()
+
 
 # Shared handheld vertex boundary; no game checkout or private assets needed.
 add_library(rgds64-miyoo64 STATIC adapters/miyoo64/vertices.c)
