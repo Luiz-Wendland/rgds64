@@ -187,3 +187,42 @@ for the headless checks before physical presentation. Use separate test
 installation and do not replace the working game until hardware evidence
 supports the fix. Exact private game package provenance must still be
 verified before renderer substitution.
+
+## Native performance and stability discipline
+
+The two-panel target is mandatory. Do not replace the stacked presentation
+with a single-panel architecture. BananaDS demonstrates a better long-term
+presentation contract: one atomic commit for both CRTCs, separate rendering
+and presentation, bounded frame queue, release after both completion events.
+Its source at [frontend_kms.cpp](https://github.com/JorreFog/SuperDrastic/blob/e54aaa8e2693352ad9f33a0d3d75ea4b887f1957/bananads/src/frontend_kms.cpp)
+is a behavioral reference, not code to transplant: it writes software
+frames into dumb buffers, whereas RGDS64 uses GPU-rendered GBM images.
+For any future atomic GBM backend use stable buffer identity, per-CRTC
+completion masks, test-only capability checks, bounded queues, and recovery
+on timeout/failed commit without prematurely releasing displayed buffers.
+Keep the existing firmware and dual-panel launcher for the present A/B
+tests. Atomic commits do not imply that two independent panel refreshes
+are physically phase locked.
+
+Following BananaDS's [PERF.md](https://github.com/JorreFog/SuperDrastic/blob/e54aaa8e2693352ad9f33a0d3d75ea4b887f1957/bananads/docs/PERF.md),
+make changes independently, compare captured images and audio, measure
+the same workload before and after, and enable only proven improvements.
+Use RGDS_NATIVE_PROFILE=1 for bounded native owner histograms at exit:
+task, color_sync, invalidate, depth, compose, swap, host_game_interval
+(menu excluded, reset across UI changes). The renderer reports shader
+builds/evictions, draws, copies, readbacks, bytes and host driver times.
+No extra GL readbacks or GPU waits are introduced by profiling. These
+are CPU/driver wall times, not GPU execution or physical flip timings.
+For stable 20 Hz the game interval target is 50 ms; report tail latency,
+counts and audio underruns, not only average FPS. Profile independently
+of captures, trace logging and wait-idle experiments.
+
+Optimize confirmed stalls first: redundant synchronization/readbacks
+under explicit ownership; shader and texture cache churn; batching
+that preserves primitive ordering; repeated state updates; idle
+companion content. Then A/B compiler IPO/LTO for the renderer only,
+with identical output and ABI audit. CPU affinity, priority, clock
+floor and audio rate experiments are lower priority. No unsafe
+fast-math, skipped required depth/color updates, disabled validation,
+or shader simplifications that hide defects. Preserve both panels,
+original game rate, normal SRAM and the previous verified package.

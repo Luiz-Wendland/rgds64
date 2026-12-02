@@ -18,7 +18,7 @@ struct rg64_oot_native {
     int attach,width,height,failed,last_valid;
     uint64_t tasks,presents,last_generation,last_task;
     uint32_t last_color;
-    int finish_before_swap,trace;
+    int finish_before_swap,trace,profiling;
     unsigned trace_count;
     ZcCapture capture;
 };
@@ -54,6 +54,9 @@ rg64_oot_native *rg64_oot_native_open(uint32_t end,int width,int height,int atta
     n->owner=pthread_self();n->end=end;n->width=width;n->height=height;n->attach=!!attach;
     gx_ram_end=end;gx_hr_max=gx_hr_max_opt=320;gx_hr_fixo=1;gx_fast=0;gx_brilho=0;gx_pontilhado=0;
     gx_rdp_init();
+    const char *prof=getenv("RGDS_NATIVE_PROFILE");
+    n->profiling=prof&&!strcmp(prof,"1")&&rg64_profile_begin(n->r);
+    if(n->profiling)fprintf(stderr,"[native-profile] host CPU/driver wall time; no GPU timer or added readback\n");
     zc_capture_init_env(&n->capture,"RGDS_NATIVE_CAPTURE_DIR","RGDS_NATIVE_CAPTURE_AT");
     const char *finish=getenv("RGDS_NATIVE_FINISH_BEFORE_SWAP");
     n->finish_before_swap=finish&&!strcmp(finish,"1");
@@ -145,6 +148,23 @@ int rg64_oot_native_stats(rg64_oot_native *n,rg64_stats *s,uint64_t *tasks,uint6
 }
 int rg64_oot_native_close(rg64_oot_native *n){
     if(!owner(n))return 0;
+    if(n->profiling){
+        rg64_profile p;rg64_stats s;
+        if(rg64_get_profile(n->r,&p)&&rg64_get_stats(n->r,&s)){
+            fprintf(stderr,"[native-profile-render] tasks=%llu presents=%llu draws=%llu triangles=%llu readbacks=%llu color_copies=%llu "
+                    "target_switches=%llu shader_hits=%llu shader_misses=%llu shader_builds=%llu shader_evictions=%llu "
+                    "texture_creates=%llu texture_bytes=%llu color_upload_bytes=%llu "
+                    "shader_build_ms=%.3f draw_driver_ms=%.3f texture_create_ms=%.3f target_alloc_ms=%.3f "
+                    "color_upload_ms=%.3f target_bind_ms=%.3f clear_ms=%.3f\n",
+                    (unsigned long long)n->tasks,(unsigned long long)n->presents,(unsigned long long)s.draw_calls,
+                    (unsigned long long)s.triangles,(unsigned long long)s.readbacks,(unsigned long long)s.color_copies,
+                    (unsigned long long)s.target_switches,(unsigned long long)s.shader_hits,(unsigned long long)s.shader_misses,
+                    (unsigned long long)p.shader_builds,(unsigned long long)p.shader_evictions,
+                    (unsigned long long)p.texture_creates,(unsigned long long)p.texture_bytes,
+                    (unsigned long long)p.color_upload_bytes,p.shader_build_ns/1e6,p.draw_driver_ns/1e6,
+                    p.texture_create_ns/1e6,p.target_alloc_ns/1e6,p.color_upload_ns/1e6,p.target_bind_ns/1e6,p.clear_ns/1e6);
+        }
+    }
     zc_capture_close(&n->capture);
     gx_tex_flush();oot_gpu_stop();free(n);
     return 1;

@@ -302,6 +302,11 @@ if(RG64_OOT_SOURCE)
             set_tests_properties(oot-local-sdl PROPERTIES
                 ENVIRONMENT "SDL_VIDEODRIVER=x11;SDL_VIDEO_X11_FORCE_EGL=1;LIBGL_ALWAYS_SOFTWARE=1"
                 TIMEOUT 60)
+            add_test(NAME oot-local-profile COMMAND "${XVFB_RUN}" -a "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/native-profile.py" $<TARGET_FILE:rgds64-oot-local-test>)
+            set_tests_properties(oot-local-profile PROPERTIES
+                ENVIRONMENT "SDL_VIDEODRIVER=x11;SDL_VIDEO_X11_FORCE_EGL=1;LIBGL_ALWAYS_SOFTWARE=1"
+                TIMEOUT 60)
             add_test(NAME oot-zc-sdl COMMAND "${XVFB_RUN}" -a
                 $<TARGET_FILE:rgds64-oot-zc-test> $<TARGET_FILE:rgds64-oot-zc> --window)
             set_tests_properties(oot-zc-sdl PROPERTIES

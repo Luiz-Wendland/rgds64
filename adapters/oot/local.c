@@ -8,6 +8,7 @@
 #include "rgds_owner.h"
 #include "rgds_menu_draw.h"
 #include "rgds_menu.h"
+#include "rg64_timing.h"
 #include <time.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -41,6 +42,9 @@ struct rg64_oot_local {
     RgdsSwapSample sample;
     int pace,sample_valid,hud_dirty,visual_trace;
     unsigned visual_swaps;
+    int profiling;
+    uint64_t last_game_swap;
+    rg64_timing operation[DEPTH+1],compose_time,swap_time,game_interval;
     char error[512];
 };
 enum { MENU_W=512,MENU_H=384 };
@@ -73,6 +77,8 @@ static int init(void *p){
     s->pace=c->window&&!c->swap_interval&&pace&&!strcmp(pace,"1");
     const char *trace=getenv("RGDS_NATIVE_VISUAL_TRACE");
     s->visual_trace=trace&&!strcmp(trace,"1");
+    const char *prof=getenv("RGDS_NATIVE_PROFILE");
+    s->profiling=prof&&!strcmp(prof,"1");
     if(c->window&&(!rgds_display_open(&s->display,"RGDS64 native",s->width,s->height,c->swap_interval)||
                    !rgds_display_size(&s->display,&s->width,&s->height)))return error(s,SDL_GetError());
     if(s->width<=0||s->height<=0||c->top_width>(unsigned)s->width||c->top_height>(unsigned)s->height)
@@ -90,6 +96,7 @@ static int read_stats(rg64_oot_local *s,rg64_oot_local_stats *out){
 static int dispatch(void *p,void *request){
     rg64_oot_local *s=p;Request *r=request;
     if(atomic_load(&s->fatal))return 0;
+    uint64_t started=s->profiling&&r->op>=TASK&&r->op<=DEPTH?rg64_now_ns():0;
     int ok=0;
     switch(r->op){
     case TASK:
@@ -110,6 +117,7 @@ static int dispatch(void *p,void *request){
         if(!rg64_oot_local_vi(s,r->addr)||!tick(s))return 0;
         return !s->pending&&s->last_valid&&s->last_addr==r->addr;
     }
+    if(ok&&started)rg64_timing_add(&s->operation[r->op],started);
     return ok?1:error(s,"native graphics ownership request failed");
 }
 static void menu_rect(void *p,int x,int y,int w,int h,unsigned rgb){
@@ -174,7 +182,7 @@ static int tick(void *p){
     uint32_t ui=atomic_load_explicit(&s->ui,memory_order_acquire);
     int ui_changed=ui!=s->drawn_ui;
     int open=menu_open(ui);
-    if(ui_changed){s->clock=(RgdsPresentClock){0};s->swap_window=(RgdsSwapWindow){0};s->sample_valid=0;s->hud_dirty=1;}
+    if(ui_changed){s->clock=(RgdsPresentClock){0};s->swap_window=(RgdsSwapWindow){0};s->sample_valid=0;s->hud_dirty=1;s->last_game_swap=0;}
     int old_w=s->width,old_h=s->height;
     if(s->display.window&&!rgds_display_size(&s->display,&s->width,&s->height))return error(s,"invalid drawable");
     int resize=old_w!=s->width||old_h!=s->height;
@@ -194,6 +202,7 @@ static int tick(void *p){
         if(rgds_present_wait(&candidate,now,1000000000u,20))return 1;
     }
     uint32_t addr=s->pending?s->pending_addr:(s->last_valid?s->last_addr:0);
+    uint64_t compose_start=s->profiling?rg64_now_ns():0;
     int result=rg64_oot_native_present(s->native,addr,(rw-w)/2,(rh-h)/2,w,h,ui_changed||resize);
     if(!result)return error(s,"native VI presentation failed");
     if(result==RG64_NATIVE_DEFERRED){
@@ -208,14 +217,23 @@ static int tick(void *p){
     }else s->pending=0;
     if(result==RG64_NATIVE_PRESENTED){
         if(!draw_menu(s,ui,rw,rh))return error(s,"native shared menu draw failed");
+        if(s->profiling)rg64_timing_add(&s->compose_time,compose_start);
         int menu=open||ui_changed;
         if(menu)s->menu_redraws++;
         if(s->display.window){
             if(!rg64_oot_native_before_swap(s->native,rw,rh,s->vi_seen,menu,now_ns()))
                 return error(s,"native before-swap diagnostic failed");
-            uint64_t swap_start=s->visual_trace?now_ns():0;
+            uint64_t swap_start=(s->visual_trace||s->profiling)?now_ns():0;
             if(!rgds_display_swap(&s->display))return error(s,"SDL video error during native swap");
+            uint64_t done=now_ns();
             s->swaps++;if(menu)s->menu_swaps++;
+            if(s->profiling){
+                rg64_timing_add(&s->swap_time,swap_start);
+                if(!menu){
+                    if(s->last_game_swap)rg64_timing_add(&s->game_interval,s->last_game_swap);
+                    s->last_game_swap=done;
+                }else s->last_game_swap=0;
+            }
             if(s->visual_trace&&s->visual_swaps<16384){
                 fprintf(stderr,"[native-swap] ns=%llu vi=%u swap=%llu addr=%08x host_ms=%.3f menu=%d\n",
                     (unsigned long long)now_ns(),s->vi_seen,(unsigned long long)s->swaps,
@@ -226,7 +244,7 @@ static int tick(void *p){
              * must never commit the gameplay clock or enter its sample. */
             if(!menu) {
                 s->clock=candidate;
-                if(rgds_swap_window_record(&s->swap_window,now_ns(),1000000000u,&s->sample)){
+                if(rgds_swap_window_record(&s->swap_window,done,1000000000u,&s->sample)){
                     s->sample_valid=1;s->hud_dirty=1;
                 }
             }
@@ -238,6 +256,17 @@ static int tick(void *p){
 }
 static void close_owner(void *p){
     rg64_oot_local *s=p;
+    if(s->profiling){
+        static const char *const names[]={"task","color_sync","invalidate","depth"};
+        fprintf(stderr,"[native-profile] swaps=%llu game_swaps=%llu menu_swaps=%llu depth_queries=%llu color_syncs=%llu\n",
+                (unsigned long long)s->swaps,(unsigned long long)(s->swaps-s->menu_swaps),
+                (unsigned long long)s->menu_swaps,(unsigned long long)s->depth_queries,
+                (unsigned long long)s->color_syncs);
+        for(unsigned i=0;i<=DEPTH;i++)rg64_timing_log("native",names[i],&s->operation[i]);
+        rg64_timing_log("native","compose",&s->compose_time);
+        rg64_timing_log("native","swap",&s->swap_time);
+        rg64_timing_log("native","host_game_interval",&s->game_interval);
+    }
     if(s->native)rg64_oot_native_close(s->native);
     rgds_display_close(&s->display);
     free(s->menu_pixels);s->menu_pixels=NULL;
