@@ -1,54 +1,96 @@
-# RG DS Plus: compare two builds of a port
+# BananaOS native port performance protocol (schema 2)
 
-Start the baseline and candidate with `RGDS_PERF=1`. This protocol uses
-the shared `[rgds-perf]` logger (currently used by SM64). Ports not
-emitting this format need their own collector until they adopt it. Use the
-same firmware, save/progress, scene, route, input sequence, resolution,
-presentation mode, display layout and audio settings. Allow both games to
-warm up and run at least three alternating pairs. Avoid menus, pauses
-and scene transitions inside a capture. Keep hardware captures private
-unless reviewed separately.
+Reference firmware: BananaOS v0.5.3.6, RG DS Plus. The official
+[performance method](https://github.com/JorreFog/BananaLinux/blob/v0.5.3.6/docs/PERFORMANCE-0.5.0.md)
+uses matched hardware/settings, alternating builds, a cool start below 50 C,
+a 60-second full-speed efficiency test, and a separate 30-second
+unthrottled throughput test. Run-to-run noise is around 2–3% in their DS
+tests; this is a starting estimate, not a measured SM64 confidence bound.
 
-For each pair choose the same number of complete windows. Take line
-numbers from `nl -ba run.log`; select windows after the scene marker
-and away from the first partial window after a mode change. Create a
-manifest beside each log, for example:
+Read the exact release's [run-port](https://github.com/JorreFog/BananaLinux/blob/v0.5.3.6/system/rootfs/usr/libexec/banana/run-port),
+[systems.conf](https://github.com/JorreFog/BananaLinux/blob/v0.5.3.6/system/rootfs/etc/banana/systems.conf),
+[banana-perf](https://github.com/JorreFog/BananaLinux/blob/v0.5.3.6/system/rootfs/usr/bin/banana-perf)
+and [SDL zero-copy patch](https://github.com/JorreFog/BananaLinux/blob/v0.5.3.6/buildroot/patches/sdl2/0002-banana-zero-copy-panels.patch).
+Ports launch through the menu's performance profile; run-port creates its
+own process group and normally darkens the bottom panel. Our launcher
+restores the companion panel as needed. Do not override governors or bypass
+the normal launcher in the benchmark. The collector reads policy0,
+the unambiguous GPU devfreq node and thermal_zone0 (also used by the
+BananaOS stress scripts). Missing values are N/D/-1, never zero.
 
-```json
-{
-  "port": "sm64",
-  "build": "verified git SHA of this executable",
-  "firmware": "device firmware version",
-  "level": 6,
-  "area": 1,
-  "resolution": "640x480",
-  "present_fps": 60,
-  "sequence": "description or ID of the identical gameplay sequence",
-  "profile": "same layout, audio, power and interpolation settings",
-  "log": "run.log",
-  "first_line": 42,
-  "last_line": 82
-}
-```
+## Normal launch
 
-```sh
-python3 tools/compare-port-perf.py baseline.json candidate.json
-python3 tests/compare-port-perf.py
-```
+SM64's packaged launcher records a lightweight schema-2 summary to run.log
+even with the HUD off. It logs the actual executable SHA256, firmware,
+board, thermal sensor type, SDL backend diagnostics, active mode, once per
+second timing, process CPU, memory, clocks, temperature and PCM depth.
+No per-batch counters or GPU profiling writes in summary mode. Set
+RGDS_PERF=0 explicitly to disable recording for an overhead control.
+The launcher still follows BananaOS process-group and panel ownership.
 
-Read across repetitions, not just the best pair. A smaller Fast3D submit
-time points to less host work, but does not prove faster GPU execution.
-The script reports the median of each window's p95, **not** the combined
-frame-level p95. Confirm duplicate frames, presentation pacing and visual
-defects on the display. Missing GPU counter samples are treated as unknown
-and omitted, never approximated as zero. CPU is in percent of one core
-(e.g. 150% is 1.5 core equivalents). Compare normal gameplay before and
-after changes; measure each supported presentation rate and resolution as
-its own pair, not as interchangeable configurations.
+For detailed measurement create the empty file
+`/data/roms/ports/sm64-gles-menu-exp/state/benchmark.flag`
+(with the actual installation directory if different) **before** launching
+through Ports. This enables RGDS_PERF=1 and RGDS_PERF_GPU=1 by default.
+Remove the marker after the benchmark. Explicit environment values take
+precedence. Panfrost counters need the kernel's profiling switch; use the
+documented sysfs ABI, preserve a previously enabled value and restore on
+clean exit. Permission denial or unavailable counters remain unknown.
+SIGKILL/power failure cannot run cleanup; inspect the profiling switch
+before the next experiment. Do not enable profiling for ordinary play.
 
-For the final SM64 candidate, keep the default O2 build and donor vertex
-upload for the first comparison. In a separate matched pair test each
-opt-in upload/clear strategy or compiler profile. The trace records
-render-normalized draw batches, triangles, vertex bytes and texture
-hits/misses/reuses/evictions when available; do not infer these from older
-logs. See [the candidate checklist](NATIVE-PERFORMANCE-CANDIDATE.md).
+SDL_BANANA_TRACE=1 records GBM surface creation and backend failures.
+The zero-copy path waits for the previous flips, then queues the new
+frame. SDL return does not certify that both current flips succeeded.
+Do not label swaps as display refreshes, unique frames, GPU completion,
+or physical dropped frames. A late interval means >1.5 times the target
+period; it is a software cadence indicator only. Check video of the
+actual panels for artifacts and pacing.
+
+## Run a comparison
+
+1. Use the same RG DS Plus, card, firmware, save and route, power/charging
+   state, brightness, filter, HUD, screen layout and frame-rate setting.
+   Start each launch below 50 C. Record whether the device is plugged in.
+2. Use normal Ports launch, enter the chosen level/area, warm up five
+   seconds, then run 60 seconds without menu, scene/mode changes or
+   fast-forward. Alternate A/B, then B/A, at least three paired runs.
+3. Exit normally. Copy run.log to a unique name on the PC. Previous logs
+   are rotated by the native launch guard; never assume run.log belongs to
+   the latest desired binary without its SHA256.
+4. Compare using the schema-2 report tool. Supply the same route label and
+   level/area, and review the accepted segment before interpreting deltas.
+   A/B test one change at a time; e.g. O2 vs O3, streaming off vs on, or
+   depth discard vs retain. Use the same capture mode and GPU profiling.
+5. SM64's existing 2x fast-forward still targets a fixed rate and does
+   not remove the display limit. It is NOT equivalent to BananaDS Max
+   unthrottled throughput. Do not report it as maximum renderer speed.
+   For the first pass use full-speed efficiency metrics and frame pacing.
+
+## Meaning of schema-2 fields
+
+- swap_fps and tick_hz: completed SDL swaps and owner iterations per actual
+  elapsed window; interpolation does not double game simulation rate.
+- interval_p95_ms / interval_max_ms: window interval statistics;
+  late_intervals / intervals: software intervals above 1.5x target period.
+  A summary median of window p95 values is not the combined frame p95.
+- host_work_ms: time between start_frame and pre-pacing (may include
+  simulation on the first pose). The legacy fast3d_submit_ms field is a
+  compatibility alias for this same mixed interval, NOT pure Fast3D.
+- fast3d_host_ms: trace-only mean wall time inside gfx_run per render,
+  including display-list interpretation and driver submissions; not GPU time.
+- pace_ms, present_setup_ms, swap_ms, between_ms: separate host intervals
+  for sleep, composition, SDL swap and work between presentations.
+- cpu_pct_one_core: all process threads, 100% equals one core; rss_mib is
+  resident memory. CPU/GPU clock and temperature are point samples, not
+  energy measurements. PCM frames are queue depth, not an underrun count.
+- flags: bit 0 stacked, bit 1 UI on top, bit 2 smooth, bit 3 integer,
+  bit 4 HUD, bit 5 companion requested, bit 6 fast-forward, bit 7
+  skip-covered-clear experiment. Filter and strength are menu enum values.
+- render counters: full trace only; normalize by actual render_calls.
+- epoch/window: a scene, resume, or mode transition invalidates the
+  partial window; don't concatenate across epochs.
+
+The old [compare-port-perf.py](../tools/compare-port-perf.py) remains
+available for legacy manual manifests; old logs cannot retroactively
+supply missing clocks, backend proof or capture mode.

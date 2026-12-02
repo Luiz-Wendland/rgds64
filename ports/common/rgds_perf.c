@@ -162,12 +162,18 @@ void rgds_perf_init(void)
         if(profile_cleanup_registered&&!profile.active)rg64_panfrost_profile_discover(&profile);
     }
     if(record){
+        const char *binary=SDL_getenv("RGDS_PERF_BINARY_SHA256");
+        if(!binary||strlen(binary)!=64||strspn(binary,"0123456789abcdef")!=64)binary="N/D";
+        const char *stream=SDL_getenv("RGDS_SM64_VERTEX_STREAM"),*keep=SDL_getenv("RGDS_SM64_KEEP_DEPTH");
         char firmware[48],board[48],thermal[48];
         rgds_metric_token("/etc/banana/version",firmware,sizeof firmware);
         rgds_metric_token("/etc/banana/board",board,sizeof board);
         rgds_metric_token("/sys/class/thermal/thermal_zone0/type",thermal,sizeof thermal);
-        fprintf(stderr,"[rgds-perf] session schema=2 firmware=%s board=%s thermal_zone=%s trace=%s gpu_profile=%s\n",
-            firmware,board,thermal,trace?"full":"summary",profile.active?"enabled":"unchanged");
+        fprintf(stderr,"[rgds-perf] session schema=2 firmware=%s board=%s thermal_zone=%s trace=%s gpu_profile=%s "
+            "binary_sha256=%s internal=320x240 vertex_stream=%u keep_depth=%u readback_requested=%u\n",
+            firmware,board,thermal,trace?"full":"summary",profile.active?"enabled":"unchanged",binary,
+            (unsigned)(stream&&!strcmp(stream,"1")),(unsigned)(keep&&!strcmp(keep,"1")),
+            (unsigned)(SDL_getenv("SDL_BANANA_READBACK")!=NULL));
     }
     rgds_perf_reset_window();
 }
@@ -189,6 +195,7 @@ void rgds_perf_fast3d_frame(const RgdsFast3DStats *s)
     fast3d.vertex_bytes+=s->vertex_bytes;fast3d.texture_hits+=s->texture_hits;
     fast3d.texture_misses+=s->texture_misses;fast3d.texture_reuses+=s->texture_reuses;
     fast3d.texture_evictions+=s->texture_evictions;
+    fast3d.host_ticks+=s->host_ticks;
 }
 void rgds_perf_tick(void){if(enabled)++ticks;}
 const RgdsPerfSnapshot *rgds_perf_snapshot(void){return &snapshot;}
@@ -305,6 +312,7 @@ void rgds_perf_present(uint64_t start, uint64_t drawn,
         " texture_reuses=%" PRIu64 " texture_evictions=%" PRIu64 " %s "
         "schema=2 epoch=%" PRIu64 " window=%" PRIu64 " elapsed_s=%.6f swap_target=%u tick_target=%u "
         "drawable=%dx%d flags=%u filter=%u strength=%u trace=%s intervals=%u late_intervals=%u between_ms=%.3f "
+        "host_work_ms=%.3f fast3d_host_ms=%.3f "
         "cpu_khz=%ld cpu_min_khz=%ld cpu_max_khz=%ld cpu_governor=%s gpu_hz=%ld gpu_governor=%s temp_mc=%ld\n",
         level_id,area_id,frames,sample.swap_fps,ticks,sample.tick_hz,sample.p95_ms,sample.max_ms,
         sample.work_ms,sample.pace_ms,sample.setup_ms,sample.swap_ms,cpu,sample.rss_mib,audio_frames,
@@ -312,6 +320,7 @@ void rgds_perf_present(uint64_t start, uint64_t drawn,
         fast3d.texture_misses,fast3d.texture_reuses,fast3d.texture_evictions,gpu,
         epoch,++window_id,elapsed,target_swap,target_tick,mode_width,mode_height,mode_flags,
         mode_filter,mode_strength,trace?"full":"summary",total_intervals,late_intervals,sample.between_ms,
+        sample.work_ms,render_calls?fast3d.host_ticks*scale/render_calls:-1.0,
         device.cpu_khz,device.cpu_min_khz,device.cpu_max_khz,device.cpu_governor,device.gpu_hz,device.gpu_governor,device.temp_mc);
     frames = count = ticks = 0;
     late_intervals=between_count=total_intervals=0;between_sum=0;

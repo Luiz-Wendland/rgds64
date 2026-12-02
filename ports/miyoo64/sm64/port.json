@@ -40,7 +40,8 @@
     "0031-measure-fast3d-with-optional-trace.patch",
     "0032-isolate-optimization-profiles.patch",
     "0033-cache-vertex-layouts-and-discard-transient-depth.patch",
-    "0034-bananaos-measured-session.patch"
+    "0034-bananaos-measured-session.patch",
+    "0035-separate-fast3d-host-work.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -142,7 +143,8 @@
     "HUD-only mode avoids benchmark logging and backs off unavailable GPU counters; opt-in trace records actual batches, triangle counts, bytes and texture events",
     "O2, O3 and LTO builds use profile-specific recipe identities, preventing reuse of stale objects/receipts across profiles",
     "per-shader GLES3 VAO layouts persist across shader switches; game depth discarded only after completed draw, next pose clears it",
-    "normal Ports launch emits schema-2 summary with actual display settings and clocks; opt-in detailed capture preserves Panfrost profiling state on clean exit; mixed windows discarded"
+    "normal Ports launch emits schema-2 summary with actual display settings and clocks; opt-in detailed capture preserves Panfrost profiling state on clean exit; mixed windows discarded",
+    "capture identifies executable by SHA256; trace-only gfx_run duration is distinct from mixed host work and physical panel timing"
   ],
   "distribution": "source-and-patches-only",
   "stage": {

@@ -22,7 +22,15 @@ if [ -z "${RGDS_PERF+x}" ]; then
     fi
 fi
 case "$RGDS_PERF" in
-    1|summary) export SDL_BANANA_TRACE=1 ;;
+    1|summary)
+        export SDL_BANANA_TRACE=1
+        # Hash once before game startup; never read the binary per frame.
+        if checksum=$(sha256sum "$entry/sm64" 2>/dev/null); then
+            export RGDS_PERF_BINARY_SHA256="${checksum%% *}"
+        else
+            unset RGDS_PERF_BINARY_SHA256
+        fi ;;
+
 esac
 case "${RGDS_MENU_PANEL:-bottom}" in
     top) ;; # keep BananaOS's one-panel policy when top is requested

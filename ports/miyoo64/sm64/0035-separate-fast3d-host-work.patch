@@ -1,0 +1,18 @@
+--- a/super-mario-64/port/src/pc/gfx/gfx_pc.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_pc.c
+@@ -1750,6 +1750,7 @@
+ void gfx_run(Gfx *commands) {
+ #ifdef RGDS_BANANAOS
+     profile_fast3d=rgds_perf_trace_active();
++    const uint64_t profile_start=profile_fast3d?rgds_perf_now():0;
+     if(profile_fast3d)fast3d_stats=(RgdsFast3DStats){0};
+ #endif
+     gfx_sp_reset();
+@@ -1777,6 +1778,7 @@
+     gfx_run_dl(commands);
+     gfx_flush();
+ #ifdef RGDS_BANANAOS
+     if(profile_fast3d){
++        fast3d_stats.host_ticks=rgds_perf_now()-profile_start;
+         rgds_perf_fast3d_frame(&fast3d_stats);
+         profile_fast3d=false;

@@ -16,7 +16,7 @@ typedef struct {
 } RgdsPerfSnapshot;
 typedef struct {
     uint64_t batches,triangles,vertex_bytes,texture_hits,texture_misses,
-             texture_reuses,texture_evictions;
+             texture_reuses,texture_evictions,host_ticks;
 } RgdsFast3DStats;
 bool rgds_perf_set_hud(bool on);
 bool rgds_perf_trace_active(void);
