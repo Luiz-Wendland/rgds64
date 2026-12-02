@@ -41,6 +41,7 @@ int oot_gpu_live_default_target(void);
 int oot_gpu_resident_copy(uint32_t src,uint32_t dst,int opaque);
 int oot_gpu_port_command(uint32_t tag,uint32_t word);
 uint64_t oot_gpu_resident_copies(void);
+void oot_gpu_preview_stats(uint64_t out[2]);
 /* Reset task bindings and logical image contents. When keep_resources is
  * nonzero, retain decoded-texture GPU copies and fixed-size target storage.
  * The next capture must call oot_gpu_start; first use reloads captured color

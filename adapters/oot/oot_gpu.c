@@ -14,7 +14,7 @@ double oot_gpu_now_ms(void){
 
 /* Initial native-resolution replay, not a full RDP emulator. The interpreter
  * keeps its original TMEM and CPU geometry. Only the pixel path is replaced. */
-enum { W=320,H=240,MAX_IMAGES=16,MAX_TEX=128,MAX_BG=4,PROBE_LIMIT=512,STATE_LIMIT=256 };
+enum { W=320,H=240,PW=64,PH=112,MAX_IMAGES=16,MAX_TEX=128,MAX_BG=4,PROBE_LIMIT=512,STATE_LIMIT=256 };
 typedef struct {
     uint32_t geom,omH,omL,comb0,comb1;
     unsigned kind,depth_test,depth_write,blend,count;
@@ -44,6 +44,8 @@ static struct {
     Img color[MAX_IMAGES],depth[MAX_IMAGES];
     unsigned nc,nd;
     uint32_t bound_c,bound_d;
+    int bound_w,bound_h;
+    struct {uint32_t color_addr,depth_addr,color,depth,scratch;int phase,color_clear,depth_clear,valid;uint64_t draws,exports;} preview;
     int sc[4],failed,live,approx_blend,approx_depth,approx_fog,approx_alpha;
     uint64_t triangles,rectangles,uploads,bg_draws,bg_uploads,bg_hits,bg_resident,generation;
     uint64_t depth_cache_hits,resident_copies,live_epoch;
@@ -62,7 +64,16 @@ static struct {
 } a;
 
 static int fail(const char *why){
-    if(!a.failed)fprintf(stderr,"oot-gpu: %s (cmd=%08x)\n",why,gx.curCmd);
+    if(!a.failed){
+        fprintf(stderr,"oot-gpu: %s (cmd=%08x task=%llu)\n",why,gx.curCmd,(unsigned long long)a.live_epoch);
+        fprintf(stderr,"[zc-target] width=%u height=%u stride=%u fmt=%u siz=%u hr=%d alias=%d cycle=%u fill=%08x scissor=%u,%u,%u,%u preview_phase=%d\n",
+            (unsigned)gx.cimgRawW,(unsigned)(a.preview.phase==2?PH:gx.cimgRawW==W?H:0),
+            (unsigned)(((uint64_t)gx.cimgRawW*(4u<<(gx.cimg.siz&3))+7u)/8u),
+            (unsigned)gx.cimg.fmt,(unsigned)gx.cimg.siz,gx.hrActive,
+            gx.cimgRaw&&gx.cimgRaw==gx.zimgRaw,(unsigned)((gx.omH>>GX_CYC_SHIFT)&3u),
+            (unsigned)gx.fillColor,(unsigned)gx.scissorX0,(unsigned)gx.scissorY0,
+            (unsigned)gx.scissorX1,(unsigned)gx.scissorY1,a.preview.phase);
+    }
     a.failed=1;return 0;
 }
 static int valid_range(uintptr_t addr,size_t bytes){
@@ -120,12 +131,15 @@ static int bind(uint32_t color,uint32_t depth){
     if(a.bound_c!=color||a.bound_d!=depth){
         if(!rg64_bind_target(a.r,color,depth))return fail("bind target");
         a.bound_c=color;a.bound_d=depth;
+        a.bound_w=(color&&(color==a.preview.color||color==a.preview.scratch))?PW:W;
+        a.bound_h=(color&&(color==a.preview.color||color==a.preview.scratch))?PH:H;
         a.sc[0]=-1;
     }
     return 1;
 }
 static int scissor(int x0,int y0,int x1,int y1){
-    int s[4]={clampi(x0,W),clampi(y0,H),clampi(x1,W),clampi(y1,H)};
+    int w=a.bound_w?a.bound_w:W,h=a.bound_h?a.bound_h:H;
+    int s[4]={clampi(x0,w),clampi(y0,h),clampi(x1,w),clampi(y1,h)};
     if(s[2]<s[0])s[2]=s[0];
     if(s[3]<s[1])s[3]=s[1];
     if(memcmp(a.sc,s,sizeof s)){
@@ -156,6 +170,13 @@ static int init_depth(Img *d){
 }
 static int target(int use_depth){
     if(a.failed)return 0;
+    if(a.preview.phase==2){
+        if(gx.hrActive||gx.cimgRawW!=PW||gx.cimg.fmt!=0||gx.cimg.siz!=2||
+           (uintptr_t)gx.cimgRaw!=a.preview.color_addr||
+           (use_depth&&((uintptr_t)gx.zimgRaw!=a.preview.depth_addr||!a.preview.depth_clear))||
+           !a.preview.color_clear)return fail("unsupported preview draw target");
+        return bind(a.preview.color,use_depth?a.preview.depth:0)&&current_scissor();
+    }
     if(gx.hrActive||gx.cimgRawW!=W||gx.cimg.siz!=2||gx.cimg.fmt!=0||
        !gx.cimgRaw||((!a.live||use_depth)&&gx.cimgRaw==gx.zimgRaw))
         return fail("unsupported color target (need RGBA16 320x240)");
@@ -176,6 +197,7 @@ static void color_written(Img *c){
     }
 }
 static void mark_color_write(void){
+    if(a.preview.phase==2&&a.bound_c==a.preview.color){a.preview.draws++;return;}
     if(a.live)for(unsigned i=0;i<a.nc;++i)if(a.color[i].id==a.bound_c)color_written(&a.color[i]);
 }
 static void mark_depth_write(void){
@@ -325,7 +347,8 @@ static int material(rg64_state *s,rg64_material *m,int kind,int copy){
 }
 static uint8_t byte(float f){return (uint8_t)(f<=0?0:f>=255?255:f+0.5f);}
 static rg64_vertex vertex(float x,float y,float z,float w,float s,float t,const uint8_t rgba[4]){
-    rg64_vertex v={.position={(x*(2.f/W)-1.f)*w,(1.f-y*(2.f/H))*w,(2.f*z-1.f)*w,w},.uv={s,t}};
+    const int tw=a.bound_w?a.bound_w:W,th=a.bound_h?a.bound_h:H;
+    rg64_vertex v={.position={(x*(2.f/tw)-1.f)*w,(1.f-y*(2.f/th))*w,(2.f*z-1.f)*w,w},.uv={s,t}};
     memcpy(v.rgba,rgba,4);return v;
 }
 /* Software donor's decal compare permits z <= stored z + zTol. Its
@@ -401,8 +424,9 @@ static void bounds(uint32_t w0,uint32_t w1,int cyc,int b[4]){
     int x0=(w1>>12)&4095,y0=w1&4095,x1=(w0>>12)&4095,y1=w0&4095;
     if(cyc>=GX_CYC_COPY){b[0]=x0>>2;b[1]=y0>>2;b[2]=(x1>>2)+1;b[3]=(y1>>2)+1;}
     else {b[0]=(x0+3)>>2;b[1]=(y0+3)>>2;b[2]=(x1+3)>>2;b[3]=(y1+3)>>2;}
-    if(cyc<GX_CYC_COPY&&x1==(W-1)*4)b[2]=W;
-    if(cyc<GX_CYC_COPY&&y1==(H-1)*4)b[3]=H;
+    const int tw=a.preview.phase==2?PW:W,th=a.preview.phase==2?PH:H;
+    if(cyc<GX_CYC_COPY&&x1==(tw-1)*4)b[2]=tw;
+    if(cyc<GX_CYC_COPY&&y1==(th-1)*4)b[3]=th;
 }
 static int rect_vertices(rg64_vertex v[6],const int b[4],const uint8_t rgba[4],
                          float fx,float fy,float s0,float t0,float ds,float dt,int flip){
@@ -416,19 +440,61 @@ static int rect_vertices(rg64_vertex v[6],const int b[4],const uint8_t rgba[4],
     }
     return 1;
 }
+/* Player preview is an explicit lifetime, not a second interpretation of
+ * the main VI framebuffer's backing address. No guest-memory alias is
+ * registered for these transient GPU targets. The game supplies both
+ * addresses before its first clear, even before SETZIMG. */
+static int preview_fill(const int b[4],uint16_t hi,uint16_t lo){
+    if(gx.hrActive||gx.cimgRawW!=PW||gx.cimg.fmt!=0||gx.cimg.siz!=2||hi!=lo)
+        return fail("unsupported preview fill format");
+    uintptr_t addr=(uintptr_t)gx.cimgRaw;
+    int depth=addr==a.preview.depth_addr;
+    if(!depth&&addr!=a.preview.color_addr)return fail("unknown preview fill target");
+    int x0=b[0]>(int)gx.scissorX0?b[0]:(int)gx.scissorX0;
+    int y0=b[1]>(int)gx.scissorY0?b[1]:(int)gx.scissorY0;
+    int x1=b[2]<(int)gx.scissorX1?b[2]:(int)gx.scissorX1;
+    int y1=b[3]<(int)gx.scissorY1?b[3]:(int)gx.scissorY1;
+    int full=x0<=0&&y0<=0&&x1>=PW&&y1>=PH;
+    if(!full&&!(depth?a.preview.depth_clear:a.preview.color_clear))
+        return fail("partial initial preview clear");
+    if(!bind(depth?a.preview.scratch:a.preview.color,depth?a.preview.depth:0)||
+       !scissor(x0,y0,x1,y1))return 0;
+    if(depth){
+        float z=(float)gx_zdecomp(hi>>2)/262143.f;
+        if(!rg64_clear(a.r,RG64_CLEAR_DEPTH,NULL,fminf(z,1.f)))return fail("preview depth clear");
+        a.preview.depth_clear=1;
+    }else{
+        uint8_t c[4];rgba16(hi,c);
+        float clear[4]={c[0]/255.f,c[1]/255.f,c[2]/255.f,c[3]/255.f};
+        if(!rg64_clear(a.r,RG64_CLEAR_COLOR,clear,1.f))return fail("preview color clear");
+        a.preview.color_clear=1;
+    }
+    return 1;
+}
 void oot_gpu_fill(uint32_t w0,uint32_t w1){
     if(a.failed)return;
     int cyc=(gx.omH>>GX_CYC_SHIFT)&3,b[4];bounds(w0,w1,cyc,b);
     if(b[2]<=b[0]||b[3]<=b[1])return;
     if(cyc==GX_CYC_FILL){
-        if(gx.cimgRawW!=W||gx.cimg.siz!=2){fail("unsupported fill target");return;}
         uint16_t hi=(uint16_t)(gx.fillColor>>16),lo=(uint16_t)gx.fillColor;
+        if(a.preview.phase==2){
+            if(preview_fill(b,hi,lo))a.rectangles++;
+            return;
+        }
+        if(gx.cimgRawW!=W||gx.cimg.siz!=2||gx.cimg.fmt!=0||gx.hrActive){
+            fprintf(stderr,"[zc-fill] rect=%d,%d..%d,%d raw=%08x,%08x\n",b[0],b[1],b[2],b[3],w0,w1);
+            fail("unsupported fill target");return;
+        }
         if(hi!=lo){fail("alternating fill words not implemented");return;}
         if(gx.cimgRaw&&gx.cimgRaw==gx.zimgRaw){
             Img *d=image((uintptr_t)gx.zimgRaw,1);
             if(!d||!init_depth(d))return;
             float z=(float)gx_zdecomp(hi>>2)/262143.f;
-            if(!clear_depth(d,fminf(z,1.f),b[0],b[1],b[2],b[3]))return;
+            if(!clear_depth(d,fminf(z,1.f),
+                b[0]>(int)gx.scissorX0?b[0]:(int)gx.scissorX0,
+                b[1]>(int)gx.scissorY0?b[1]:(int)gx.scissorY0,
+                b[2]<(int)gx.scissorX1?b[2]:(int)gx.scissorX1,
+                b[3]<(int)gx.scissorY1?b[3]:(int)gx.scissorY1))return;
             mark_depth_write();
             if(probe_hits(b[0],b[1],b[2],b[3])&&probe_budget())
                 fprintf(stderr,"Probe: event=%u kind=depth-clear xy=%d,%d cmd=%08x depth=%08x z=%.7g\n",
@@ -636,7 +702,7 @@ void oot_gpu_reading(const void *p){
 }
 int oot_gpu_start(rg64 *r){
     if(!r||(a.r&&a.r!=r))return 0;
-    memset(&a,0,sizeof a);a.r=r;a.sc[0]=-1;a.probe_x=-1;return 1;
+    memset(&a,0,sizeof a);a.r=r;a.sc[0]=-1;a.probe_x=-1;a.bound_w=W;a.bound_h=H;return 1;
 }
 int oot_gpu_live_start(rg64 *r){
     if(!r||a.r||!rg64_enable_sampled_depth(r)||!oot_gpu_start(r))return 0;
@@ -648,7 +714,8 @@ int oot_gpu_live_begin_task(void){
     return 1;
 }
 int oot_gpu_live_end_task(void){
-    return a.live&&!a.failed&&(!a.copy_pending||fail("incomplete resident copy command"))&&rg64_flush(a.r);
+    return a.live&&!a.failed&&(!a.copy_pending||fail("incomplete resident copy command"))&&
+        (!a.preview.phase||fail("incomplete preview command sequence"))&&rg64_flush(a.r);
 }
 /* A narrow opt-in guest command for full-screen color-to-color copies.
  * Both addresses are encoded in consecutive G_NOOP words, not a native
@@ -674,7 +741,68 @@ int oot_gpu_resident_copy(uint32_t src,uint32_t dst,int opaque){
     if(old_c&&old_sc[0]>=0&&!scissor(old_sc[0],old_sc[1],old_sc[2],old_sc[3]))return 0;
     return 1;
 }
+static int preview_command(uint32_t tag,uint32_t word){
+    uint32_t addr=0x80000000u|(word&0xffffffu);
+    switch(tag){
+    case 0x5a434004u:
+        if(a.preview.phase||!valid_range(addr,PW*PH*2u))return fail("preview begin depth bounds");
+        a.preview.phase=1;a.preview.depth_addr=addr;a.preview.valid=0;
+        a.preview.color_clear=a.preview.depth_clear=0;return 1;
+    case 0x5a434005u:
+        if(a.preview.phase!=1||!valid_range(addr,PW*PH*2u)||
+           (addr<=a.preview.depth_addr?a.preview.depth_addr-addr:addr-a.preview.depth_addr)<PW*PH*2u)
+            return fail("preview begin color bounds/alias");
+        a.preview.color_addr=addr;
+        if(!a.preview.color)a.preview.color=rg64_color_create(a.r,PW,PH);
+        if(!a.preview.depth)a.preview.depth=rg64_depth_create(a.r,PW,PH);
+        if(!a.preview.scratch)a.preview.scratch=rg64_color_create(a.r,PW,PH);
+        if(!a.preview.color||!a.preview.depth||!a.preview.scratch)return fail("preview allocation");
+        a.preview.phase=2;return 1;
+    case 0x5a434006u:
+        if(a.preview.phase!=2||!a.preview.color_clear||!a.preview.depth_clear||
+           !rg64_flush(a.r))return fail("preview incomplete");
+        a.preview.phase=0;a.preview.valid=1;
+        return bind(0,0);
+    case 0x5a434007u: {
+        /* The exported texture lives in the actual 4 MiB shared game heap.
+           This exceptional 14 KiB transfer is not a presentation readback.
+           The GPU never exports the aliased main framebuffer or depth. */
+        if(a.preview.phase||!a.preview.valid||!valid_range(addr,PW*PH*2u)||
+           addr>0x80400000u-PW*PH*2u)return fail("preview texture export bounds");
+        for(unsigned i=0;i<a.nc;i++)if(addr<=a.color[i].addr?
+            a.color[i].addr-addr<PW*PH*2u:addr-a.color[i].addr<W*H*2u)
+            return fail("preview export aliases VI color");
+        for(unsigned i=0;i<a.nd;i++)if(addr<=a.depth[i].addr?
+            a.depth[i].addr-addr<PW*PH*2u:addr-a.depth[i].addr<W*H*2u)
+            return fail("preview export aliases main depth");
+        uint32_t old_c=a.bound_c,old_d=a.bound_d;int old_sc[4];memcpy(old_sc,a.sc,sizeof old_sc);
+        if(!bind(a.preview.color,0)||!rg64_read_rgba(a.r,a.pixels,sizeof a.pixels))
+            return fail("preview texture readback");
+        uint8_t *dst=(uint8_t*)(uintptr_t)addr;
+        for(int y=0;y<PH;y++)for(int x=0;x<PW;x++){
+            const uint8_t *p=a.pixels+4*((PH-1-y)*PW+x);
+            uint16_t v=(uint16_t)(((p[0]>>3)<<11)|((p[1]>>3)<<6)|((p[2]>>3)<<1)|(p[3]>=128));
+            dst[2*(y*PW+x)]=(uint8_t)(v>>8);dst[2*(y*PW+x)+1]=(uint8_t)v;
+        }
+        a.preview.exports++;
+        if(!bind(old_c,old_d))return 0;
+        if(old_c&&old_sc[0]>=0&&!scissor(old_sc[0],old_sc[1],old_sc[2],old_sc[3]))return 0;
+        return 1;
+    }
+    default:return fail("unknown preview tag");
+    }
+}
+void oot_gpu_preview_stats(uint64_t out[2]){out[0]=a.preview.draws;out[1]=a.preview.exports;}
 int oot_gpu_port_command(uint32_t tag,uint32_t word){
+    /* Donor software high-resolution pause/preview helpers may memcpy stale
+       RAM into the active framebuffer. They do not own pixels in live mode.
+       The live game emits explicit GPU copy/preview commands instead. */
+    if(a.live&&tag>=0x54585434u&&tag<=0x54585439u)return 1;
+    if(tag>=0x5a434004u&&tag<=0x5a434007u){
+        if(!a.live)fail("preview command outside live mode");
+        else preview_command(tag,word);
+        return 1;
+    }
     if(tag<0x5a434001u||tag>0x5a434003u)return 0;
     if(!a.live){fail("resident copy command outside live mode");return 1;}
     uint32_t address=0x80000000u|(word&0xffffffu);

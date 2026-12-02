@@ -83,7 +83,35 @@ int main(void){
     CHECK(oot_gpu_live_end_task()&&oot_gpu_resident_copies()==1);
     CHECK(oot_gpu_resident_copy(depth,FB,0)&&oot_gpu_resident_copies()==2);
     CHECK(rg64_get_stats(r,&b)&&b.readbacks==a.readbacks);
-    puts("S2DEX reference, cached source, resident copies and depth/color role transition passed");rc=0;
+    /* 64x112 preview color/depth deliberately alias disjoint portions of
+       the full-screen framebuffer's guest range. Neither may become a VI
+       target or overwrite the existing resident full-screen image. */
+    const uint32_t pd=FB+64*112*2,tex=BASE+0x110000;
+    uint8_t *saved=(uint8_t*)(uintptr_t)tex;
+    memset(saved,0x5a,64*112*2);
+    CHECK(oot_gpu_live_begin_task());
+    CHECK(oot_gpu_port_command(0x5a434004u,pd));
+    CHECK(oot_gpu_port_command(0x5a434005u,FB));
+    gx.scissorX0=gx.scissorY0=0;gx.scissorX1=64;gx.scissorY1=112;
+    gx.cimgRaw=gx.cimg.addr=(uint8_t*)(uintptr_t)pd;gx.cimgRawW=gx.cimg.width=64;
+    gx.omH=3u<<20;gx.fillColor=0xfffcfffcu;
+    oot_gpu_fill(0xf6000000u|(252u<<12)|444u,0);
+    gx.cimgRaw=gx.cimg.addr=(uint8_t*)(uintptr_t)FB;gx.fillColor=0xf801f801u;
+    oot_gpu_fill(0xf6000000u|(252u<<12)|444u,0);
+    gx.zimgRaw=(uint8_t*)(uintptr_t)pd;
+    gx.fillColor=0x07c107c1u;
+    oot_gpu_fill(0xf6000000u|(124u<<12)|444u,0);
+    CHECK(oot_gpu_port_command(0x5a434006u,0));
+    CHECK(oot_gpu_port_command(0x5a434007u,tex));
+    CHECK(oot_gpu_live_end_task());
+    for(unsigned y=0;y<112;y++)for(unsigned x=0;x<64;x++){
+        unsigned i=2*(y*64+x);
+        CHECK(saved[i]==(x<32?0x07:0xf8)&&saved[i+1]==(x<32?0xc1:1));
+    }
+    uint32_t addresses[16],count=0;
+    CHECK(oot_gpu_live_sync(FB,320*240*2,addresses,16,&count)&&count==1);
+    CHECK(fb[0]==ref[0]&&fb[1]==ref[1]);
+    puts("S2DEX, resident copies and isolated 64x112 preview passed");rc=0;
 done:
     if(r)oot_gpu_stop();gx_tex_flush();munmap(ram,SIZE);return rc;
 }
