@@ -1,7 +1,0 @@
-# Native geometry interpolation candidate
-
-Foundation base 463129a. Reuses donor pose replay from 44576e1, with explicit read-only replay, separate resources and no guest mapping/remapping. Every canonical task runs once; intermediate rejection does not advance game state. Resident only: the projected RDP, donor memory blend, color quantization and depth-TMEM experiments are excluded. The legacy ABI 1 layout and 15 versioned exports remain, with two additive RGDS64_LOCAL_3 functions for task poses and menu capabilities.
-
-30 Hz alternates masks 5 and 2 (1/3+canonical, then 2/3); 60 Hz uses 7. Canonical task duration and last extra replay wall time provide a conservative budget; over-budget work drops intermediates and uses a short cooldown. VI matches address, task and generation; late groups discard stale images, menu and resize cancel scheduled work. Host swaps are not panel flips. The existing owner poll interval is 4 ms; exact physical cadence remains a device gate.
-
-Tests: protected synthetic guest pages, independent framebuffer snapshots, command substitution and canonical generation integrity, invalid-pose fallback, 30/60 masks and deadline arithmetic. QEMU runs CPU-only cadence tests. Whole-game boot requires user-owned ROM, new game executable and matching DSO; do not overwrite previous working packages. Neither GPU performance nor pause/scene fidelity has been established on Mali.
