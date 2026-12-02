@@ -17,7 +17,9 @@ static bool enabled, trace, record, hud;
 static unsigned target_swap,target_tick,mode_flags,mode_filter,mode_strength;
 static int mode_width,mode_height;
 static uint64_t epoch,window_id,between_sum;
-static double epoch_seconds;
+static double bench_warmup,bench_measured;
+static int bench_level,bench_area;
+static bool bench_complete;
 static unsigned late_intervals,between_count,total_intervals;
 static char gpu_path[384];
 static Rg64PanfrostProfile profile;
@@ -103,7 +105,7 @@ void rgds_perf_reset_window(void)
     snapshot=(RgdsPerfSnapshot){.serial=++serial,.cpu_pct_one_core=-1,.rss_mib=-1,.audio_frames=-1};
     frames = count = ticks = 0;
     late_intervals=between_count=total_intervals=0;between_sum=0;
-    ++epoch;window_id=0;epoch_seconds=0;
+    ++epoch;window_id=0;bench_warmup=bench_measured=0;
     fast3d=(RgdsFast3DStats){0};render_calls=0;
     audio_frames=-1;
     draw_sum = pace_sum = blit_sum = swap_sum = max_interval = last_frame = 0;
@@ -120,6 +122,16 @@ void rgds_perf_init(void)
     const char *env = SDL_getenv("RGDS_PERF");
     trace=env&&!strcmp(env,"1");
     record=trace||(env&&!strcmp(env,"summary"));
+    bench_level=bench_area=0;bench_complete=false;
+    const char *efficiency=SDL_getenv("RGDS_PERF_EFFICIENCY");
+    if(efficiency&&*efficiency){
+        char extra;
+        if(!trace||sscanf(efficiency,"%d %d %c",&bench_level,&bench_area,&extra)!=2||
+           bench_level<1||bench_level>255||bench_area<1||bench_area>255){
+            bench_level=bench_area=0;
+            fputs("[rgds-perf] invalid efficiency target or trace disabled\n",stderr);
+        }else fprintf(stderr,"[rgds-perf] timed_efficiency level=%d area=%d warmup_s=5 measure_s=60\n",bench_level,bench_area);
+    }
     frequency=SDL_GetPerformanceFrequency();
     enabled=frequency&&(record||hud);
     target_swap=target_tick=0;mode_width=mode_height=0;
@@ -156,6 +168,7 @@ bool rgds_perf_set_hud(bool on)
     return true;
 }
 bool rgds_perf_trace_active(void){return enabled&&trace;}
+bool rgds_perf_benchmark_done(void){return bench_complete;}
 void rgds_perf_fast3d_frame(const RgdsFast3DStats *s)
 {
     if(!rgds_perf_trace_active()||!s)return;
@@ -292,9 +305,17 @@ void rgds_perf_present(uint64_t start, uint64_t drawn,
         sample.work_ms,render_calls?fast3d.host_ticks*scale/render_calls:-1.0,
         device.cpu_khz,device.cpu_min_khz,device.cpu_max_khz,device.cpu_governor,device.gpu_hz,device.gpu_governor,device.temp_mc);
     if(trace&&level_id>0&&area_id>0&&target_tick==30&&!(mode_flags&64u)){
-        if(epoch_seconds<65&&epoch_seconds+elapsed>=65)
-            fprintf(stderr,"[rgds-perf] benchmark_segment_ready epoch=%" PRIu64 " elapsed_s=%.3f\n",epoch,epoch_seconds+elapsed);
-        epoch_seconds+=elapsed;
+        /* Same window-boundary warmup policy as the host comparator.
+         * Never accidentally count a truncated 59.99 s measurement. */
+        if(bench_warmup<5)bench_warmup+=elapsed;
+        else if(bench_measured<60){
+            bench_measured+=elapsed;
+            if(bench_measured>=60){
+                fprintf(stderr,"[rgds-perf] benchmark_segment_ready epoch=%" PRIu64
+                    " warmup_s=%.3f measured_s=%.3f\n",epoch,bench_warmup,bench_measured);
+                if(bench_level==level_id&&bench_area==area_id)bench_complete=true;
+            }
+        }
     }
     frames = count = ticks = 0;
     late_intervals=between_count=total_intervals=0;between_sum=0;

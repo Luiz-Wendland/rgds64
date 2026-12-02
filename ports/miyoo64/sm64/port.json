@@ -148,7 +148,8 @@
     "capture identifies executable by SHA256; trace-only gfx_run duration is distinct from mixed host work and physical panel timing",
     "Panfrost samples deduplicate DRM clients, aggregate distinct same-device clients, report explicit invalid reason and raw engine time delta",
     "normal packaged shutdown exports immutable per-session CSV JSON Markdown reports from raw log after runtime cleanup",
-    "explicit frozen-scene throughput waits for stable target area, uses real Fast3D, drains GLES every eight poses, excludes panel swaps and simulation, stops for thermal or lifecycle events"
+    "explicit frozen-scene throughput waits for stable target area, uses real Fast3D, drains GLES every eight poses, excludes panel swaps and simulation, stops for thermal or lifecycle events",
+    "nonempty benchmark.flag with LEVEL AREA requests clean exit only after five seconds of whole warmup windows and sixty seconds of continuous matching normal-speed measurement"
   ],
   "distribution": "source-and-patches-only",
   "stage": {

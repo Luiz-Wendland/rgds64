@@ -59,5 +59,20 @@ int main(void){
     assert(!rgds_perf_now()&&!s->valid);
     SDL_setenv("RGDS_PERF","summary",1);rgds_perf_init();
     assert(rgds_perf_now()==clock_now&&!rgds_perf_trace_active());
-    puts("Perf: independent tick/swap counters, percentiles, history and reset passed");
+    SDL_setenv("RGDS_PERF","1",1);
+    SDL_setenv("RGDS_PERF_GPU","0",1);
+    SDL_setenv("RGDS_PERF_EFFICIENCY","16 1",1);
+    rgds_perf_init();
+    rgds_perf_mode(60,30,1024,1536,1,0,0);
+    rgds_perf_scene(16,1);
+    assert(!rgds_perf_benchmark_done());
+    for(unsigned w=0;w<65;w++){
+        for(unsigned i=0;i<60;i++){
+            if(i%2==0)rgds_perf_tick();
+            uint64_t t=clock_now;clock_now+=1001;
+            rgds_perf_present(t,t+100,t+200,t+300,clock_now);
+        }
+        assert(rgds_perf_benchmark_done()==(w==64));
+    }
+    puts("Perf: independent tick/swap counters, percentiles, history, reset and timed efficiency passed");
 }

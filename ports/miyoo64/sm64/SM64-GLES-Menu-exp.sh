@@ -28,6 +28,17 @@ if [ -z "${RGDS_PERF+x}" ]; then
         export RGDS_PERF=summary
     fi
 fi
+# An empty benchmark.flag still records an unrestricted diagnostic session.
+# A nonempty LEVEL AREA arms one automatic 5s+60s efficiency capture.
+if [ -z "${RGDS_PERF_EFFICIENCY+x}" ] && [ -s "$entry/state/benchmark.flag" ]; then
+    if IFS= read -r scene < "$entry/state/benchmark.flag"; then
+        export RGDS_PERF_EFFICIENCY="$scene"
+    fi
+fi
+if [ -n "${RGDS_PERF_EFFICIENCY:-}" ] && [ -n "${RGDS_PERF_THROUGHPUT:-}" ]; then
+    printf '%s\n' 'Choose one timed benchmark: benchmark.flag or throughput.flag.' >&2
+    exit 2
+fi
 case "$RGDS_PERF" in
     1|summary)
         export SDL_BANANA_TRACE=1

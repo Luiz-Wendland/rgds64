@@ -21,6 +21,8 @@ typedef struct {
 } RgdsFast3DStats;
 bool rgds_perf_set_hud(bool on);
 bool rgds_perf_trace_active(void);
+/* Dedicated timed efficiency capture may request clean exit at tick boundary. */
+bool rgds_perf_benchmark_done(void);
 void rgds_perf_fast3d_frame(const RgdsFast3DStats *stats);
 void rgds_perf_tick(void);
 const RgdsPerfSnapshot *rgds_perf_snapshot(void);

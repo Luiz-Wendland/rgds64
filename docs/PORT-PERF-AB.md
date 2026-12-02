@@ -207,3 +207,17 @@ Use at least three alternating matched pairs, inspect actual pixels/audio,
 and remove an optimization only after measuring its marginal effect and
 checking correctness. A difference inside measured run-to-run variation
 is inconclusive, not a proof of no benefit.
+
+### Recommended one-shot efficiency capture
+
+Instead of an empty benchmark.flag, put the intended level and area on one
+line (for example, `16 1`). The ordinary Ports launch now waits until that
+scene is reached. It collects five seconds of whole warmup windows and
+then at least 60 seconds of normal-speed uninterrupted windows using the
+same boundary policy as the host comparator. Menu/resume/scene/mode reset
+restarts the measurement. At completion the port exits cleanly at the end
+of the game iteration and writes all report files. It does not force a
+clock setting or certify that the capture passed the thermal/panel gates.
+An empty flag still leaves the game running for unrestricted diagnosis.
+Never use a nonempty efficiency marker and throughput.flag together.
+Remove the marker to play normally. Keep a save backup as with any test.
