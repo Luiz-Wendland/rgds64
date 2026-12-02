@@ -6,6 +6,8 @@
 #include <common_structs.h>
 #include <defines.h>
 #include <course.h>
+#include "objects.h"
+#include "update_objects.h"
 #define gRaceState_AS_U16
 #include "main.h"
 #include "code_800029B0.h"
@@ -21,7 +23,16 @@ hud_player playerHUD[4];
 f32 gCourseTimer;
 f32 gMiniMapMarkerScale;
 s32 gGamestate, gModeSelection, gIsMirrorMode, D_8018D320;
-u16 gRaceState, gDemoMode;
+u16 gRaceState, gDemoMode, gIsGamePaused;
+s32 gGlobalTimer;
+Object gObjectList[OBJECT_LIST_SIZE];
+s32 gItemWindowObjectByPlayerId[4];
+static u8 item_indices[1280];
+static u16 item_palette[256], lap_count[3][512];
+u8* gItemWindowTextures[16]={item_indices};
+u16* gItemWindowTLUTs[16]={item_palette};
+u16* gHudLapTextures[3]={lap_count[0],lap_count[1],lap_count[2]};
+u16 common_texture_hud_lap[256], common_texture_hud_time[512], common_texture_hud_normal_digit[1664];
 s16 gCurrentCourseId, gMiniMapX, gMiniMapY, D_8018D2B0, D_8018D2B8;
 s16 D_800E5520[20];
 u8 *D_8018D240 = pixels_i4;
@@ -60,6 +71,14 @@ int main(void)
     players[1].characterId = LUIGI;
     playerHUD[0].lapCount = 1;
     pixels_i4[0] = 0x7F;
+    ((u8*)common_texture_hud_lap)[1]=1;
+    ((u8*)common_texture_hud_time)[1]=1;
+    ((u8*)common_texture_hud_normal_digit)[1]=1;
+    ((u8*)lap_count[1])[1]=1;
+    ((u8*)item_palette)[0]=0xf8; ((u8*)item_palette)[1]=1;
+    gObjectList[0].state=2;
+    gObjectList[0].activeTexture=item_indices;
+    gObjectList[0].activeTLUT=(u8*)item_palette;
     ((u8*)common_tlut_portrait_mario)[0]=0xf8;
     ((u8*)common_tlut_portrait_mario)[1]=0x01; /* opaque red */
     ((u8*)common_tlut_portrait_luigi)[0]=0x07;
@@ -71,6 +90,18 @@ int main(void)
     assert(snap.racers[0].x == 24 && snap.racers[0].y == 37 && snap.racers[0].on_map);
     assert(snap.finish_y == 24 && snap.time_cs == 2250 && snap.lap == 2 && snap.max_laps == 3);
     assert(snap.outline_i4[0] == 0x7F);
+    assert(snap.header_valid && snap.item_valid && snap.item_art[0]==0xffff0000u);
+    gObjectList[0].textureListIndex=16;
+    players[0].effects=BANANA_SPINOUT_EFFECT;
+    ++gGlobalTimer;
+    assert(mk64_hud_read_donor(&snap) && !snap.item_valid && snap.racers[0].spin_phase==1);
+    assert(mk64_hud_read_donor(&snap) && snap.racers[0].spin_phase==1);
+    gIsGamePaused=1; ++gGlobalTimer;
+    assert(mk64_hud_read_donor(&snap) && snap.racers[0].spin_phase==1);
+    gIsGamePaused=0; players[0].effects=0;
+    for (int i=0;i<14;++i) { ++gGlobalTimer; assert(mk64_hud_read_donor(&snap)); }
+    assert(!snap.racers[0].spin_phase);
+    gObjectList[0].textureListIndex=0;
     assert((snap.portrait_mask & (1u << MARIO)) && snap.portraits[MARIO][0]==0xffff0000u);
     assert((snap.portrait_mask & (1u << LUIGI)) && snap.portraits[LUIGI][0]==0xff00ff00u);
     gCurrentCourseId = COURSE_YOSHI_VALLEY;

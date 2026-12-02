@@ -17,6 +17,7 @@ bool mk64_hud_capture(Mk64RaceHud *out, const Mk64HudInput *in)
     out->map_width = out->map_height = 0;
     out->racer_count = 0;
     out->portrait_mask = 0;
+    out->header_valid = out->item_valid = false;
     if (!in || !in->active || in->mode < MK64_HUD_GP || in->mode > MK64_HUD_BATTLE)
         return false;
     out->active = true;
@@ -48,6 +49,7 @@ bool mk64_hud_capture(Mk64RaceHud *out, const Mk64HudInput *in)
             continue;
         Mk64HudRacer *r = &out->racers[out->racer_count++];
         *r = (Mk64HudRacer){.character=src->character, .seat=src->seat, .kind=src->kind, .hidden=ranked && src->hidden,
+            .spin_phase=src->spin_phase<15 ? src->spin_phase : 0,
             .rank=ranked && src->kind != MK64_HUD_GHOST && src->rank <= MK64_HUD_RACERS ? src->rank : 0};
         const float x = src->world_x * in->marker_scale;
         const float y = src->world_z * in->marker_scale;
@@ -267,25 +269,46 @@ bool mk64_hud_draw(const Mk64RaceHud *hud, uint32_t *pixels, size_t stride, size
     return true;
 }
 
-/* Palette bytes use the same big-endian convention as the donor's CI
- * importer. Transparent entries remain transparent, not black rectangles. */
+/* The donor's texture importer reads palette and RGBA16 bytes in big-endian
+ * order. Keep alpha separate until the final opaque panel is composed. */
+static uint32_t rgba5551(const uint8_t *p)
+{
+    const unsigned v=(unsigned)p[0]<<8 | p[1];
+    const unsigned r=(v>>11)&31, g=(v>>6)&31, b=(v>>1)&31;
+    return ((v&1)?UINT32_C(0xff000000):0) |
+        (((r<<3)|(r>>2))<<16) | (((g<<3)|(g>>2))<<8) | ((b<<3)|(b>>2));
+}
+
+bool mk64_hud_decode_rgba16(uint32_t *out, size_t pixels, const uint8_t *src, size_t bytes)
+{
+    if (!out || !src || !pixels || (bytes&1) || pixels!=bytes/2) return false;
+    bool visible=false;
+    for (size_t i=0;i<pixels;++i) {
+        out[i]=rgba5551(src+i*2);
+        visible |= (out[i]>>24)!=0;
+    }
+    return visible;
+}
+
+bool mk64_hud_decode_ci8(uint32_t *out, size_t pixels, const uint8_t *src, size_t bytes,
+                        const uint8_t *palette, size_t palette_bytes)
+{
+    if (!out || !src || !palette || !pixels || bytes!=pixels || palette_bytes!=512) return false;
+    bool visible=false;
+    for (size_t i=0;i<pixels;++i) {
+        out[i]=rgba5551(palette+2u*src[i]);
+        visible |= (out[i]>>24)!=0;
+    }
+    return visible;
+}
+
 bool mk64_hud_set_portrait(Mk64RaceHud *hud, unsigned id, const uint8_t *indices,
     size_t index_bytes, const uint8_t *palette, size_t palette_bytes)
 {
     if (!hud || id >= MK64_HUD_PORTRAITS) return false;
     hud->portrait_mask &= (uint16_t)~(1u << id);
-    if (!indices || !palette || index_bytes != MK64_HUD_PORTRAIT_PIXELS ||
-        palette_bytes != 512) return false;
-    bool visible = false;
-    for (size_t i = 0; i < MK64_HUD_PORTRAIT_PIXELS; ++i) {
-        const unsigned ix = indices[i] * 2u;
-        const unsigned v = (unsigned)palette[ix] << 8 | palette[ix + 1];
-        const unsigned r = (v >> 11) & 31, g = (v >> 6) & 31, b = (v >> 1) & 31;
-        const unsigned a = (v & 1) ? 255 : 0;
-        hud->portraits[id][i] = (a << 24) | (((r << 3) | (r >> 2)) << 16) |
-            (((g << 3) | (g >> 2)) << 8) | ((b << 3) | (b >> 2));
-        visible |= a != 0;
-    }
+    const bool visible=mk64_hud_decode_ci8(hud->portraits[id],MK64_HUD_PORTRAIT_PIXELS,
+        indices,index_bytes,palette,palette_bytes);
     if (visible) hud->portrait_mask |= (uint16_t)(1u << id);
     return visible;
 }
@@ -298,15 +321,52 @@ static const Mk64HudRacer *by_rank(const Mk64RaceHud *hud, unsigned rank)
     return NULL;
 }
 
-static void portrait(Surface s, const uint32_t *art, int x, int y, int size)
+/* Fixed-size bounded sprite blit with nearest sampling and binary alpha. */
+static void sprite(Surface s,const uint32_t *art,int sw,int sh,int sx,int sy,
+                   int rw,int rh,int x,int y,int w,int h)
 {
-    /* All callers use bounded fixed rectangles; nearest preserves the ROM
-     * artwork. The source palette has one-bit alpha. */
-    for (int j=0; j<size; ++j)
-        for (int i=0; i<size; ++i) {
-            const uint32_t pixel=art[(j*32/size)*32 + i*32/size];
-            if (pixel >> 24) fill(s,x+i,y+j,1,1,pixel);
+    if (!art || sw<=0 || sh<=0 || sx<0 || sy<0 || rw<=0 || rh<=0 ||
+        rw>sw-sx || rh>sh-sy || w<=0 || h<=0) return;
+    for (int j=0;j<h;++j) for (int i=0;i<w;++i) {
+        const uint32_t p=art[(sy+j*rh/h)*sw+sx+i*rw/w];
+        if (p>>24) fill(s,x+i,y+j,1,1,p);
+    }
+}
+
+static void portrait(Surface s,const uint32_t *art,int x,int y,int size,unsigned phase,bool focus)
+{
+    if (!phase) {
+        fill(s,x-2,y-2,size+4,size+4,focus ? 0xfff2ce50 : 0xff383b44);
+        fill(s,x,y,size,size,0xff000000);
+        sprite(s,art,32,32,0,0,32,32,x,y,size,size);
+        return;
+    }
+    /* Rotate the backing and face together around their center. No changes to
+     * racer state, no cumulative pixel rotation and no simulation-rate change. */
+    const float a=(float)phase*(6.28318530718f/15.f);
+    const float cs=cosf(a),sn=sinf(a),half=size*.5f;
+    const int r=(size+4)*3/4;
+    for (int j=-r;j<=r;++j) for (int i=-r;i<=r;++i) {
+        const float u=(i+.5f)*cs+(j+.5f)*sn+half;
+        const float v=-(i+.5f)*sn+(j+.5f)*cs+half;
+        if (u < -2 || v < -2 || u >= size+2 || v >= size+2) continue;
+        uint32_t p=focus ? 0xfff2ce50 : 0xff383b44;
+        if (u>=0 && v>=0 && u<size && v<size) {
+            const unsigned tx=(unsigned)(u*32/size),ty=(unsigned)(v*32/size);
+            p=art[ty*32+tx];
+            if (!(p>>24)) p=0xff000000;
         }
+        fill(s,x+size/2+i,y+size/2+j,1,1,p);
+    }
+}
+
+static void native_timer(Surface s,const Mk64RaceHud *hud)
+{
+    const uint32_t cs=hud->time_cs<=599999?hud->time_cs:599999;
+    const unsigned glyphs[]={cs/60000,cs/6000%10,10,cs/1000%6,cs/100%10,11,cs/10%10,cs%10};
+    sprite(s,hud->time_art,32,16,0,0,32,16,197,13,32,16);
+    for (unsigned i=0;i<8;++i)
+        sprite(s,hud->digits_art,104,16,(int)glyphs[i]*8,0,8,16,231+(int)i*8,13,8,16);
 }
 
 bool mk64_hud_draw_native(const Mk64RaceHud *hud, uint32_t *pixels, size_t stride, size_t capacity)
@@ -333,14 +393,20 @@ bool mk64_hud_draw_native(const Mk64RaceHud *hud, uint32_t *pixels, size_t strid
     char label[20];
     if (hud->lap && hud->lap <= hud->max_laps && hud->max_laps <= 9) {
         snprintf(label,sizeof label,"LAP %u/%u",hud->lap,hud->max_laps);
-        text(s,12,13,2,label,0xfff1dce7);
+        if (hud->header_valid && hud->lap<=3) {
+            sprite(s,hud->lap_art,32,8,0,0,32,8,13,17,32,8);
+            sprite(s,hud->lap_count_art,32,16,0,0,32,16,49,13,32,16);
+        } else text(s,12,13,2,label,0xfff1dce7);
     }
     if (hud->time_valid) {
         const uint32_t cs=hud->time_cs <= 599999 ? hud->time_cs : 599999;
         snprintf(label,sizeof label,"%02u:%02u.%02u",(unsigned)(cs/6000),
             (unsigned)(cs/100%60),(unsigned)(cs%100));
-        text(s,208,13,2,label,0xffd0f3a4);
+        if (hud->header_valid) native_timer(s,hud);
+        else text(s,208,13,2,label,0xffd0f3a4);
     }
+    if (hud->item_valid && !hud->finished)
+        sprite(s,hud->item_art,40,32,0,0,40,32,140,5,40,32);
     if (ranked) {
         for (unsigned i=0; i<4; ++i) {
             const Mk64HudRacer *r=slots[i];
@@ -349,13 +415,14 @@ bool mk64_hud_draw_native(const Mk64RaceHud *hud, uint32_t *pixels, size_t strid
             const int x=hud->finished ? 14+(int)(i%2)*64 : 19;
             const int y=hud->finished ? 58+(int)(i/2)*65 : 48+(int)i*45;
             const bool focus=r->kind == MK64_HUD_HUMAN && !r->hidden;
-            fill(s,x-2,y-2,size+4,size+4,focus ? 0xfff2ce50 : 0xff383b44);
-            fill(s,x,y,size,size,0xff000000);
-            portrait(s,hud->portraits[r->hidden?MK64_HUD_QUESTION:r->character],x,y,size);
+            portrait(s,hud->portraits[r->hidden?MK64_HUD_QUESTION:r->character],x,y,size,
+                     hud->finished || r->hidden ? 0 : r->spin_phase,focus);
             if (!r->hidden) {
                 const char rank[2]={(char)('1'+i),0};
                 fill(s,x,y+size-16,14,16,0xff181a20);
-                text(s,x+2,y+size-15,2,rank,0xfffff5c7);
+                if (hud->header_valid)
+                    sprite(s,hud->digits_art,104,16,(int)(i+1)*8,0,8,16,x+2,y+size-16,8,16);
+                else text(s,x+2,y+size-15,2,rank,0xfffff5c7);
             }
         }
     } else {

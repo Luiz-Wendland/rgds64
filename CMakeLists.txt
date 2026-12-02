@@ -208,3 +208,12 @@ if(RG64_BUILD_FAST3D_PORT_PROBE)
     set_tests_properties(fast3d-pc-gpu PROPERTIES ENVIRONMENT
         "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
 endif()
+
+# Standalone ROM-free MK64 HUD regression, including texture decoding and bounds.
+add_executable(rgds64-mk64-hud-test
+    ports/miyoo64/mk64/tests/test_mk64_race_panel.c
+    ports/miyoo64/mk64/src/mk64_race_panel.c)
+target_include_directories(rgds64-mk64-hud-test PRIVATE ports/miyoo64/mk64/src)
+target_compile_options(rgds64-mk64-hud-test PRIVATE -UNDEBUG -Wall -Wextra -Wpedantic)
+target_link_libraries(rgds64-mk64-hud-test PRIVATE m)
+add_test(NAME mk64-race-hud COMMAND rgds64-mk64-hud-test)
