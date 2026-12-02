@@ -1,0 +1,616 @@
+diff --git a/mario-kart-64/base-psp/src/port/sdl/asset_wire.h b/mario-kart-64/base-psp/src/port/sdl/asset_wire.h
+new file mode 100644
+index 0000000..acb52ba
+--- /dev/null
++++ b/mario-kart-64/base-psp/src/port/sdl/asset_wire.h
+@@ -0,0 +1,93 @@
++#ifndef MK64_ASSET_WIRE_H
++#define MK64_ASSET_WIRE_H
++
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++
++#if defined(RGDS_BANANAOS) && UINTPTR_MAX > UINT32_MAX
++#define MK64_ASSET_VERSION 2
++#define MK64_RECIPE_MAGIC "MK64RCP2"
++#define MK64_RELOC_ENTRY_BYTES 12
++#else
++#define MK64_ASSET_VERSION 1
++#define MK64_RECIPE_MAGIC "MK64RCP1"
++#define MK64_RELOC_ENTRY_BYTES 8
++#endif
++
++#define MK64_RELOC_ABSOLUTE UINT32_C(0x80000000)
++
++struct AssetHeader {
++    char magic[8];
++    uint32_t version, region_addr;
++#if MK64_ASSET_VERSION == 2
++    uint32_t region_addr_hi;  /* v2 address is an unaligned little-endian u64 on disk. */
++#endif
++    uint32_t region_size, reloc_count, sym_count, names_size, build_id, data_crc, data_off;
++};
++
++_Static_assert(sizeof(struct AssetHeader) == (MK64_ASSET_VERSION == 2 ? 48 : 44), "asset header layout");
++_Static_assert(sizeof(uintptr_t) == MK64_RELOC_ENTRY_BYTES - 4 || MK64_ASSET_VERSION == 1,
++               "ARM64 relocation width");
++
++static inline uint64_t mk64_asset_address(const struct AssetHeader *h) {
++#if MK64_ASSET_VERSION == 2
++    return ((uint64_t)h->region_addr_hi << 32) | h->region_addr;
++#else
++    return h->region_addr;
++#endif
++}
++
++static inline void mk64_asset_set_address(struct AssetHeader *h, uintptr_t addr) {
++    h->region_addr = (uint32_t)addr;
++#if MK64_ASSET_VERSION == 2
++    h->region_addr_hi = (uint32_t)((uint64_t)addr >> 32);
++#endif
++}
++
++static inline uint32_t mk64_reloc_read(const uint8_t *slot, uint64_t *target) {
++    uint32_t off;
++    memcpy(&off, slot, 4);
++    *target = 0;
++#if MK64_ASSET_VERSION == 2
++    memcpy(target, slot + 4, 8);
++#else
++    uint32_t word;
++    memcpy(&word, slot + 4, 4);
++    *target = word;
++#endif
++    return off;
++}
++
++/* The CRC covers the zeroed pointer slots. Apply after verifying it. Decode
++ * unaligned wire records via memcpy and reject out-of-bounds, overlap and overflow. */
++static inline int mk64_relocate(uint8_t *region, uint32_t size, uintptr_t base,
++                               const uint8_t *entries, uint32_t count, int apply) {
++    const uint32_t width = MK64_RELOC_ENTRY_BYTES - 4;
++    uint32_t prev_end = 0;
++    for (uint32_t i = 0; i < count; ++i, entries += MK64_RELOC_ENTRY_BYTES) {
++        uint64_t value;
++        const uint32_t wire_off = mk64_reloc_read(entries, &value);
++        const uint32_t off = wire_off & ~MK64_RELOC_ABSOLUTE;
++        if (size < width || off < prev_end || off > size - width) return 0;
++        if (!(wire_off & MK64_RELOC_ABSOLUTE)) {
++            if (value > size || value > UINTPTR_MAX - base) return 0;
++            value += base;
++        }
++        if (width == 4 && value > UINT32_MAX) return 0;
++        if (apply) {
++#if MK64_ASSET_VERSION == 2
++            memcpy(region + off, &value, sizeof(value));
++#else
++            const uint32_t word = (uint32_t)value;
++            memcpy(region + off, &word, sizeof(word));
++#endif
++        } else {
++            memset(region + off, 0, width);
++        }
++        prev_end = off + width;
++    }
++    return 1;
++}
++
++#endif
+diff --git a/mario-kart-64/base-psp/src/port/sdl/assets_handheld.c b/mario-kart-64/base-psp/src/port/sdl/assets_handheld.c
+index 5d95103..c0ac468 100644
+--- a/mario-kart-64/base-psp/src/port/sdl/assets_handheld.c
++++ b/mario-kart-64/base-psp/src/port/sdl/assets_handheld.c
+@@ -27,6 +27,7 @@
+ #include <fcntl.h>
+ #include "port.h"
+ #include "port_assets.h"
++#include "asset_wire.h"
+ #include "savestate.h" /* SAVESTATE_EXCLUDE: nothing here is game state */
+ #include "miyoo_romfind.h"
+ 
+@@ -189,11 +190,11 @@ static const PortAssetRecipe* sRecipes;
+ static const u8* sLiterals;
+ static const PortAssetCourseDl* sCourses;
+ static const PortAssetBlock* sBlocks;
+-static const PortAssetReloc* sRelocs;
++static const u8* sRelocs;
+ static u32 sBlobStamp;   /* "STMP" trailer: the build stamp of the executable the table was emitted for */
+ static char sBlobPath[512];
+ 
+-static u32 read_le32(const u8* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (p[3] << 24); }
++static u32 read_le32(const u8* p) { return p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24); }
+ 
+ /* recipes.bin next to the executable (the game's folder), else in the data dirs. */
+ static int blob_locate(const char* exe_dir) {
+@@ -230,7 +231,7 @@ static u8* blob_load(u32* out_len, char* err, u32 errlen) {
+     buf = malloc((size_t) len);
+     if (!buf || fread(buf, 1, (size_t) len, f) != (size_t) len) { snprintf(err, errlen, "cannot read recipes.bin"); fclose(f); free(buf); return NULL; }
+     fclose(f);
+-    if (memcmp(buf, "MK64RCP1", 8) != 0) { snprintf(err, errlen, "recipes.bin is not a recipe table (this build cannot extract from a ROM)"); free(buf); return NULL; }
++    if (memcmp(buf, MK64_RECIPE_MAGIC, 8) != 0) { snprintf(err, errlen, "recipes.bin is not a recipe table (this build cannot extract from a ROM)"); free(buf); return NULL; }
+     *out_len = (u32) len;
+     return buf;
+ }
+@@ -238,10 +239,11 @@ static u8* blob_load(u32* out_len, char* err, u32 errlen) {
+ static int blob_parse(u8* buf, u32 len) {
+     const u8* p = buf;
+     uint64_t need;
++    if (len < sizeof(PortAssetBlobHeader) || memcmp(buf, MK64_RECIPE_MAGIC, 8) != 0) return 0;
+     sH = (const PortAssetBlobHeader*) p; p += sizeof(*sH);
+-    need = sizeof(*sH) + (uint64_t) sH->recipe_count * sizeof(PortAssetRecipe) + (((uint64_t) sH->literal_size + 3) & ~3u)
++    need = sizeof(*sH) + (uint64_t) sH->recipe_count * sizeof(PortAssetRecipe) + (((uint64_t) sH->literal_size + 3) & ~UINT64_C(3))
+          + (uint64_t) sH->pattern_count * sizeof(PortAssetPattern) + (uint64_t) sH->course_count * sizeof(PortAssetCourseDl)
+-         + (uint64_t) sH->block_count * sizeof(PortAssetBlock) + (uint64_t) sH->reloc_count * sizeof(PortAssetReloc);
++         + (uint64_t) sH->block_count * sizeof(PortAssetBlock) + (uint64_t) sH->reloc_count * MK64_RELOC_ENTRY_BYTES;
+     if (need > len) return 0;
+     if (sH->max_block > 64u << 20 || sH->max_unpacked > 64u << 20 || sH->region_size > 256u << 20) return 0;
+     sRecipes = (const PortAssetRecipe*) p; p += sH->recipe_count * sizeof(PortAssetRecipe);
+@@ -249,7 +251,7 @@ static int blob_parse(u8* buf, u32 len) {
+     sPatterns = (const PortAssetPattern*) p; p += sH->pattern_count * sizeof(PortAssetPattern);
+     sCourses = (const PortAssetCourseDl*) p; p += sH->course_count * sizeof(PortAssetCourseDl);
+     sBlocks = (const PortAssetBlock*) p; p += sH->block_count * sizeof(PortAssetBlock);
+-    sRelocs = (const PortAssetReloc*) p; p += sH->reloc_count * sizeof(PortAssetReloc);
++    sRelocs = p; p += sH->reloc_count * MK64_RELOC_ENTRY_BYTES;
+     (void) p;
+     {   /* every pattern index a recipe names must exist */
+         u32 i;
+@@ -409,10 +411,9 @@ static int generate(const char* rom_path, void (*progress)(const char*, int), ch
+     /* Verify before the pointers go in: crc of the region with pointer words
+      * zero (literal recipes carry their link-time pointer values: clear them). */
+     if (progress) progress("Checking the data", 90);
+-    for (i = 0; i < sH->reloc_count; i++) {
+-        u32 o = sRelocs[i].off & 0x7FFFFFFFu;
+-        if (region_size < 4 || o > region_size - 4) { snprintf(err, errlen, "reloc %u outside the region", (unsigned) i); return 0; }
+-        *(u32*) (region + o) = 0;
++    if (!mk64_relocate(region, region_size, (uintptr_t)region, sRelocs, sH->reloc_count, 0)) {
++        snprintf(err, errlen, "bad pointer relocation table");
++        return 0;
+     }
+     {
+         u32 crc = 0, at = 0;
+@@ -430,12 +431,11 @@ static int generate(const char* rom_path, void (*progress)(const char*, int), ch
+     /* Absolute pointers: this ELF runs at its link address, so a module-
+      * relative target (flag) is the final value and a region-relative one is
+      * region + target. */
+-    for (i = 0; i < sH->reloc_count; i++) {
+-        const PortAssetReloc* rl = &sRelocs[i];
+-        u32 v = (rl->off & 0x80000000u) ? rl->target : (u32) (uintptr_t) region + rl->target;
+-        *(u32*) (region + (rl->off & 0x7FFFFFFFu)) = v;
+-        if (progress && (i & 4095) == 0) progress("Linking the data", 94 + (int) ((uint64_t) i * 1 / sH->reloc_count));
++    if (!mk64_relocate(region, region_size, (uintptr_t)region, sRelocs, sH->reloc_count, 1)) {
++        snprintf(err, errlen, "bad pointer relocation table");
++        return 0;
+     }
++    if (progress) progress("Linking the data", 94);
+     port_log_always("assets: generated from %s in %u ms\n", rom_path, (unsigned) ((port_time_us() - t0) / 1000));
+     return 1;
+ fail:
+@@ -454,11 +454,6 @@ fail:
+  * is the region verbatim; data_crc covers it. build_id is recipes.bin's cache
+  * id: it changes with any code change (pointer values), so a cache from
+  * another build is regenerated, never loaded. */
+-struct AssetHeader {
+-    char magic[8];
+-    u32 version, region_addr, region_size, reloc_count, sym_count, names_size, build_id, data_crc, data_off;
+-};
+-
+ static void screen_progress(const char* what, int pct);
+ static int write_cache(const char* path, char* err, u32 errlen) {
+     u32 region_size = (u32) (__assets_end - __assets_start);
+@@ -473,12 +468,17 @@ static int write_cache(const char* path, char* err, u32 errlen) {
+     setvbuf(f, NULL, _IOFBF, 256 * 1024);
+     memset(&h, 0, sizeof(h));
+     memcpy(h.magic, "MK64ASST", 8);
+-    h.version = 1; h.region_addr = (u32) (uintptr_t) __assets_start; h.region_size = region_size;
++    h.version = MK64_ASSET_VERSION;
++    mk64_asset_set_address(&h, (uintptr_t)__assets_start); h.region_size = region_size;
+     h.reloc_count = sH->reloc_count; h.build_id = port_build_stamp;
+     hdrlen = (u32) sizeof(h) + sH->reloc_count * 4;
+     h.data_off = (hdrlen + 4095) & ~4095u;
+     fwrite(&h, 1, sizeof(h), f);
+-    for (i = 0; i < sH->reloc_count; i++) { u32 o = sRelocs[i].off & 0x7FFFFFFFu; fwrite(&o, 4, 1, f); }
++    for (i = 0; i < sH->reloc_count; i++) {
++        uint64_t value;
++        u32 o = mk64_reloc_read(sRelocs + i * MK64_RELOC_ENTRY_BYTES, &value) & ~MK64_RELOC_ABSOLUTE;
++        fwrite(&o, 4, 1, f);
++    }
+     while (hdrlen < h.data_off) { fputc(0, f); hdrlen++; }
+     while (off < region_size) {
+         u32 n = region_size - off; if (n > 256 * 1024) n = 256 * 1024;
+@@ -517,11 +517,13 @@ static int try_load(const char* path, char* err, u32 errlen) {
+     FILE* f = fopen(path, "rb");
+     if (f == NULL) { snprintf(err, errlen, "not found"); return 0; }
+     setvbuf(f, NULL, _IOFBF, 256 * 1024);
+-    if (fread(&h, 1, sizeof(h), f) != sizeof(h) || memcmp(h.magic, "MK64ASST", 8) != 0 || h.version != 1) {
++    if (fread(&h, 1, sizeof(h), f) != sizeof(h) || memcmp(h.magic, "MK64ASST", 8) != 0 || h.version != MK64_ASSET_VERSION) {
+         snprintf(err, errlen, "not an MK64 asset cache"); fclose(f); return 0;
+     }
+-    if (h.region_addr != (u32) (uintptr_t) __assets_start || h.region_size != region_size) {
+-        snprintf(err, errlen, "from another version of the game (region %08X+%u, this build %08X+%u)", (unsigned) h.region_addr, (unsigned) h.region_size, (unsigned) (uintptr_t) __assets_start, (unsigned) region_size);
++    if (mk64_asset_address(&h) != (uintptr_t)__assets_start || h.region_size != region_size) {
++        snprintf(err, errlen, "from another version of the game (region %llX+%u, this build %llX+%u)",
++                 (unsigned long long)mk64_asset_address(&h), (unsigned)h.region_size,
++                 (unsigned long long)(uintptr_t)__assets_start, (unsigned)region_size);
+         fclose(f); return 0;
+     }
+     if (h.build_id != port_build_stamp) {
+diff --git a/mario-kart-64/base-psp/tools/psp/asset_format.py b/mario-kart-64/base-psp/tools/psp/asset_format.py
+new file mode 100644
+index 0000000..7ef9e7a
+--- /dev/null
++++ b/mario-kart-64/base-psp/tools/psp/asset_format.py
+@@ -0,0 +1,36 @@
++"""Wire formats common to the Kart asset writer, recipe generator and emitter."""
++import struct
++import zlib
++
++HEADERS = {1: struct.Struct('<8s9I'), 2: struct.Struct('<8sIQ7I')}
++RECIPE_MAGIC = {1: b'MK64RCP1', 2: b'MK64RCP2'}
++ABSOLUTE = 0x80000000
++
++
++def validate_slots(offsets, size, width):
++    end = 0
++    for off in offsets:
++        if off < end or off >= ABSOLUTE or off + width > size or (width == 8 and off % 4):
++            raise ValueError(f'invalid or overlapping pointer slot {off:#x}')
++        end = off + width
++
++
++def unpack_asset(data):
++    magic, ver = struct.unpack_from('<8sI', data)
++    if magic != b'MK64ASST' or ver not in HEADERS:
++        raise ValueError('unsupported MK64 asset header')
++    header = HEADERS[ver]
++    _, _, addr, size, nrel, nsym, nnames, bid, crc, pad = header.unpack_from(data)
++    rel_end = header.size + 4 * nrel
++    sym_end = rel_end + 16 * nsym
++    names_end = sym_end + nnames
++    payload_off = pad if pad else (names_end + 15) & ~15
++    if payload_off < names_end or payload_off + size != len(data):
++        raise ValueError('invalid MK64 asset payload extent')
++    offsets = [x[0] for x in struct.iter_unpack('<I', data[header.size:rel_end])]
++    width = 8 if ver == 2 else 4
++    validate_slots(offsets, size, width)
++    payload = data[payload_off:]
++    if zlib.crc32(payload) != crc:
++        raise ValueError('MK64 asset payload CRC mismatch')
++    return ver, addr, size, bid, offsets, data[rel_end:sym_end], data[sym_end:names_end], payload
+diff --git a/mario-kart-64/base-psp/tools/psp/derive_recipes.py b/mario-kart-64/base-psp/tools/psp/derive_recipes.py
+index 01b1c96..0af54b3 100644
+--- a/mario-kart-64/base-psp/tools/psp/derive_recipes.py
++++ b/mario-kart-64/base-psp/tools/psp/derive_recipes.py
+@@ -56,20 +56,14 @@ def apply_pattern(b, shapes):
+         out[i:i+4] = apply_shape(b[i:i+4], shapes[(i//4) % len(shapes)])
+     return bytes(out)
+ 
++from asset_format import unpack_asset
++
+ def load_assets(path):
+-    d = open(path,'rb').read()
+-    magic, ver, addr, size, nrel, nsym, nnames, bid, crc, pad = struct.unpack_from('<8sIIIIIIIII', d, 0)
+-    p = 44
+-    relocs = list(struct.unpack_from('<%dI'%nrel, d, p)); p += nrel*4
+-    symtab = p; p += nsym*16
+-    names = d[p:p+nnames]; p += nnames
++    ver, addr, size, bid, relocs, symtab, names, payload = unpack_asset(open(path, 'rb').read())
+     syms = []
+-    for i in range(nsym):
+-        off, sz, h, nm = struct.unpack_from('<IIII', d, symtab + i*16)
++    for off, sz, _, nm in struct.iter_unpack('<IIII', symtab):
+         syms.append((names[nm:names.index(b'\x00', nm)].decode(), off, sz))
+-    p = pad if pad else (p + 15) & ~15  # header's last word: explicit data offset (page-aligned builds)
+-    load_assets.build_id = bid
+-    return addr, size, relocs, syms, d[p:p+size]
++    return ver, size, bid, relocs, syms, payload
+ 
+ # ---------------------------------------------------------------- main
+ def main():
+@@ -79,8 +73,11 @@ def main():
+     ap.add_argument('--report', default=None)
+     a = ap.parse_args()
+     rom = open(a.rom, 'rb').read()
+-    addr, size, relocs, syms, data = load_assets(a.assets)
+-    relset = set(relocs)
++    asset_version, size, build_id, relocs, syms, data = load_assets(a.assets)
++    pointer_width = 8 if asset_version == 2 else 4
++    # The matcher compares 4-byte transform units. Mask both halves of
++    # each ARM64 pointer, even when the upper half contains zeros.
++    relocation_words = [r + w for r in relocs for w in range(0, pointer_width, 4)]
+ 
+     # candidate sources (cached: mio0 decode in python is slow)
+     cache = a.cache or (a.assets + '.mio0cache')
+@@ -92,7 +89,7 @@ def main():
+             b = mio0_decode(rom, m.start())
+             if b: blocks.append((m.start(), b, mio0_decode.consumed))
+         pickle.dump(blocks, open(cache, 'wb'))
+-    if len(blocks[0]) == 2:  # old cache without lengths
++    if blocks and len(blocks[0]) == 2:  # old cache without lengths
+         blocks = [(o, b, len(mio0_decode(rom, o)) and mio0_decode.consumed) for o, b in blocks]
+         pickle.dump(blocks, open(cache, 'wb'))
+     block_len = {o: (l, len(b)) for o, b, l in blocks}
+@@ -222,14 +219,18 @@ def verify_at(b, sz, rel_in, cb, start, xf):
+     for name, off, sz in syms:
+         # trailing zero bytes are alignment padding (the region starts zeroed): match the content only
+         full = sz
+-        stripped = len(data[off:off+sz].rstrip(b'\0'))
++        symbol_slots = [r - off for r in relocs if off <= r < off + sz]
++        if symbol_slots and symbol_slots[-1] + pointer_width > sz:
++            sys.exit(f'{name}: pointer slot crosses a symbol boundary')
++        stripped = max(len(data[off:off+sz].rstrip(b'\0')),
++                       symbol_slots[-1] + pointer_width if symbol_slots else 0)
+         if stripped == 0:
+             stats['ZERO'] += 1; continue
+         # (the last symbol of a page-aligned region carries up to 4 KB of padding)
+         if stripped < sz and (sz - stripped) <= 4096 and '_packed_dl_' not in name:  # packed DLs must keep exact extents (contiguous stream)
+             sz = stripped
+         b = data[off:off+sz]
+-        rel_in = sorted(r - off for r in relocs if off <= r < off+sz)
++        rel_in = sorted(r - off for r in relocation_words if off <= r < off+sz)
+         m = re.match(r'd_course_(\w+?)_packed_dl_([0-9A-F]+)$', name)
+         if m:
+             unpack_syms[m.group(1)].append((int(m.group(2), 16), off, sz, name)); continue
+@@ -447,7 +448,8 @@ def try_search(b, sz, rel_in, pats, streams):
+         elif xf != 'id': seg = apply_pattern(seg, pat_by_id[int(xf[3:])])
+         sim[off:off + sz] = seg[:sz]
+     for r in relocs:
+-        ref[r:r + 4] = bytes(4); sim[r:r + 4] = bytes(4)
++        ref[r:r + pointer_width] = bytes(pointer_width)
++        sim[r:r + pointer_width] = bytes(pointer_width)
+     if sim != ref:
+         import bisect
+         bad = [i for i in range(0, size, 4) if sim[i:i + 4] != ref[i:i + 4]]
+@@ -483,7 +485,8 @@ def try_search(b, sz, rel_in, pats, streams):
+     used_blocks = sorted(set(r[5] for r in recipes if r[3] == 'MIO0'))
+     js = {
+         'region_size': size,
+-        'build_id': load_assets.build_id,  # emit_recipes.py refuses an assets.bin with another layout
++        'asset_version': asset_version,
++        'build_id': build_id,  # emit_recipes.py refuses an assets.bin with another layout
+         'patterns': [list(p) for p, pid in sorted(patterns.items(), key=lambda kv: kv[1])],
+         'recipes': [{'name': n, 'off': o, 'size': sz, 'kind': k, 'xform': x, 'src': src,
+                      'extra': (extra.hex() if k == 'LITERAL' else extra)} for n, o, sz, k, x, src, extra in recipes],
+@@ -492,7 +495,7 @@ def try_search(b, sz, rel_in, pats, streams):
+     }
+     json.dump(js, open(a.o, 'w'))
+     print('wrote %s: %d recipes, %d patterns, %d courses, %d mio0 blocks (max decomp %d)' % (
+-        a.o, len(recipes), len(patterns), len(courses), len(used_blocks), max(block_len[o][1] for o in used_blocks)))
++        a.o, len(recipes), len(patterns), len(courses), len(used_blocks), max((block_len[o][1] for o in used_blocks), default=0)))
+ 
+ if __name__ == '__main__':
+     main()
+diff --git a/mario-kart-64/base-psp/tools/psp/emit_recipes.py b/mario-kart-64/base-psp/tools/psp/emit_recipes.py
+index c01f766..e192f25 100644
+--- a/mario-kart-64/base-psp/tools/psp/emit_recipes.py
++++ b/mario-kart-64/base-psp/tools/psp/emit_recipes.py
+@@ -8,6 +8,8 @@
+ """
+ import argparse, json, struct, zlib
+ 
++from asset_format import ABSOLUTE, RECIPE_MAGIC, unpack_asset
++
+ SHAPE = {'4': 0, '22': 1, '211': 2, '112': 3, '1111': 4}
+ KIND = {'RAW': 1, 'MIO0': 2, 'LITERAL': 3, 'RELOCS': 4, 'UNPACK': 5}
+ XF = {'id': 0, 'sw16': 1, 'sw32': 2}
+@@ -18,22 +20,21 @@ def main():
+     a = ap.parse_args()
+     js = json.load(open(a.json))
+     d = open(a.assets, 'rb').read()
+-    magic, ver, addr, size, nrel, nsym, nnames, bid, crc, pad = struct.unpack_from('<8sIIIIIIIII', d, 0)
+-    assert size == js['region_size'], 'assets.bin region size differs from the recipes'
+-    # The recipes record region OFFSETS: any relink that moves a symbol (new
+-    # asset, compiler or flag change) needs `assets-recipes` again. Same size
+-    # but a different layout would otherwise pass here and fail the CRC on the
+-    # device with a misleading "wrong ROM?".
++    ver, addr, size, bid, relocs, _, _, payload = unpack_asset(d)
++    if size != js['region_size']:
++        raise SystemExit('assets.bin region size differs from the recipes')
++    if js.get('asset_version', 1) != ver:
++        raise SystemExit('recipes are for a different pointer width: run assets-recipes')
+     if 'build_id' in js and js['build_id'] != bid:
+         raise SystemExit('recipes are for another asset layout (build id %08x, assets.bin %08x): run assets-recipes' % (js['build_id'], bid))
+-    relocs = list(struct.unpack_from('<%dI' % nrel, d, 44))
+-    p = pad if pad else (44 + nrel * 4 + nsym * 16 + nnames + 15) & ~15
+-    data = bytearray(d[p:p + size])
++    data = bytearray(payload)
++    width = 8 if ver == 2 else 4
++    rel_struct = struct.Struct('<IQ' if ver == 2 else '<II')
+     rel_entries = []
+     for off in relocs:
+-        val = struct.unpack_from('<I', data, off)[0]
+-        rel_entries.append((off, val - addr) if addr <= val <= addr + size else (off | 0x80000000, val))  # flag on the offset: the value may use bit 31
+-        data[off:off + 4] = b'\0\0\0\0'
++        val = int.from_bytes(data[off:off + width], 'little')
++        rel_entries.append((off, val - addr) if addr <= val <= addr + size else (off | ABSOLUTE, val))
++        data[off:off + width] = bytes(width)
+     data_crc = zlib.crc32(bytes(data)) & 0xffffffff
+ 
+     # recipes: resolve literals, then merge runs with the same source/transform
+@@ -60,9 +61,10 @@ def main():
+             merged.append(list(r))
+     blocks = {b['rom_off']: b for b in js['blocks']}
+     out = bytearray()
+-    out += struct.pack('<8sIIIIIIIIII', b'MK64RCP1', size, data_crc, len(merged), len(lit), len(js['patterns']),
++    out += struct.pack('<8sIIIIIIIIII', RECIPE_MAGIC[ver], size, data_crc, len(merged), len(lit), len(js['patterns']),
+                        len(js['courses']), len(js['blocks']), len(rel_entries),
+-                       max(b['decomp_len'] for b in js['blocks']), max(c['unpacked_len'] for c in js['courses']))
++                       max((b['decomp_len'] for b in js['blocks']), default=0),
++                       max((c['unpacked_len'] for c in js['courses']), default=0))
+     for r in merged:
+         out += struct.pack('<IIHHII', r[0], r[1], r[2], r[3], r[4], r[5])
+     out += lit; out += b'\0' * (-len(out) % 4)
+@@ -72,13 +74,13 @@ def main():
+         out += struct.pack('<IIIII', c['idx'], c['unpacked_len'], c['rom_off'], c['rom_len'], c['packed_off'])
+     for b in js['blocks']:
+         out += struct.pack('<III', b['rom_off'], b['rom_len'], b['decomp_len'])
+-    for off, t in rel_entries:
+-        out += struct.pack('<II', off, t)
++    rel_wire = b''.join(rel_struct.pack(*entry) for entry in rel_entries)
++    out += rel_wire
+     # trailer: a cache id the game ties assets.bin to. It covers the layout id,
+     # the region address and every pointer VALUE (a code-only change moves the
+     # pointers into code), so a cache written by any other build of the game
+     # is regenerated from the ROM, never loaded.
+-    cache_id = zlib.crc32(struct.pack('<III', bid, addr, size) + b''.join(struct.pack('<II', o, t) for o, t in rel_entries)
++    cache_id = zlib.crc32(struct.pack('<IQI' if ver == 2 else '<III', bid, addr, size) + rel_wire
+                           + struct.pack('<I', data_crc)) & 0xffffffff
+     out += b'BLID' + struct.pack('<I', cache_id)
+     # + the executable's build stamp: the game refuses a table from any other link
+diff --git a/mario-kart-64/base-psp/tools/psp/make_assets.py b/mario-kart-64/base-psp/tools/psp/make_assets.py
+index f4f97cb..788f999 100644
+--- a/mario-kart-64/base-psp/tools/psp/make_assets.py
++++ b/mario-kart-64/base-psp/tools/psp/make_assets.py
+@@ -16,10 +16,12 @@
+ uses 4096 (page-aligned region and data, so the cache could be mmapped over
+ the region; today it is read in); the offset is recorded in the header's last
+ word (0 = the legacy 16-byte pad).
+-Works for MIPS (PSP), ARM (handheld) and x86 (the desktop proxy) ELF32.
++Works for ELF32 MIPS/ARM/i386 and ELF64 AArch64 with ABS64 relocations.
+ """
+ import argparse, struct, sys, zlib
+ 
++from asset_format import HEADERS, validate_slots
++
+ SECTION = b'.assetdata'
+ # The one absolute-32 relocation type each target uses for pointers in data.
+ ABS32 = {8: 2, 40: 2, 3: 1}  # EM_MIPS: R_MIPS_32, EM_ARM: R_ARM_ABS32, EM_386: R_386_32
+@@ -27,15 +29,24 @@
+ 
+ def parse_elf(path):
+     d = open(path, 'rb').read()
+-    assert d[:4] == b'\x7fELF' and d[5] == 1, 'need a little-endian ELF32'
+-    (e_machine,) = struct.unpack_from('<H', d, 0x12)
+-    parse_elf.machine = e_machine
+-    (e_shoff,) = struct.unpack_from('<I', d, 0x20)
+-    e_shentsize, e_shnum, e_shstrndx = struct.unpack_from('<HHH', d, 0x2e)
++    if d[:4] != b'\x7fELF' or d[4] not in (1, 2) or d[5] != 1:
++        raise ValueError('need a little-endian ELF32 or ELF64')
++    elf_class = d[4]
++    machine, = struct.unpack_from('<H', d, 0x12)
++    if elf_class == 2:
++        e_shoff, = struct.unpack_from('<Q', d, 0x28)
++        e_shentsize, e_shnum, e_shstrndx = struct.unpack_from('<HHH', d, 0x3a)
++        section = struct.Struct('<IIQQQQIIQQ')
++    else:
++        e_shoff, = struct.unpack_from('<I', d, 0x20)
++        e_shentsize, e_shnum, e_shstrndx = struct.unpack_from('<HHH', d, 0x2e)
++        section = struct.Struct('<10I')
++    if section.size != e_shentsize or not 0 < e_shstrndx < e_shnum:
++        raise ValueError('invalid or unsupported ELF section table')
+     secs = []
+     for i in range(e_shnum):
+         off = e_shoff + i * e_shentsize
+-        name, typ, flags, addr, offset, size, link, info, align, entsize = struct.unpack_from('<IIIIIIIIII', d, off)
++        name, typ, flags, addr, offset, size, link, info, align, entsize = section.unpack_from(d, off)
+         secs.append(dict(name=name, type=typ, flags=flags, addr=addr, offset=offset, size=size, link=link, info=info, entsize=entsize))
+     shstr = secs[e_shstrndx]
+     def sname(s):
+@@ -44,14 +55,19 @@ def sname(s):
+     for s in secs:
+         s['sname'] = sname(s)
+     byname = {s['sname']: s for s in secs}
+-    return d, secs, byname
++    return d, secs, byname, elf_class, machine
+ 
+ 
+-def symbols(d, secs, byname, sec_index):
++def symbols(d, secs, byname, sec_index, elf_class):
+     st = byname[b'.symtab']; strt = secs[st['link']]
+     out = []
+-    for i in range(st['size'] // 16):
+-        name, value, size, info, other, shndx = struct.unpack_from('<IIIBBH', d, st['offset'] + i * 16)
++    fmt = struct.Struct('<IBBHQQ' if elf_class == 2 else '<IIIBBH')
++    for i in range(st['size'] // fmt.size):
++        row = fmt.unpack_from(d, st['offset'] + i * fmt.size)
++        if elf_class == 2:
++            name, info, other, shndx, value, size = row
++        else:
++            name, value, size, info, other, shndx = row
+         if shndx == sec_index and (info & 0xf) in (0, 1):  # NOTYPE/OBJECT; asm glabels have size 0
+             b = d[strt['offset'] + name:]
+             nm = b[:b.index(b'\x00')].decode()
+@@ -77,17 +93,22 @@ def main():
+     ap.add_argument('--page', type=int, default=16, help='data alignment inside the file (16 = legacy PSP layout)')
+     a = ap.parse_args()
+ 
+-    d, secs, byname = parse_elf(a.progbits)
+-    abs32 = ABS32.get(parse_elf.machine)
+-    if abs32 is None:
+-        sys.exit(f'{a.progbits}: unsupported e_machine {parse_elf.machine}')
++    if a.page < 16 or a.page & (a.page - 1):
++        ap.error('--page must be a power of two of at least 16')
++    d, secs, byname, ver, machine = parse_elf(a.progbits)
++    absolute = (257 if machine == 183 else None) if ver == 2 else ABS32.get(machine)
++    if absolute is None:
++        sys.exit(f'{a.progbits}: unsupported ELF class {ver}, e_machine {machine}')
++    width = 8 if ver == 2 else 4
+     sec = byname.get(SECTION)
+     if sec is None or sec['type'] != 1:
+         sys.exit(f'{a.progbits}: no PROGBITS {SECTION.decode()} section')
+     idx = secs.index(sec)
+     data = d[sec['offset']:sec['offset'] + sec['size']]
+ 
+-    dn, nsecs, nbyname = parse_elf(a.noload)
++    _, _, nbyname, nclass, nmachine = parse_elf(a.noload)
++    if (ver, machine) != (nclass, nmachine):
++        sys.exit('ELF class or machine mismatch between the two links')
+     nsec = nbyname.get(SECTION)
+     if nsec is None or nsec['addr'] != sec['addr'] or nsec['size'] != sec['size']:
+         sys.exit(f'layout mismatch: progbits {sec["addr"]:#x}/{sec["size"]:#x} vs noload '
+@@ -95,17 +116,31 @@ def main():
+     if nsec['type'] != 8:
+         sys.exit(f'{a.noload}: {SECTION.decode()} is not NOBITS (type {nsec["type"]})')
+ 
+-    rel = byname.get(b'.rel' + SECTION)
+     relocs = []
+-    if rel is not None:
+-        for i in range(rel['size'] // 8):
+-            r_offset, r_info = struct.unpack_from('<II', d, rel['offset'] + i * 8)
+-            if (r_info & 0xff) != abs32:
+-                sys.exit(f'unexpected relocation type {r_info & 0xff} at {r_offset:#x}')
++    reloc_section = False
++    for rel in secs:
++        if rel['type'] not in (4, 9) or rel['info'] != idx:
++            continue
++        reloc_section = True
++        if ver == 2 and rel['type'] != 4:
++            sys.exit('AArch64 asset relocations must use ELF64 RELA')
++        fmt = struct.Struct('<QQq' if ver == 2 else '<IIi' if rel['type'] == 4 else '<II')
++        if rel['entsize'] != fmt.size or rel['size'] % fmt.size:
++            sys.exit('invalid ELF asset relocation table')
++        for i in range(rel['size'] // fmt.size):
++            r_offset, r_info, *_ = fmt.unpack_from(d, rel['offset'] + i * fmt.size)
++            kind = r_info & (0xffffffff if ver == 2 else 0xff)
++            if kind != absolute:
++                sys.exit(f'unexpected relocation type {kind} at {r_offset:#x}')
+             relocs.append(r_offset - sec['addr'])
++    if ver == 2 and not reloc_section:
++        sys.exit('ELF64 asset region lacks retained relocations (link with --emit-relocs)')
+     relocs.sort()
++    validate_slots(relocs, sec['size'], width)
++    if len(data) != sec['size'] or sec['size'] >= 0x80000000:
++        sys.exit('ELF asset data is truncated or too large')
+ 
+-    syms = symbols(d, secs, byname, idx)
++    syms = symbols(d, secs, byname, idx, ver)
+     for i, sym in enumerate(syms):
+         nxt = syms[i + 1][1] if i + 1 < len(syms) else sec['addr'] + sec['size']
+         sym[2] = nxt - sym[1]
+@@ -119,12 +154,13 @@ def main():
+     # layout id: the region's internal layout (symbol offsets/sizes, reloc
+     # offsets, size) -- NOT its address, which moves with every code change
+     # while the recipes (region-relative) stay valid
+-    build_id = zlib.crc32(reltab + symtab + struct.pack('<I', sec['size'])) & 0xffffffff
+-    hdrlen = 44 + len(reltab) + len(symtab) + len(names)
++    layout_prefix = b'ABS64' if ver == 2 else b''
++    build_id = zlib.crc32(layout_prefix + reltab + symtab + struct.pack('<I', sec['size']))
++    hdrlen = HEADERS[ver].size + len(reltab) + len(symtab) + len(names)
+     data_off = (hdrlen + a.page - 1) & ~(a.page - 1)
+     # last word: the data offset when it is not the legacy 16-byte pad (0 there,
+     # so the PSP's assets_load.c keeps computing it)
+-    hdr = struct.pack('<8sIIIIIIIII', b'MK64ASST', 1, sec['addr'], sec['size'], len(relocs), len(syms), len(names),
++    hdr = HEADERS[ver].pack(b'MK64ASST', ver, sec['addr'], sec['size'], len(relocs), len(syms), len(names),
+                       build_id, zlib.crc32(data) & 0xffffffff, data_off if a.page != 16 else 0)
+     with open(a.o, 'wb') as f:
+         f.write(hdr); f.write(reltab); f.write(symtab); f.write(names)

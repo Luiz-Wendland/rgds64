@@ -6,7 +6,10 @@
     "commit": "68202e05001b6acb6ba7a9ca5b88d3e769955161",
     "subdirectory": "mario-kart-64"
   },
-  "patches": ["0001-bananaos-compile-gate.patch"],
+  "patches": [
+    "0001-bananaos-compile-gate.patch",
+    "0002-arm64-asset-wire.patch"
+  ],
   "build": {
     "kind": "rom-free-only",
     "directory": "base-psp",
