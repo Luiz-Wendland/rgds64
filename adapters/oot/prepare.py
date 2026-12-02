@@ -17,6 +17,11 @@ hooks = {
     ],
     "gfx_hires.c": [
         ("void gx_hr_reading(const void *p) {", "oot_gpu_reading(p); return;"),
+        ("void gx_hr_retarget(void) {", """if (oot_gpu_readonly_intermediate()) {
+        gx.cle=0; gx.cimg.addr=gx.cimgRaw; gx.cimg.width=gx.cimgRawW;
+        gx.zimg=gx.zimgRaw; gx.hrActive=0; gx.rs=1.0f;
+        gx_hr_scissor(); gx_hr_viewport(); return;
+    }"""),
     ],
 }
 for name, replacements in hooks.items():
@@ -116,4 +121,6 @@ rsp_replace("        GxVtx pa[16], pb[16];",
             "            a->w >= W_EPS && b->w >= W_EPS && c->w >= W_EPS;")
 rsp_replace("clip_poly(pb, pa, m, pl);", "clip_poly(pb, pa, m, pl, stored_fog);")
 rsp_replace("            project(&pa[k]);", "            project(&pa[k], stored_fog);")
+rsp_replace("        gx_batch_flush(); /* a fila do caminho rapido termina junto com a tarefa */",
+            "        if (!oot_gpu_readonly_intermediate()) gx_batch_flush();")
 (out / "gfx_rsp.c").write_text(code, encoding="utf-8")

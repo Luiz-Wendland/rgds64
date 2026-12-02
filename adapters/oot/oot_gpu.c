@@ -68,7 +68,7 @@ typedef struct {
     uint32_t captured_depth_addr;
     int captured_depth_keep;
     struct {uint32_t color_addr,depth_addr,color,depth,scratch;int phase,color_clear,depth_clear,valid;uint64_t draws,exports;} preview;
-    int sc[4],failed,live,fi_pass,approx_blend,approx_depth,approx_fog,approx_alpha;
+    int sc[4],failed,live,fi_pass,fi_read_only,approx_blend,approx_depth,approx_fog,approx_alpha;
     uint64_t triangles,rectangles,uploads,bg_draws,bg_uploads,bg_hits,bg_resident,generation;
     uint64_t depth_cache_hits,depth_far_hits,resident_copies,live_epoch;
     uint64_t depth_duplicate_hits,depth_tile_hits,depth_probe_calls,depth_probe_samples;
@@ -1048,6 +1048,12 @@ int oot_gpu_reading_range(const void *p,size_t bytes){
     if(!a.r||!p||!bytes)return 1;
     uintptr_t addr=(uintptr_t)p;
     if(bytes-1>UINTPTR_MAX-addr)return fail("TMEM source range overflow");
+    if(a.fi_read_only){
+        for(unsigned i=0;i<a.nc;i++)if(range_overlap(addr,bytes,a.color[i].addr,W*H*2u))
+            return fail("FI color feedback");
+        for(unsigned i=0;i<a.nd;i++)if(range_overlap(addr,bytes,a.depth[i].addr,W*H*2u))
+            return fail("FI depth feedback");
+    }
     /* Never silently sample stale depth or partially export a mixed
      * unsupported range. Color/depth ownership is checked independently. */
     for(unsigned i=0;i<a.nd;++i)
@@ -1237,6 +1243,7 @@ int oot_gpu_port_command(uint32_t tag,uint32_t word){
     /* Donor software high-resolution pause/preview helpers may memcpy stale
        RAM into the active framebuffer. They do not own pixels in live mode.
        The live game emits explicit GPU copy/preview commands instead. */
+    if(a.fi_read_only)return 1; /* never run donor CPU/menu/GE helpers */
     if(a.live&&tag>=0x54585434u&&tag<=0x54585439u)return 1;
     if(tag>=0x5a434004u&&tag<=0x5a434007u){
         if(!a.live)fail("preview command outside live mode");
@@ -1513,12 +1520,15 @@ int oot_gpu_finish(const char *path,oot_gpu_timing *timing){
  * depth or color generation from this pass. Caller maps guest memory
  * privately for its duration. Unsupported operations drop the extra frame.
  * -1 means GL state cannot be restored and the session must stop. */
-int oot_gpu_live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr){
+int oot_gpu_readonly_intermediate(void){return a.fi_read_only;}
+static int live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr,int read_only){
     if(!a.live||a.failed||a.fi_pass||a.copy_pending||a.preview.phase||!out_id||!out_addr)return 0;
+    if(read_only&&(gx_ge_scanning()||gx_fast||a.rdp_raster||a.memory_blend||a.color_quantize||a.depth_tmem))return 0;
     if(!rg64_flush(a.r)||!rg64_bind_target(a.r,0,0))return -1;
     fi_saved=a;GxState original=gx;AdapterResources normal=resources;
+    int solid_alpha=gx_solid_alpha;
     resources=fi_resources;
-    a.fi_pass=1;a.trace=0;a.bound_c=a.bound_d=0;a.sc[0]=-1;
+    a.fi_pass=1;a.fi_read_only=read_only;a.trace=0;a.bound_c=a.bound_d=0;a.sc[0]=-1;
     /* Preview commands are explicitly rejected; never alias preview IDs. */
     memset(&a.preview,0,sizeof a.preview);
     memset(a.depth_cache,0,sizeof a.depth_cache);
@@ -1539,7 +1549,11 @@ int oot_gpu_live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr){
     if(ok){
         oot_gpu_reset_cpu_texture_memo();
         ok=oot_gpu_live_begin_task();
-        if(ok){gx_hr_pass_begin();ok=gx_render(dl,NULL)==0&&!gx.nBad&&oot_gpu_live_end_task();}
+        if(ok){
+            if(read_only){gx_solid_alpha=0;gx_hr_retarget();}
+            else gx_hr_pass_begin();
+            ok=gx_render(dl,NULL)==0&&!gx.nBad&&oot_gpu_live_end_task();
+        }
     }
     uint32_t id=0,addr=0;uint64_t gen=0,task=0;
     if(ok)ok=oot_gpu_complete_task(&id,&addr)&&
@@ -1552,7 +1566,7 @@ int oot_gpu_live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr){
      * resources remain resident across passes, never as canonical targets. */
     int restored=rg64_flush(a.r)&&rg64_bind_target(a.r,0,0);
     fi_resources=resources;resources=normal;
-    a=fi_saved;gx=original;
+    a=fi_saved;gx=original;gx_solid_alpha=solid_alpha;
     oot_gpu_reset_cpu_texture_memo();
     uint32_t c=a.bound_c,d=a.bound_d;int sc[4];memcpy(sc,a.sc,sizeof sc);
     a.bound_c=a.bound_d=0;a.sc[0]=-1;
@@ -1560,6 +1574,8 @@ int oot_gpu_live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr){
     if(ok)*out_addr=addr;
     return ok?1:0;
 }
+int oot_gpu_live_intermediate(uint32_t dl,uint32_t *id,uint32_t *addr){return live_intermediate(dl,id,addr,0);}
+int oot_gpu_live_intermediate_readonly(uint32_t dl,uint32_t *id,uint32_t *addr){return live_intermediate(dl,id,addr,1);}
 void oot_gpu_stop(void){
     if(a.depth_tmem)fprintf(stderr,"[oot-depth-tmem] exports=%llu far_exports=%llu hits=%llu\n",
         (unsigned long long)a.tmem_depth_exports,(unsigned long long)a.tmem_depth_far_exports,(unsigned long long)a.tmem_depth_hits);

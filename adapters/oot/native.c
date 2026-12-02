@@ -3,6 +3,7 @@
 #include "rg64_oot_guest.h"
 #include "rgds_memory.h"
 #include "zc_capture.h"
+#include "fi_replay.h"
 #include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -24,6 +25,9 @@ struct rg64_oot_native {
     uint32_t probe_task;
     int probe_x,probe_y;
     ZcCapture capture;
+    double canonical_ms,fi_ms;
+    unsigned cooldown;
+    uint64_t fi_attempts,fi_batches,fi_budget_skips,fi_rejected,fi_presents;
 };
 static atomic_int used;
 static int owner(rg64_oot_native *n){return n&&pthread_equal(n->owner,pthread_self());}
@@ -92,6 +96,7 @@ rg64_oot_native *rg64_oot_native_open(uint32_t end,int width,int height,int atta
 }
 int rg64_oot_native_task(rg64_oot_native *n,uintptr_t dl,uint32_t *commands){
     if(!ready(n)||!commands||!range(n,dl,8,RGDS_MEM_READ)||(dl&7u))return 0;
+    double t0=oot_gpu_now_ms();
     if(!oot_gpu_live_begin_task())return fail(n);
     const int probe=n->probe_task&&n->tasks+1==n->probe_task;
     if(probe){
@@ -106,7 +111,72 @@ int rg64_oot_native_task(rg64_oot_native *n,uintptr_t dl,uint32_t *commands){
         n->probe_task=0;
     }
     if(rc||gx.nBad||!oot_gpu_live_end_task())return fail(n);
-    *commands=gx.nCmd;n->tasks++;return 1;
+    *commands=gx.nCmd;n->tasks++;n->canonical_ms=oot_gpu_now_ms()-t0;return 1;
+}
+int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
+                            unsigned mode,const void *p1,const void *p2,size_t bytes,Rg64NativeFiBatch *b){
+    if(!ready(n)||!commands||!b||!range(n,dl,8,RGDS_MEM_READ)||(dl&7u))return 0;
+    b->mask=0;
+    unsigned want=(p1?1u:0u)|(p2?2u:0u),good=0;
+    uint32_t common=0;
+    const rg64_fi_packet *packets[2]={p1,p2};
+    /* A missed deadline must never suppress the canonical task. The
+     * previous measured wall cost estimates the budget, not GPU time. */
+    int valid=bytes==sizeof(rg64_fi_packet)&&((mode==30&&(want==1||want==2))||(mode==60&&want==3));
+    if(valid&&n->attach&&(n->cooldown||n->canonical_ms>25.0||
+                        n->canonical_ms+n->fi_ms>40.0)){
+        if(n->cooldown)n->cooldown--;
+        else {n->cooldown=7;n->fi_ms=0;}
+        n->fi_budget_skips++;valid=0;
+    }
+    double t0=oot_gpu_now_ms();
+    if(valid){
+        n->fi_attempts++;
+        for(unsigned i=0;i<2;i++)if(want&(1u<<i)){
+            const rg64_fi_packet *p=packets[i];uint32_t addr=0;
+            if(p->step!=i+1||!oot_fi_bind(p,(uint32_t)dl,n->end))break;
+            int rc=oot_gpu_live_intermediate_readonly((uint32_t)dl,&b->ids[i],&addr);
+            oot_fi_replay_close();
+            if(rc<0)return fail(n);
+            if(!rc||!addr||(common&&common!=addr))break;
+            common=addr;good|=1u<<i;
+            if(n->attach&&oot_gpu_now_ms()-t0+n->canonical_ms>40.0)break;
+        }
+        n->fi_ms=oot_gpu_now_ms()-t0;
+        if(good!=want)n->fi_rejected++;
+    }
+    if(!rg64_oot_native_task(n,dl,commands))return 0;
+    uint32_t id;uint64_t gen,task;
+    if(valid&&good==want&&oot_gpu_live_completed_color(common,&id,&gen,&task)&&task==n->tasks){
+        unsigned mask=want==2?2:want|4;
+        if(mask&4){
+            if(!b->ids[2])b->ids[2]=rg64_color_create(n->r,320,240);
+            if(!b->ids[2]||!rg64_copy_color(n->r,b->ids[2],id))return fail(n);
+        }
+        b->addr=common;b->generation=gen;b->task=task;b->mode=mode;b->mask=mask;n->fi_batches++;
+    }
+    if(valid&&n->attach&&oot_gpu_now_ms()-t0>48.0){b->mask=0;n->cooldown=7;n->fi_budget_skips++;}
+    return 1;
+}
+int rg64_oot_native_fi_matches(rg64_oot_native *n,uintptr_t addr,const Rg64NativeFiBatch *b){
+    uint32_t id;uint64_t gen,task;
+    return ready(n)&&b&&b->mask&&b->addr==addr&&range(n,addr,RG64_OOT_COLOR_BYTES,RGDS_MEM_READ)&&
+        oot_gpu_live_completed_color((uint32_t)addr,&id,&gen,&task)&&gen==b->generation&&task==b->task;
+}
+int rg64_oot_native_fi_select(rg64_oot_native *n,uintptr_t addr,const Rg64NativeFiBatch *b){
+    if(!rg64_oot_native_fi_matches(n,addr,b)||
+       (n->last_valid&&n->last_addr==addr&&n->last_generation==b->generation))return 0;
+    n->last_valid=1;n->last_addr=(uint32_t)addr;n->last_generation=b->generation;n->last_task=b->task;
+    return 1;
+}
+int rg64_oot_native_present_fi(rg64_oot_native *n,const Rg64NativeFiBatch *b,
+                               unsigned index,int x,int y,int w,int h){
+    if(!ready(n)||!b||index>=3||!(b->mask&(1u<<index))||!b->ids[index])return 0;
+    if(n->attach&&!rg64_refresh_drawable(n->r,&n->width,&n->height))return fail(n);
+    if(x<0||y<0||w<=0||h<=0||x>=n->width||y>=n->height||w>n->width-x||h>n->height-y)return 0;
+    if(!rg64_present_color(n->r,b->ids[index],x,y,w,h,0)||!oot_gpu_live_default_target())return fail(n);
+    n->last_color=b->ids[index];n->last_task=b->task;n->last_addr=b->addr;n->last_generation=b->generation;
+    n->presents++;if(index<2)n->fi_presents++;return 1;
 }
 int rg64_oot_native_sync(rg64_oot_native *n,uintptr_t addr,uint32_t bytes){
     if(!ready(n)||!range(n,addr,bytes,RGDS_MEM_READ|RGDS_MEM_WRITE))return 0;
@@ -198,6 +268,10 @@ int rg64_oot_native_close(rg64_oot_native *n){
                     p.texture_create_ns/1e6,p.target_alloc_ns/1e6,p.color_upload_ns/1e6,p.target_bind_ns/1e6,p.clear_ns/1e6);
         }
     }
+    if(n->fi_attempts||n->fi_budget_skips)fprintf(stderr,"[native-fi] canonical_tasks=%llu attempts=%llu batches=%llu rejected=%llu budget_skips=%llu intermediate_presents=%llu total_presents=%llu\n",
+        (unsigned long long)n->tasks,(unsigned long long)n->fi_attempts,(unsigned long long)n->fi_batches,
+        (unsigned long long)n->fi_rejected,(unsigned long long)n->fi_budget_skips,
+        (unsigned long long)n->fi_presents,(unsigned long long)n->presents);
     zc_capture_close(&n->capture);
     gx_tex_flush();oot_gpu_stop();free(n);
     return 1;
