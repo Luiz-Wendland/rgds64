@@ -92,3 +92,31 @@ frame. Phase numbers: 0 unclassified thread, 1 boot, 2 game, 3 graphics
 events, 4 display list, 5 texture upload, 6 compositing, 7 swap, 8 audio,
 9 state check, 10 arena reset. If the track disappears without a crash,
 note whether the karts, HUD, and companion map stay on screen.
+
+### Stability gate
+
+- A scripted Grand Prix run reproduced a NULL display-list call in the renderer
+  at iteration 1914 on the issue #6 build. The renderer now skips a NULL call
+  and stops a list whose tail branch has no target; the diagnostic logs its
+  original address. This does not establish the cause of the hardware crash
+  or of missing geometry. Do not treat a skipped list as visual correctness.
+- Standard SDL keyboard events test F+START, audio pause/resume callbacks, no
+  stuck Start/Back, two-confirmation exit, and persistence of the graphics
+  toggle after restarting the menu harness. Host Mesa exercises 640×480
+  single-panel and 1024×1536 stacked presentation. This does not establish
+  audio quality, physical input, or suspend behavior.
+- The private cache build rejects a missing, damaged or mismatched cache with
+  a user-facing error instead of scanning the card for a ROM when no asset
+  recipe exists. The log records the actual mismatch. Keep EEPROM and user
+  config; update only the executable/cache pair and this launcher's script.
+- To A/B on the device: create the empty marker
+  `mk64-arm64-exp/data/test-single-panel` while closed to request only the
+  top panel on next start. Remove the marker to return to automatic
+  dual-panel mode. Check the startup marker and drawable line in the log.
+- Physical acceptance: finish three races (Luigi Raceway, a restart, and
+  another track); compare the in-game timer with wall time and mute, then
+  test F+START, held-key release, headset, suspend/wake, and returning to
+  Ports. Log whether the whole top panel, just the track, or the lower
+  map changes. Reopen for records and configuration.
+- This SDL shim reports only one connected controller. Battle, split-screen
+  and physical multiplayer were not accepted or unlocked by this work.

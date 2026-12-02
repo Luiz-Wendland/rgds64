@@ -1,0 +1,67 @@
+--- a/mario-kart-64/base-psp/src/port/sdl/assets_handheld.c
++++ b/mario-kart-64/base-psp/src/port/sdl/assets_handheld.c
+@@ -30,6 +30,9 @@
+ #include "asset_wire.h"
+ #include "savestate.h" /* SAVESTATE_EXCLUDE: nothing here is game state */
+ #include "miyoo_romfind.h"
++#ifdef RGDS_BANANAOS
++#include "mk64_banana.h"
++#endif
+
+ extern u8 __assets_start[], __assets_end[];
+ extern void mio0decode(u8* in, u8* out);
+@@ -807,6 +810,14 @@
+         return;
+     }
+     port_log_always("assets: %s%s: %s\n", port_save_dir(), CACHE_NAME, err);
++#ifdef RGDS_BANANAOS
++    /* A prefilled private stage has no extraction recipe: stop at the
++       actual mismatch instead of searching the SD card for a ROM in vain. */
++    if (!sBlobPath[0]) {
++        mk64_banana_asset_error(err);
++        exit(1);
++    }
++#endif
+
+     /* 2. the player's ROM */
+     ui_begin();
+--- a/mario-kart-64/base-psp/src/port/gfx/gfx_pc.c
++++ b/mario-kart-64/base-psp/src/port/gfx/gfx_pc.c
+@@ -4308,19 +4308,31 @@
+                 gfx_sp_vertex((C0(0, 16)) / sizeof(Vtx), C0(16, 4), seg_addr(cmd->words.w1));
+ #endif
+                 break;
+-            case G_DL:
+-                if (C0(16, 1) == 0) {
+-                    // Push return address
++            case G_DL: {
++                Gfx *target=(Gfx *)seg_addr(cmd->words.w1);
++                if (!target) {
++                    static unsigned missing;
++                    if (missing++ < 16)
++                        port_log_always("gfx: unresolved display list frame=%u raw=%llX command=%p %s\n",
++                            (unsigned)gfx_frame_counter,(unsigned long long)cmd->words.w1,
++                            (void *)cmd,C0(16,1)==0?"call":"branch");
++                    /* A failed call returns to its caller; a failed tail
++                       branch ends this list, never reads through NULL. */
++                    if (C0(16,1)!=0) return;
++                    break;
++                }
++                if (C0(16,1)==0) {
+                     if (gfx_dl_call_ok(cmd->words.w1)) {
+                         gfx_dl_depth++;
+-                        gfx_run_dl((Gfx *)seg_addr(cmd->words.w1));
++                        gfx_run_dl(target);
+                         gfx_dl_depth--;
+                     }
+                 } else {
+-                    cmd = (Gfx *)seg_addr(cmd->words.w1);
+-                    --cmd; // increase after break
++                    cmd=target;
++                    continue;
+                 }
+                 break;
++            }
+             case (uint8_t)G_ENDDL:
+                 return;
+ #ifdef F3DEX_GBI_2

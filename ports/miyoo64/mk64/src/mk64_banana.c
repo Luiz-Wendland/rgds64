@@ -35,13 +35,13 @@ static Mk64RaceHud racing SAVESTATE_EXCLUDE;
 static uint32_t hud[MK64_HUD_W * MK64_HUD_H] SAVESTATE_EXCLUDE;
 static uint32_t page[RGDS_OOT_W*RGDS_OOT_H] SAVESTATE_EXCLUDE;
 static uint32_t frozen[320*240] SAVESTATE_EXCLUDE;
-static bool stacked SAVESTATE_EXCLUDE, dual_confirmed SAVESTATE_EXCLUDE, open SAVESTATE_EXCLUDE, exit_armed SAVESTATE_EXCLUDE;
+static bool stacked SAVESTATE_EXCLUDE, dual_confirmed SAVESTATE_EXCLUDE, open SAVESTATE_EXCLUDE;
 static int layout_hud SAVESTATE_EXCLUDE = 1, smooth SAVESTATE_EXCLUDE;
 static int save_slot SAVESTATE_EXCLUDE, load_slot SAVESTATE_EXCLUDE;
 static char settings[512] SAVESTATE_EXCLUDE;
 static int freeze_w SAVESTATE_EXCLUDE, freeze_h SAVESTATE_EXCLUDE;
 static uint16_t pad_held SAVESTATE_EXCLUDE, held SAVESTATE_EXCLUDE, repeat_key SAVESTATE_EXCLUDE;
-static Uint32 repeat_at SAVESTATE_EXCLUDE, exit_deadline SAVESTATE_EXCLUDE;
+static Uint32 repeat_at SAVESTATE_EXCLUDE;
 
 static const char *const slots[]={"1","2","3","4","5","6","7","8","9"};
 enum { RESUME=3, EXIT_GAME, SAVE_STATE, LOAD_STATE };
@@ -145,6 +145,11 @@ static void draw(const Uint32 *pixels,int w,int h,const Uint32 *other,int ow,int
             fprintf(stderr,"video: refusing unsupported panel arrangement %dx%d; one-panel fallback\n",dw,dh);
             stacked=false;
         }
+        static bool announced;
+        if (!announced) {
+            announced=true;
+            printf("video: drawable %dx%d, %s presentation\n",dw,dh,dual?"dual-panel":"single-panel");
+        }
         dual_confirmed=dual;
         mk64_diag_phase=MK64_PIXEL_UPLOAD;
         if (!pixels || !rgds_pixel_panel_upload(&top,pixels,w,h)) {
@@ -190,6 +195,37 @@ static void draw(const Uint32 *pixels,int w,int h,const Uint32 *other,int ow,int
         }
         SDL_RenderPresent(fallback);
     }
+}
+static void asset_rect(void *unused,int x,int y,int w,int h,unsigned rgb)
+{
+    (void)unused;
+    for (int j=y;j<y+h;++j) for (int i=x;i<x+w;++i)
+        page[j*RGDS_OOT_W+i]=0xff000000u|rgb;
+}
+void mk64_banana_asset_error(const char *detail)
+{
+    fprintf(stderr,"assets: startup blocked: %s; replace mk64 and data/assets.bin from the same ZIP. Saves were not changed.\n",detail);
+    if (getenv("MK64_ASSETS_ONLY")) return;  /* CI is noninteractive. */
+    if (SDL_Init(SDL_INIT_VIDEO|SDL_INIT_GAMECONTROLLER)!=0) return;
+    if (!strcmp(SDL_GetCurrentVideoDriver(),"dummy")) { SDL_Quit(); return; }
+    mk64_banana_init("MK64 - Cache error",320,240);
+    if (gl || fallback) {
+        for (size_t i=0;i<sizeof page/sizeof page[0];++i) page[i]=0xff151922;
+        const char *rows[]={"Cache missing, damaged or for another build",
+            "Replace MK64 and ASSETS.BIN together",
+            "Keep your saves and settings"};
+        rgds_menu_draw(asset_rect,NULL,RGDS_OOT_W,RGDS_OOT_H,"MARIO KART 64",rows,3,-1,"PRESS A OR START TO RETURN");
+        draw(page,RGDS_OOT_W,RGDS_OOT_H,NULL,0,0);
+        const Uint32 deadline=SDL_GetTicks()+12000;
+        while (!SDL_TICKS_PASSED(SDL_GetTicks(),deadline)) {
+            SDL_Event e;
+            if (SDL_WaitEventTimeout(&e,100) && (e.type==SDL_QUIT || e.type==SDL_KEYDOWN || e.type==SDL_CONTROLLERBUTTONDOWN)) break;
+            bool disconnected;
+            if (rgds_sdl_menu_poll(&input,&disconnected)&(RGDS_OK|RGDS_START)) break;
+        }
+    }
+    mk64_banana_shutdown();
+    SDL_Quit();
 }
 int mk64_banana_replaces_map(void)
 {
@@ -272,7 +308,6 @@ bool mk64_banana_pump_menu(void)
         if(hotkey.page==RGDS_CLOSED) return false;
         open=true;
         tick_clock=(RgdsPresentClock){0};
-        exit_armed=false;
         repeat_key=0;
         reset_keys();
         audio_pause(true);
@@ -282,7 +317,6 @@ bool mk64_banana_pump_menu(void)
         hotkey.held[0]=input.keyboard;
         hotkey.held[1]=pad_held;
     }
-    if(exit_armed && SDL_TICKS_PASSED(now,exit_deadline)) exit_armed=false;
     const uint16_t nav=held & (RGDS_UP|RGDS_DOWN|RGDS_LEFT|RGDS_RIGHT);
     if (nav!=repeat_key) { repeat_key=nav; repeat_at=now+350; }
     else if(nav && SDL_TICKS_PASSED(now,repeat_at)) { edges|=nav; repeat_at=now+70; }
@@ -311,16 +345,17 @@ bool mk64_banana_pump_menu(void)
         }
         if (result==RGDS_OOT_CLOSED || result==RESUME) close_menu();
         else if(result==EXIT_GAME) {
-            if(exit_armed) { close_menu(); port_request_exit(); return true; }
-            exit_deadline=now+3000;
-            exit_armed=true;
+            /* The shared skin already required two A presses on this row. */
+            close_menu();
+            port_request_exit();
+            return true;
         } else if(result==SAVE_STATE && !savestate_slot_exists(save_slot+1)) {
             savestate_request_save(save_slot+1);
             close_menu();
         } else if(result==LOAD_STATE && savestate_slot_valid(load_slot+1)) {
             savestate_request_load(load_slot+1);
             close_menu();
-        } else exit_armed=false;
+        }
     }
     if (!open) return false;
     if(rgds_oot_skin_dirty(&menu,now)) {

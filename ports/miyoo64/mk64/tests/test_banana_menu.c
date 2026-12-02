@@ -1,0 +1,59 @@
+/* The actual BananaOS menu/input/compositor, with a synthetic game frame. */
+#include "mk64_banana.h"
+#include "mk64_race_panel.h"
+#include "mk64_fault.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+static int stopped, pause_calls, resume_calls;
+static bool key_state[512];
+void port_request_exit(void) { ++stopped; }
+void controller_sdl_key(int k,bool down) { if(k>=0 && k<512) key_state[k]=down; }
+const char *port_save_path(const char *unused) { (void)unused; return getenv("MK64_TEST_SETTINGS"); }
+void port_audio_out_gap(int begin) { if(begin) ++pause_calls; else ++resume_calls; }
+void port_audio_backstop_enable(int unused) { (void)unused; }
+int savestate_slot_exists(int unused) { (void)unused; return 0; }
+int savestate_slot_valid(int unused) { (void)unused; return 0; }
+void savestate_request_save(int unused) { (void)unused; abort(); }
+void savestate_request_load(int unused) { (void)unused; abort(); }
+bool mk64_hud_read_donor(Mk64RaceHud *r) { (void)r; return false; }
+static void key(SDL_Scancode code,bool down) {
+    SDL_Event ev={.type=down?SDL_KEYDOWN:SDL_KEYUP};
+    ev.key.keysym.scancode=code;
+    assert(SDL_PushEvent(&ev)==1);
+}
+int main(void) {
+    static uint32_t sample[320*240];
+    for(unsigned i=0;i<320*240;++i) sample[i]=0xff3d607c;
+    assert(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_GAMECONTROLLER)==0);
+    mk64_banana_init("MK64 test",320,240);
+    mk64_banana_present(sample,320,240);
+    assert(!stopped && mk64_diag_phase==MK64_PANEL_SWAP);
+    key(SDL_SCANCODE_F,true); key(SDL_SCANCODE_RETURN,true);
+    assert(mk64_banana_pump_menu() && pause_calls==1 && !key_state[SDL_SCANCODE_RETURN]);
+    key(SDL_SCANCODE_F,false);key(SDL_SCANCODE_RETURN,false);
+    assert(mk64_banana_pump_menu());
+    key(SDL_SCANCODE_PAGEDOWN,true); assert(mk64_banana_pump_menu()); /* graphics */
+    key(SDL_SCANCODE_PAGEDOWN,false); assert(mk64_banana_pump_menu());
+    key(SDL_SCANCODE_SPACE,true); assert(mk64_banana_pump_menu()); /* map toggle, persisted */
+    key(SDL_SCANCODE_SPACE,false); assert(mk64_banana_pump_menu());
+    FILE *settings=fopen(getenv("MK64_TEST_SETTINGS"),"r");
+    int map=-1,smooth=-1; assert(settings && fscanf(settings,"%d %d",&map,&smooth)==2); fclose(settings);
+    assert(map==(getenv("MK64_SETTINGS_READ")?1:0) && smooth==0);
+    key(SDL_SCANCODE_BACKSPACE,true);
+    assert(!mk64_banana_pump_menu() && resume_calls==1 && !key_state[SDL_SCANCODE_BACKSPACE]);
+    key(SDL_SCANCODE_BACKSPACE,false); assert(!mk64_banana_pump_menu());
+    key(SDL_SCANCODE_F,true); key(SDL_SCANCODE_RETURN,true); assert(mk64_banana_pump_menu());
+    key(SDL_SCANCODE_F,false); key(SDL_SCANCODE_RETURN,false); assert(mk64_banana_pump_menu());
+    key(SDL_SCANCODE_PAGEUP,true); assert(mk64_banana_pump_menu()); /* general */
+    key(SDL_SCANCODE_PAGEUP,false); assert(mk64_banana_pump_menu());
+    key(SDL_SCANCODE_DOWN,true); assert(mk64_banana_pump_menu());
+    key(SDL_SCANCODE_DOWN,false); assert(mk64_banana_pump_menu());
+    key(SDL_SCANCODE_SPACE,true); assert(mk64_banana_pump_menu() && !stopped);
+    key(SDL_SCANCODE_SPACE,false); assert(mk64_banana_pump_menu());
+    key(SDL_SCANCODE_SPACE,true); assert(mk64_banana_pump_menu() && stopped==1);
+    assert(!key_state[SDL_SCANCODE_RETURN] && resume_calls==2);
+    mk64_banana_shutdown(); SDL_Quit();
+    puts("menu: F+START, audio pause/resume, settings, clear keys and double-confirm exit passed");
+}

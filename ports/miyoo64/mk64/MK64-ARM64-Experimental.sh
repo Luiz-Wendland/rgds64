@@ -7,9 +7,10 @@ export SDL_VIDEODRIVER=offscreen SDL_BANANA_PANELS=stack MK64_RGDS_STACK=1
 export MK64_DATA="$entry" MK64_PRIO=0
 mkdir -p data
 . "$entry/rgds-panels.sh"
-if ! rgds_restore_companion_panel /run/banana/panel-off /sys/class/backlight; then
+if [ -f "$entry/data/test-single-panel" ] || ! rgds_restore_companion_panel /run/banana/panel-off /sys/class/backlight; then
     export MK64_RGDS_STACK=0
     unset SDL_BANANA_PANELS
 fi
 unset EGL_PLATFORM
+printf '\n--- MK64 startup: stack=%s ---\n' "$MK64_RGDS_STACK" >> "$entry/data/run.log"
 exec "$entry/mk64" >> "$entry/data/run.log" 2>&1
