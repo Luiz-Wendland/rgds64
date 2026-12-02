@@ -32,7 +32,7 @@ Initial packed-vertex conversion for SM64/MK64 passed native CI 46750549177; aff
 
 Exit: at least two distinct game frontends use the same core without game-specific renderer forks; synthetic adapter tests cover state, texture upload, vertex conversion and lifecycle.
 
-## 5. Native runtime integration — Planned (ABI audit may run alongside phase 3)
+## 5. Native runtime integration — In progress (ABI audit and presentation harness)
 
 Prefer fully AArch64 runtime; audit fixed-width game layouts, native-pointer assumptions, relocation and generated asset metadata before switching the game build. Develop an isolated native platform/interpreter harness without ROM data, then integrate with real game data locally. Do not wait for pixel-exact fidelity to start the ABI audit. Integrate EGL/GBM/KMS or SDL2 KMSDRM presentation with a single DRM owner, input, audio, pacing and safe resource ownership. Keep software reference intact. A fixed-width ARM32 bridge is only a fallback if justified by profiling and ABI constraints.
 
@@ -92,3 +92,7 @@ first-failure reporting. Validate the window with the minimal pattern first,
 then one synthetic and real capture sequence. Do not repeat the entire 69-mode
 corpus for each physical-window attempt. Continue ARM64 live runtime work
 after the display boundary is verified; no claim of game boot or FPS.
+
+### BananaOS GBM presentation checkpoint
+
+The [hardware report](https://github.com/Luiz-Wendland/rgds64/issues/2#issuecomment-7329599601) records a successful run of the existing `68eaaee` artifact through the official Ports launcher using BananaOS's patched SDL `offscreen` / `SDL_BANANA_PANELS=stack` GBM path. The synthetic paced run completed 600 frames in 10.006 s; six mixed real captures completed 600 unpaced frames in 16.711 s (27.85 ms/frame including drain), with exact pre/post RGBA validation and no measured in-loop renderer readbacks. The previous headless Ports result was 26.04 ms/frame. Direct visual confirmation of the physical panel and SDL-internal copy behavior are still outstanding. KMSDRM fails at the first swap; do not treat the workaround as a fix for KMSDRM. This clears a presentation workload checkpoint, not the playable-runtime or 60 FPS acceptance gate. Prioritize isolated ARM64 game integration, visual fidelity and mixed-scene performance; keep the installed game untouched.
