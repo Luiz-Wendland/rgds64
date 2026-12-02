@@ -88,6 +88,8 @@ def main():
         f"{ENTRY}/mk64": elf,
         f"{ENTRY}/recipes.bin": recipes,
         f"{ENTRY}/rgds-panels.sh": BASE["ROOT"] / "ports/common/rgds-panels.sh",
+        f"{ENTRY}/banana-benchmark-onexec.sh": BASE["ROOT"] / "tools/banana-benchmark-onexec.sh",
+        f"{ENTRY}/banana-sample.sh": BASE["ROOT"] / "tools/banana-sample.sh",
     }
     for name, source in files.items():
         shutil.copy2(source, out / name)
