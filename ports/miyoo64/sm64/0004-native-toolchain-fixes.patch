@@ -1,0 +1,20 @@
+--- a/super-mario-64/port/tools/armips.cpp
++++ b/super-mario-64/port/tools/armips.cpp
+@@ -1601,6 +1601,7 @@
+ #endif
+ 
+ // file: Util/FileClasses.h
++#include <cstdint>
+ #include <list>
+ 
+ class BinaryFile
+--- a/super-mario-64/port/Makefile
++++ b/super-mario-64/port/Makefile
+@@ -523,6 +523,7 @@
+ ifeq ($(BANANAOS),1)
+   CC := $(BANANA_CC)
+   CXX := $(BANANA_CXX)
++  LD := $(CXX)
+   AS := $(BANANA_AS)
+   OBJDUMP := $(BANANA_OBJDUMP)
+   OBJCOPY := $(BANANA_OBJCOPY)

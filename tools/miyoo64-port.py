@@ -1,0 +1,336 @@
+#!/usr/bin/env python3
+"""Prepare a pinned source port in a new private directory; build only on request."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+PORTS = ROOT / "ports" / "miyoo64"
+TOOL_ENV = dict(os.environ, LC_ALL="C")
+SDK_NAMES = {
+    "CMAKE_C_COMPILER": "BANANA_CC",
+    "RG64_GRAPHICS_INCLUDE": "BANANA_HEADERS",
+    "RG64_SDL_LIBRARY": "BANANA_SDL",
+    "RG64_GLES_LIBRARY": "BANANA_GLES",
+}
+SDK_RECORD = re.compile(r'^set\(([A-Z0-9_]+) "([^"\r\n]+)"(?:\s[^\r\n]*)?\)$')
+
+
+def run(*args, cwd=None):
+    subprocess.run([str(a) for a in args], cwd=cwd, check=True)
+
+
+def output(*args, cwd=None):
+    return subprocess.check_output([str(a) for a in args], cwd=cwd, text=True, env=TOOL_ENV).strip()
+
+
+def overlay_paths(cfg):
+    for item in cfg.get("overlays", []):
+        name = item["common"]
+        dst = Path(item["target"])
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or name in (".", ".."):
+            raise ValueError("overlay source must be a common filename")
+        if dst.is_absolute() or not dst.parts or ".." in dst.parts:
+            raise ValueError("overlay destination must stay inside donor source")
+        yield PORTS / "common" / name, dst
+
+
+def manifest(game):
+    if not re.fullmatch(r"[a-z0-9-]+", game):
+        raise ValueError("invalid game ID")
+    path = PORTS / game / "port.json"
+    raw = path.read_bytes()
+    cfg = json.loads(raw)
+    if cfg["schema"] != 1 or cfg["game"] != game or cfg["distribution"] != "source-and-patches-only":
+        raise ValueError("unsupported manifest")
+    identity = hashlib.sha256(raw)
+    for name in cfg["patches"]:
+        if Path(name).name != name:
+            raise ValueError("patch path must be a recipe-local filename")
+        identity.update((path.parent / name).read_bytes())
+    for src, _ in overlay_paths(cfg):
+        identity.update(src.read_bytes())
+    if "stage" in cfg:
+        launcher = cfg["stage"]["launcher"]
+        if Path(launcher).name != launcher:
+            raise ValueError("launcher path must be a recipe-local filename")
+        identity.update((path.parent / launcher).read_bytes())
+    return path.parent, cfg, identity.hexdigest()
+
+
+def prepare(recipe, cfg, identity, donor, work):
+    if work.exists() or work.is_relative_to(donor) or work.is_relative_to(ROOT):
+        raise ValueError("work must be a new directory outside both checkouts")
+    sha = cfg["donor"]["commit"]
+    if not re.fullmatch(r"[0-9a-f]{40}", sha) or output("git", "-C", donor, "rev-parse", sha + "^{commit}") != sha:
+        raise ValueError("pinned donor commit not available")
+    subtree = cfg["donor"]["subdirectory"]
+    if not re.fullmatch(r"[a-z0-9-]+", subtree):
+        raise ValueError("invalid donor subdirectory")
+    work.mkdir(mode=0o700, parents=False)
+    tarfile = work / ".source.tar"
+    with tarfile.open("wb") as tar:
+        subprocess.run(["git", "-C", str(donor), "archive", sha, subtree],
+                       stdout=tar, check=True)
+    try:
+        run("tar", "-xf", tarfile, "-C", work)
+        for name in cfg["patches"]:
+            run("git", "apply", "--check", recipe / name, cwd=work)
+            run("git", "apply", recipe / name, cwd=work)
+        for src, name in overlay_paths(cfg):
+            root = (work / subtree).resolve()
+            dst = root / name
+            if not dst.resolve().is_relative_to(root) or dst.exists() or dst.is_symlink():
+                raise ValueError("overlay destination would escape or replace donor source")
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+    finally:
+        tarfile.unlink(missing_ok=True)
+    (work / ".rgds64-port.json").write_text(json.dumps(
+        {"game": cfg["game"], "donor_commit": sha, "recipe_sha256": identity}, indent=2) + "\n")
+    print("Prepared", work / subtree)
+
+
+def sdk_arguments(sdk):
+    result = {}
+    for line in (sdk / "toolchain.cmake").read_text().splitlines():
+        m = SDK_RECORD.fullmatch(line)
+        if m and m[1] in SDK_NAMES:
+            # Bootlin's compiler name is a symlink to a multicall wrapper.
+            # Check the resolved location without replacing argv[0]'s tool name.
+            p = Path(os.path.abspath(m[2]))
+            if not p.resolve(strict=True).is_relative_to(sdk) or not re.fullmatch(r"[/A-Za-z0-9_.+:-]+", str(p)):
+                raise ValueError(f"SDK path outside SDK or incompatible with donor Makefile: {p}")
+            result[SDK_NAMES[m[1]]] = str(p)
+    if set(result) != set(SDK_NAMES.values()):
+        raise ValueError("incomplete release-derived SDK config")
+    cc = Path(result["BANANA_CC"])
+    if not output(cc, "-dumpmachine").startswith("aarch64"):
+        raise ValueError("compiler is not AArch64")
+    for suffix in ("as", "objcopy", "objdump", "g++"):
+        tool = cc.with_name(cc.name.removesuffix("gcc") + suffix)
+        if not os.access(tool, os.X_OK):
+            raise ValueError(f"missing cross tool: {tool}")
+        result["BANANA_" + ("CXX" if suffix == "g++" else suffix.upper())] = str(tool)
+    hdr = Path(result["BANANA_HEADERS"])
+    for name in ("SDL2/SDL.h", "GLES3/gl3.h"):
+        if not (hdr / name).is_file():
+            raise ValueError(f"SDK missing {name}")
+    for lib in (result["BANANA_SDL"], result["BANANA_GLES"]):
+        if "AArch64" not in output("readelf", "-h", lib):
+            raise ValueError(f"non-AArch64 library: {lib}")
+    roots = {sdk / "rootfs/lib", sdk / "rootfs/usr/lib",
+             Path(result["BANANA_SDL"]).parent, Path(result["BANANA_GLES"]).parent}
+    result["BANANA_LINK_PATHS"] = " ".join(f"-Wl,-rpath-link,{x}" for x in sorted(roots))
+    return result
+
+
+def checked_work(cfg, identity, work):
+    state = json.loads((work / ".rgds64-port.json").read_text())
+    if state != {"game": cfg["game"], "donor_commit": cfg["donor"]["commit"],
+                 "recipe_sha256": identity}:
+        raise ValueError("worktree recipe differs; prepare a fresh directory")
+    return work / cfg["donor"]["subdirectory"]
+
+
+def preflight(cfg, identity, work, sdk, compiler, headers):
+    source = checked_work(cfg, identity, work)
+    build = cfg["build"]
+    cwd = source / build["directory"]
+    probe = build["preflight"]
+    if sdk:
+        params = sdk_arguments(sdk)
+        compiler = Path(params["BANANA_CC"])
+        headers = Path(params["BANANA_HEADERS"])
+    elif not compiler or not headers:
+        raise ValueError("provide --sdk or both --compiler and --headers")
+    compiler, headers = Path(os.path.abspath(compiler)), headers.resolve(strict=True)
+    if not output(compiler, "-dumpmachine").startswith("aarch64"):
+        raise ValueError("preflight compiler is not AArch64")
+    for name in ("SDL2/SDL.h", "GLES3/gl3.h"):
+        if not (headers / name).is_file():
+            raise ValueError(f"preflight headers missing {name}")
+    with tempfile.TemporaryDirectory(prefix="miyoo64-preflight-") as tmp:
+        for idx, relative in enumerate(probe["sources"]):
+            path = (cwd / relative).resolve(strict=True)
+            if not path.is_relative_to(cwd) or path.suffix != ".c":
+                raise ValueError("invalid preflight source path")
+            obj = Path(tmp) / f"{idx}.o"
+            run(compiler, *probe["flags"], "-I" + str(headers),
+                "-c", relative, "-o", obj, cwd=cwd)
+            if "AArch64" not in output("readelf", "-h", obj):
+                raise ValueError(f"unexpected object ABI: {relative}")
+    print("AArch64 compile-only preflight passed:", len(probe["sources"]), "C units. No game link.")
+
+
+def audit_aarch64_runtime(binary, rootfs):
+    """Validate the loader and DT_NEEDED closure, without running target code."""
+    rootfs = rootfs.resolve(strict=True)
+    libdirs = (rootfs / "lib", rootfs / "usr/lib")
+    needed_pattern = re.compile(r"\(NEEDED\).*?\[([^\]]+)\]")
+    interpreter_pattern = re.compile(r"Requesting program interpreter: ([^\]]+)")
+
+    def inside_rootfs(guest_path):
+        # Absolute symlinks inside an extracted rootfs are guest-relative.
+        parts = list(guest_path.parts[1:])
+        resolved = []
+        redirects = 0
+        while parts:
+            name, *parts = parts
+            if name == "..":
+                if not resolved:
+                    raise ValueError(f"SDK runtime path escapes rootfs: {guest_path}")
+                resolved.pop()
+                continue
+            candidate = rootfs.joinpath(*resolved, name)
+            if candidate.is_symlink():
+                redirects += 1
+                if redirects > 40:
+                    raise ValueError(f"SDK runtime symlink loop: {guest_path}")
+                target = candidate.readlink()
+                if target.is_absolute():
+                    resolved.clear()
+                parts = list(target.parts[1:] if target.is_absolute() else target.parts) + parts
+            else:
+                resolved.append(name)
+        return rootfs.joinpath(*resolved)
+
+    program_headers = output("readelf", "-lW", binary)
+    interpreter = interpreter_pattern.search(program_headers)
+    if not interpreter or interpreter[1] != "/lib/ld-linux-aarch64.so.1":
+        raise ValueError("expected the BananaOS AArch64 Linux interpreter")
+    pending = [binary, inside_rootfs(Path(interpreter[1]))]
+    seen = set()
+    while pending:
+        path = pending.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        elf = output("readelf", "-hW", path)
+        if not re.search(r"Class:\s+ELF64\b", elf) or not re.search(r"Machine:\s+AArch64\b", elf):
+            raise ValueError(f"runtime dependency is not AArch64 ELF64: {path}")
+        dynamic = output("readelf", "-dW", path)
+        if "(RPATH)" in dynamic or "(RUNPATH)" in dynamic:
+            raise ValueError(f"unexpected RPATH/RUNPATH in runtime: {path}")
+        for name in needed_pattern.findall(dynamic):
+            if not re.fullmatch(r"[A-Za-z0-9_+.-]+", name) or name in (".", ".."):
+                raise ValueError(f"invalid runtime library name: {name}")
+            choices = [inside_rootfs(Path("/") / directory.relative_to(rootfs) / name)
+                       for directory in libdirs]
+            lib = next((candidate for candidate in choices if candidate.is_file()), None)
+            if lib is None:
+                raise ValueError(f"runtime library missing from BananaOS rootfs: {name} ({path.name})")
+            pending.append(lib)
+    return {"interpreter": interpreter[1], "library_count": len(seen - {binary}),
+            "libraries": sorted(str(p.relative_to(rootfs)) for p in seen - {binary})}
+
+
+def build(cfg, identity, work, sdk, jobs):
+    src = checked_work(cfg, identity, work)
+    recipe = cfg["build"]
+    if recipe["kind"] != "make-bananaos":
+        raise ValueError("unimplemented build driver")
+    rom = src / cfg["private_input"]["path"]
+    if not rom.is_file() or rom.stat().st_size != cfg["private_input"]["bytes"]:
+        raise ValueError(f"provide your own matching ROM at {rom}")
+    if hashlib.sha1(rom.read_bytes()).hexdigest() != cfg["private_input"]["sha1"]:
+        raise ValueError("ROM does not match the pinned version")
+    if not (src / recipe["directory"] / "assets.json").is_file():
+        raise ValueError(f"missing donor data: restore in the private tree with {shlex.join(['sh', str(src / 'tools/decomp_data.sh')])}")
+    params = sdk_arguments(sdk) | recipe["make_variables"]
+    cwd = src / recipe["directory"]
+    run("make", f"-j{jobs}", *(f"{k}={v}" for k, v in params.items()), cwd=cwd)
+    binary = cwd / recipe["target"]
+    elf_header = output("readelf", "-h", binary)
+    if "ELF64" not in elf_header or "AArch64" not in elf_header:
+        raise ValueError("output is not AArch64 ELF64")
+    dynamic = output("readelf", "-d", binary)
+    if "(RPATH)" in dynamic or "(RUNPATH)" in dynamic:
+        raise ValueError("build unexpectedly embeds a library search path")
+    if recipe.get("audit_aarch64_runtime"):
+        audit = audit_aarch64_runtime(binary, sdk / "rootfs")
+        print(f"BananaOS ELF runtime verified: {audit['library_count']} AArch64 libraries.")
+    receipt = {"game": cfg["game"], "recipe_sha256": identity,
+               "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest()}
+    (work / ".rgds64-build.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    print("Private local output (do not distribute):", binary)
+
+
+def stage(recipe_dir, cfg, identity, work, output_dir):
+    if output_dir.exists() or output_dir.is_relative_to(ROOT):
+        raise ValueError("private staging needs a new directory outside RGDS64")
+    receipt = json.loads((work / ".rgds64-build.json").read_text())
+    b = cfg["build"]
+    binary = work / cfg["donor"]["subdirectory"] / b["directory"] / b["target"]
+    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+    if receipt != {"game": cfg["game"], "recipe_sha256": identity, "binary_sha256": digest}:
+        raise ValueError("binary does not match this recipe's build receipt")
+    deploy = cfg["stage"]
+    for name in deploy.values():
+        if not re.fullmatch(r"[0-9A-Za-z_.-]+", name) or name in (".", ".."):
+            raise ValueError("invalid staging name")
+    output_dir.mkdir(mode=0o700)
+    entry = output_dir / deploy["directory"]
+    entry.mkdir()
+    shutil.copyfile(binary, entry / deploy["binary_name"])
+    (entry / deploy["binary_name"]).chmod(0o755)
+    launcher = output_dir / deploy["launcher"]
+    shutil.copyfile(recipe_dir / deploy["launcher"], launcher)
+    launcher.chmod(0o755)
+    print("Private Ports staging only. Do not upload/share the executable:", output_dir)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    sub = ap.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("prepare")
+    p.add_argument("game")
+    p.add_argument("donor", type=Path)
+    p.add_argument("work", type=Path)
+    b = sub.add_parser("build")
+    b.add_argument("game")
+    b.add_argument("work", type=Path)
+    b.add_argument("sdk", type=Path)
+    b.add_argument("--jobs", type=int, default=4)
+    probe = sub.add_parser("preflight")
+    probe.add_argument("game")
+    probe.add_argument("work", type=Path)
+    probe.add_argument("--sdk", type=Path)
+    probe.add_argument("--compiler", type=Path)
+    probe.add_argument("--headers", type=Path)
+    x = sub.add_parser("stage")
+    x.add_argument("game")
+    x.add_argument("work", type=Path)
+    x.add_argument("output", type=Path)
+    args = ap.parse_args()
+    try:
+        recipe, cfg, identity = manifest(args.game)
+        if args.command == "prepare":
+            prepare(recipe, cfg, identity, args.donor.resolve(), args.work.resolve())
+        elif args.command == "preflight":
+            if args.sdk and (args.compiler or args.headers):
+                raise ValueError("use either --sdk or --compiler/--headers")
+            preflight(cfg, identity, args.work.resolve(),
+                      args.sdk.resolve() if args.sdk else None, args.compiler, args.headers)
+        elif args.command == "stage":
+            stage(recipe, cfg, identity, args.work.resolve(), args.output.resolve())
+        else:
+            if args.jobs < 1:
+                raise ValueError("--jobs must be positive")
+            build(cfg, identity, args.work.resolve(), args.sdk.resolve(), args.jobs)
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+        print(f"miyoo64-port: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

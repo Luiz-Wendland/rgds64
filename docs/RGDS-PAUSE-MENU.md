@@ -1,0 +1,189 @@
+# In-game menu for RG DS Plus native ports
+
+This guide describes the shared BananaOS menu contract and the checks a port
+must pass to use it. It is not a claim that the overlay, controller mapping,
+suspend/resume or 60 FPS has been verified on the handheld. See
+[NATIVE-PORT-CHECKLIST.md](NATIVE-PORT-CHECKLIST.md) for the ordinary source
+recipe, ABI and private staging checks.
+
+## Super Mario 64: first adapter
+
+The isolated `SM64-GLES-Menu-exp.sh` entry keeps its own `state/`, with
+`rgds-menu.cfg` separate from its ordinary game saves. F+START pauses or
+closes the port menu. D-pad moves, physical A or START selects, and physical
+B goes back. Keyboard fallback: Esc opens/closes, arrows move, Space/Enter
+select, Backspace goes back. The FPS row switches at a frame boundary;
+the setting and optional HUD persist per port. A `RGDS_SM64_FPS=30` or `60`
+startup override does not save itself; choosing a setting in the menu does.
+The HUD reports **completed SDL swaps/s** and worst interval in its sample,
+not display flips, unique frames or GPU activity.
+
+The stock 0.5.3.6 [input contract][banana-input] documents physical F as
+evdev `BTN_MODE`. The SM64 adapter queries BTN_MODE and BTN_START together
+on its selected SDL pad's event device, without grabbing it or modifying
+system settings. When unavailable it uses SDL GUIDE; an explicit
+`RGDS_MENU_F_BUTTON=back|guide|misc1` selects the mapped SDL alternative.
+F alone never exits. Hold F before pressing START. Both orders work when
+detected before the next game tick; a START already sent to the game can
+still open the original game pause screen.
+
+On the stacked drawable, the last frame stays on top, the menu uses the
+lower panel, and the top gets a small close hint. As noted in
+[RGDS64 issue #5][issue-5], Ports may leave the lower backlight off; verify
+visibility on the actual device. Set `RGDS_MENU_PANEL=top` before launch
+for an overlay on top. The adapter does not touch backlights, system
+suspend, touch input, clock, or save-state formats.
+
+## What to keep from the Miyoo64 menu
+
+The pinned Miyoo64 [menu implementation][miyoo-menu] has Resume, Save State,
+Load State, Controls and Exit. It draws a small, dimmed overlay over the last
+frame, supports directional selection and confirmations, and can render its
+zones without a game for visual checks. Its README lists the core menu but
+omits Controls. Use the implementation, not the older menu header comment,
+when comparing behavior.
+
+| Donor feature | RG DS Plus decision |
+| --- | --- |
+| Dimmed game, compact type, clear focus and short status notices | Keep the interaction and look; draw using the port's existing SDL2/GLES pipeline and a small bitmap font. Do not read pixels back from the GPU on every menu frame. |
+| D-pad, A/Start to confirm, B to go back; confirmed Exit | Keep. Use F+START to open or close; F alone must not exit. Return selected controls to normal behavior after releasing the menu buttons. |
+| Controls and remapping | Show the actual per-port mapping first. Remapping is opt-in and belongs to the port's input profile, not an assumed common N64 layout or Miyoo key map. Never allow ordinary remapping to make the system menu inaccessible. |
+| Save/Load State, numbered slots, sleep autosave and launch-time Resume/New Game | Omit by default. They are memory snapshots, not the game's normal save system. Keep native saves and provide a separate capability only if the port has a compatible snapshot backend. |
+| SDL 1.2 surfaces, Miyoo-specific evdev keycodes, software framebuffer capture, stock launcher scripts, per-Miyoo sleep/power, clock, MI_GFX and worker tuning | Do not port. Reuse BananaOS SDL2, the existing GLES context, and the system's own power, volume, brightness and clocks. |
+
+## Integration contract
+
+1. **Separate menu state from the game.** The shared menu owns open/closed,
+   selection, confirmation, and generic actions. Give it normalized input
+   edges and expose a read-only view to the active renderer. Keep SDL,
+   native save formats, per-game bindings, settings paths, renderer details,
+   and optional capabilities in the port/platform layers. Use per-port
+   callbacks for applying frame rate, toggling performance HUD, listing
+   controls, pausing/resuming, and requesting orderly exit. Do not expose
+   unsupported items as if they worked.
+2. **Normalize F and START before gameplay sees them.** Confirm on the RG DS
+   Plus which SDL GameController event F generates; the old SDL BACK-to-exit
+   binding is not proof of the physical mapping. Remove direct F exit.
+   Trigger a chord once when both buttons are down, in either press order.
+   Suppress its START edge and any repeat until the relevant buttons are
+   released; process/drain current local events before feeding the game.
+   Ordinary START must still pause the game. If one game requires full
+   reverse-order acceptance across gameplay ticks, measure latency before
+   adding a short START grace period.
+   Reset held state on hotplug, focus loss or suspend. Controller button
+   names are logical; publish only the physical labels checked on the device.
+3. **Pause game updates, not the platform loop.** On opening, stop game
+   simulation, gameplay input and mixer production at a consistent frame
+   boundary. Pause/drain the audio through the backend's supported path;
+   do not allow stale queued audio, duplicate mixer ticks or a silent device
+   reopen on each menu frame. Keep SDL events and presentation alive. On
+   resume reset scheduler deadlines, timing fractional remainder and affected
+   input edges so the pause is not treated as game time or a missed frame.
+   Confirmed exit returns through normal cleanup, including save handling.
+4. **Present through the existing renderer.** Draw on the active game panel
+   or an already-owned companion panel, respecting its viewport and input legend. Retain the
+   last game color target if the backend can do so safely. Draw the menu in
+   an existing render pass or a final overlay pass owned by the same SDL/GL
+   thread. Restore or explicitly re-establish GL state (viewport, scissor,
+   blend, depth, texture and framebuffer) on the next frame. Do not open a
+   second DRM owner or assume that the unused panel can be opened without
+   cooperation from BananaOS. Keep pause-menu presents out of gameplay FPS
+   aggregates (or label/tag them separately).
+5. **Persist only settings.** Store small validated per-port options in a
+   writable configuration path separate from ROM/data/save files. Persist
+   30/60 mode only on ports supporting both; expose the performance HUD
+   independently. A temporary environment/launcher override is useful for
+   A/B testing; document precedence and avoid overwriting the saved
+   preference just because an override was supplied. Handle malformed or old
+   settings with defaults; write through a temporary file and rename it in
+   the same directory. A settings-write failure should not prevent play.
+6. **Do not fake sensor data.** FPS is measured presentation cadence, not
+   simulation Hz. GL render duration and swap wait do not equal GPU
+   utilization. If firmware does not provide a readable, interpretable GPU
+   counter, show unavailable rather than 0%. The HUD is optional; compare
+   perf captures with it both off and on.
+
+## Port-specific gates
+
+- **Super Mario 64:** keep the US game's 30 Hz simulation and audio even
+  when presenting 60 FPS. The experimental path draws interpolated and
+  current poses from the same tick, not a second simulation step. Apply
+  30/60 only at a safe tick boundary; reset frame pacing when toggled.
+  In 30 mode show current poses. Check dialog, title/level transitions,
+  camera cuts, HUD, shadows, particles and moving platforms in both modes.
+  Its PC frontend saves through its native EEPROM-backed file
+  (`sm64_save_file.bin` in the donor PC path); Miyoo's handheld
+  `eeprom.bin` and its pause-menu snapshot are different paths. Keep an
+  isolated test package and verify the installed build's actual save path
+  and reload behavior rather than copying or renaming save files blindly.
+- **Mario Kart 64:** the native SDL2 compile gate does not yet prove a
+  running AArch64 game. Resolve its ELF32 asset relocation/cache first,
+  then verify original game-menu, controller, one race, multiplayer/second
+  controller handling where supported, and its native progress save.
+  Measure game tick timing before enabling a frame-rate option; don't reuse
+  SM64 pose/command patches. Establish a single input owner for each gamepad
+  before intercepting the menu chord.
+- **Ocarina of Time / Star Fox 64 / F-Zero X:** reuse normalized menu
+  actions and the shell only after each port establishes its own ABI,
+  renderer, timing, save ownership and input baseline. Install the menu
+  above the native input/update boundary, not the ARM32/Miyoo video or
+  suspend hooks. Keep a 30/60 selector hidden if the port uses a different
+  cadence or can't present a second visual frame without changing gameplay.
+
+### Snapshot backends (future, opt-in)
+
+A native save is designed by the game for portable progress. A process
+memory image is not: the [Miyoo snapshot code][miyoo-state] explicitly ties
+images to the exact executable, fixed section addresses and function
+pointers, and its header records addresses in 32-bit fields. Do not import,
+automatically load, or overwrite these images on AArch64. An optional later
+backend should serialize explicit game state at a safe simulation boundary,
+version the format, identify the game/data/compatible build, and validate
+sizes, version and integrity before mutating runtime state. Prefer stable
+IDs/offsets to pointers. Never serialize raw SDL/GL/audio or kernel handles;
+rebuild such resources. Write snapshots atomically, keep them distinct from
+native saves, and leave failure paths and old images intact. Suspend itself
+is an OS event, not authorization to add a snapshot feature.
+
+## Verification gates
+
+`tools/test-banana-menu.sh` runs the portable input/layout/config checks.
+Pass a freshly prepared SM64 work directory to also compile the real
+platform adapter on a Linux host with SDL2/GLES and run the stacked-drawable
+checks with software Mesa and dummy audio. The smoke test uses synthetic
+frames and injected keyboard input. It validates top/bottom rendering,
+paused ticks, inputs not leaking on resume, switching to 30, a visible
+persisted HUD, exit confirmation, and separate PCM retry/pause tests.
+It does not exercise evdev, physical backlights, real speakers or the game.
+The ARM64 sweep is **227 compiled C units, 68 ROM-generated asset blockers,
+no other failures**, and a linked but unexecuted SDL/GLES/PCM platform probe.
+
+- **Host, no ROM:** test chord in both press orders, held/repeated events,
+  partial release/re-press, F alone, START alone, back/cancel, confirmation
+  and quit callbacks, hotplug/losing focus, unsupported capability entries,
+  and invalid/missing settings. Exercise menu views through a fake renderer
+  or headless capture (if supported). Cross-compile the shared C code and
+  each adapter for AArch64; compilation is not a runtime test.
+- **RG DS Plus, private build:** enter actual gameplay from a separate
+  BananaOS Ports entry. Record build ID, OS version, SDL F mapping, and
+  whether a native save and old installation were left intact. Verify F
+  alone doesn't quit, START alone still pauses, both chord orders work,
+  one held chord doesn't reopen, controls match the labels and Exit requires
+  confirmation. Test open/resume during title, hub and a playable stage,
+  then across suspend/resume or a reconnect. Confirm the scene does not
+  progress while paused; audio and gameplay inputs recover after resume.
+  Make a native game save, exit cleanly, relaunch and verify the reload.
+- **RG DS Plus, cadence:** in each mode, compare comparable sessions with
+  HUD off and optionally on. Measure actual swap/present cadence and p95/p99
+  frame interval (about 16.67 ms nominal at 60 FPS), rendered and simulated
+  rates, frame drops, audio/minimal glitch evidence and firmware/GPU counter
+  availability. Capture a gameplay clip and telemetry for reproducible
+  problems. No ROM, derived assets, native saves or executable in public
+  logs/attachments. Any later scheduled device check should report only
+  what an authorized hardware session actually verified.
+
+[miyoo-menu]: https://github.com/mr-finster/miyoo64/blob/68202e05001b6acb6ba7a9ca5b88d3e769955161/super-mario-64/port/kit/platform/miyoo_menu.c
+[miyoo-state]: https://github.com/mr-finster/miyoo64/blob/68202e05001b6acb6ba7a9ca5b88d3e769955161/super-mario-64/port/kit/platform/savestate.c
+
+[issue-5]: https://github.com/Luiz-Wendland/rgds64/issues/5
+[banana-input]: https://github.com/JorreFog/BananaLinux/blob/v0.5.3.6/docs/EMULATORS.md

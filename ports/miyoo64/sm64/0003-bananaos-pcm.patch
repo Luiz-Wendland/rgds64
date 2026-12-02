@@ -1,0 +1,43 @@
+--- a/super-mario-64/port/src/pc/audio/audio_sdl.c
++++ b/super-mario-64/port/src/pc/audio/audio_sdl.c
+@@ -9,6 +9,31 @@
+ 
+ #include "audio_api.h"
+ 
++#ifdef RGDS_BANANAOS
++#include <stdlib.h>
++#include "rgds_pcm.h"
++
++static rgds_pcm audio;
++static void audio_sdl_shutdown(void) {
++    rgds_pcm_close(&audio);
++    SDL_AudioQuit();
++}
++static bool audio_sdl_init(void) {
++    if (atexit(audio_sdl_shutdown) != 0)
++        return false;
++    rgds_pcm_start(&audio, 32000);
++    return true; /* Keep the real backend selected while the PCM retries. */
++}
++static int audio_sdl_buffered(void) {
++    return (int)rgds_pcm_buffered(&audio);
++}
++static int audio_sdl_get_desired_buffered(void) {
++    return 1100;
++}
++static void audio_sdl_play(const uint8_t *buf, size_t len) {
++    rgds_pcm_play(&audio, buf, len);
++}
++#else
+ static SDL_AudioDeviceID dev;
+ 
+ static bool audio_sdl_init(void) {
+@@ -47,6 +72,8 @@
+     }
+ }
+ 
++#endif /* RGDS_BANANAOS */
++
+ struct AudioAPI audio_sdl = {
+     audio_sdl_init,
+     audio_sdl_buffered,
