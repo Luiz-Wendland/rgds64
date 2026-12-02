@@ -123,7 +123,29 @@ int main(void){
     uint32_t addresses[16],count=0;
     CHECK(oot_gpu_live_sync(FB,320*240*2,addresses,16,&count)&&count==1);
     CHECK(fb[0]==ref[0]&&fb[1]==ref[1]);
-    puts("S2DEX, resident copies and isolated 64x112 preview passed");rc=0;
+    /* Donor GRAD(R/G/B/A) is affine even when texture perspective is on.
+       Different W values would bias this sample heavily red with the
+       old perspective-correct color interpolation. */
+    const uint32_t shade_fb=BASE+0x180000;
+    CHECK(oot_gpu_live_begin_task());
+    select_fb(shade_fb);gx.scissorX0=gx.scissorY0=0;gx.scissorX1=320;gx.scissorY1=240;
+    gx.geom=0;gx.omL=0;gx.omH=3u<<20;gx.fillColor=0x00010001u;
+    oot_gpu_fill(0xf6000000u|(1276u<<12)|956u,0);
+    gx.omH=GX_OMH_PERSP;gx.texOn=0;
+    gx.combW0=(15u<<5)|31u;
+    gx.combW1=(15u<<24)|(7u<<21)|(7u<<18)|(4u<<6)|(7u<<3)|4u;
+    GxVtx red={.sx=0,.sy=0,.sz=.5f,.w=1,.r=255,.a=255};
+    GxVtx green={.sx=320,.sy=0,.sz=.5f,.w=4,.g=255,.a=255};
+    GxVtx blue={.sx=0,.sy=240,.sz=.5f,.w=4,.b=255,.a=255};
+    oot_gpu_tri(&red,&green,&blue);
+    CHECK(oot_gpu_live_end_task());
+    CHECK(oot_gpu_live_sync(shade_fb,320*240*2,addresses,16,&count)&&count==1);
+    const uint8_t *sample=(const uint8_t*)(uintptr_t)(shade_fb+2*(59*320+79));
+    unsigned packed=((unsigned)sample[0]<<8)|sample[1];
+    CHECK(((packed>>11)&31u)>=15&&((packed>>11)&31u)<=17);
+    CHECK(((packed>>6)&31u)>=7&&((packed>>6)&31u)<=9);
+    CHECK(((packed>>1)&31u)>=7&&((packed>>1)&31u)<=9);
+    puts("S2DEX, resident copies, isolated preview and affine shade passed");rc=0;
 done:
     if(r)oot_gpu_stop();gx_tex_flush();munmap(ram,SIZE);return rc;
 }

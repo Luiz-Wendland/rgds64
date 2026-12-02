@@ -45,7 +45,7 @@ static struct {
     unsigned nc,nd;
     uint32_t bound_c,bound_d;
     int bound_w,bound_h;
-    unsigned trace_binds;int trace;
+    unsigned trace_binds;int trace,legacy_raster;
     struct {uint32_t color_addr,depth_addr,color,depth,scratch;int phase,color_clear,depth_clear,valid;uint64_t draws,exports;} preview;
     int sc[4],failed,live,approx_blend,approx_depth,approx_fog,approx_alpha;
     uint64_t triangles,rectangles,uploads,bg_draws,bg_uploads,bg_hits,bg_resident,generation;
@@ -348,7 +348,9 @@ static int material(rg64_state *s,rg64_material *m,int kind,int copy){
     unsigned cyc=(gx.omH>>GX_CYC_SHIFT)&3u;
     if(!copy&&cyc>GX_CYC_2)return fail("unsupported combiner cycle");
     memset(s,0,sizeof *s);memset(m,0,sizeof *m);
-    s->affine_shade=0;
+    /* The donor interpolates RGBA and Z with screen-space gradients.
+       Only texture S/T receives the reciprocal-W correction. */
+    s->affine_shade=!a.legacy_raster&&!is_rect;
     s->depth_test=!is_rect&&(gx.geom&GX_G_ZBUFFER)&&(gx.omL&GX_RM_Z_CMP)&&gx.zimgRaw;
     s->depth_write=!is_rect&&(gx.geom&GX_G_ZBUFFER)&&(gx.omL&GX_RM_Z_UPD)&&gx.zimgRaw;
     s->blend=!copy&&!!(gx.omL&GX_RM_FORCE_BL);
@@ -439,7 +441,11 @@ void oot_gpu_tri(const GxVtx *p,const GxVtx *q,const GxVtx *r){
         uint8_t col[4]={byte(x->r),byte(x->g),byte(x->b),byte(x->a)};
         float w=(gx.omH&GX_OMH_PERSP)?x->w:1.f;
         float z=fmaxf(0.f,fminf(1.f,x->sz));
-        v[i]=vertex(x->sx,x->sy,z,w,x->s,x->t,col);
+        /* Match the donor's quarter-pixel RDP edge grid. Shared edges
+           quantize identically; retain perspective correction for UV. */
+        float sx=a.legacy_raster?x->sx:floorf(x->sx*4.f+0.5f)*0.25f;
+        float sy=a.legacy_raster?x->sy:floorf(x->sy*4.f+0.5f)*0.25f;
+        v[i]=vertex(sx,sy,z,w,x->s,x->t,col);
     }
     if(a.experiment==OOT_DIAG_DECAL_TOLERANCE&&s.depth_test&&!s.depth_write&&
        (gx.omL&GX_RM_ZMODE_MASK)==GX_RM_ZMODE_DEC){
@@ -752,7 +758,14 @@ int oot_gpu_start(rg64 *r){
 }
 int oot_gpu_live_start(rg64 *r){
     if(!r||a.r||!rg64_enable_sampled_depth(r)||!oot_gpu_start(r))return 0;
-    a.live=1;const char *trace=getenv("RG64_ZC_TRACE");a.trace=trace&&strcmp(trace,"0");return 1;
+    a.live=1;const char *trace=getenv("RG64_ZC_TRACE");a.trace=trace&&strcmp(trace,"0");
+    const char *legacy=getenv("RG64_ZC_LEGACY_RASTER");
+    a.legacy_raster=legacy&&!strcmp(legacy,"1");
+    const char *decal=getenv("RG64_ZC_DECAL_TOLERANCE");
+    if(decal&&!strcmp(decal,"1"))a.experiment=OOT_DIAG_DECAL_TOLERANCE;
+    fprintf(stderr,"[zc-raster] affine_shade=%d quarter_pixel=%d decal_experiment=%d\n",
+        !a.legacy_raster,!a.legacy_raster,a.experiment==OOT_DIAG_DECAL_TOLERANCE);
+    return 1;
 }
 int oot_gpu_live_begin_task(void){
     if(!a.live||a.failed||a.copy_pending)return 0;
