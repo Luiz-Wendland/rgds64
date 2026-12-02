@@ -24,7 +24,8 @@
     "0015-describe-sm64-overlay-options.patch",
     "0016-reuse-oot-overlay-layout.patch",
     "0017-lightweight-crt-scanlines.patch",
-    "0018-fast-forward-companion-status.patch"
+    "0018-fast-forward-companion-status.patch",
+    "0019-remappable-native-controls.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -71,7 +72,8 @@
         "src/pc/gfx/rgds_sdl_menu_input.c",
         "src/pc/gfx/rgds_gles_panels.c",
         "src/pc/rgds_launch_guard.c",
-        "src/pc/gfx/rgds_postfx.c"
+        "src/pc/gfx/rgds_postfx.c",
+        "src/pc/controller/rgds_sm64_controls.c"
       ]
     },
     "audit_aarch64_runtime": true
@@ -97,7 +99,10 @@
     "experimental SM64 and OoT refuse concurrent play before device or save initialization",
     "CRT and scanlines change live in the original OOT-style overlay without affecting the lower panel or game tick rate",
     "fast-forward targets 2x simulation without double interpolation and restores PCM/pacing when disabled",
-    "companion status uses real game values; title screen and one-panel mode stay clear"
+    "companion status uses real game values; title screen and one-panel mode stay clear",
+    "all twelve remappable physical controls retain original defaults; START/F+START stay reserved",
+    "held physical controls cannot leak remapped actions after closing the menu",
+    "deadzone and remaps persist independently of saves"
   ],
   "distribution": "source-and-patches-only",
   "stage": {
@@ -209,6 +214,14 @@
     {
       "common": "rgds_sm64_status.inc",
       "target": "port/src/pc/gfx/rgds_sm64_status.inc"
+    },
+    {
+      "common": "rgds_sm64_controls.h",
+      "target": "port/src/pc/controller/rgds_sm64_controls.h"
+    },
+    {
+      "common": "rgds_sm64_controls.c",
+      "target": "port/src/pc/controller/rgds_sm64_controls.c"
     }
   ],
   "stage_support": [

@@ -36,14 +36,14 @@ fi
         -I"$p/include" -I"$p/src" -I"$c/gfx" -I"$c/audio" -I"$c/controller" \
         "$repo/tests/banana-menu-sdl.c" "$c/gfx/gfx_sdl2.c" "$c/gfx/rgds_menu.c" \
         "$c/gfx/rgds_menu_draw.c" "$c/gfx/rgds_present_clock.c" "$c/gfx/rgds_perf.c" "$c/audio/audio_sdl.c" \
-        "$c/audio/rgds_pcm.c" "$c/controller/controller_sdl.c" \
+        "$c/audio/rgds_pcm.c" "$c/controller/controller_sdl.c" "$c/controller/rgds_sm64_controls.c" \
         -Wl,--wrap=SDL_GL_SwapWindow -Wl,--wrap=SDL_OpenAudioDevice \
         -Wl,--wrap=rgds_sm64_audio_pause -Wl,--wrap=rgds_present_wait \
         -Wl,--wrap=rgds_swap_window_record "$@" -lm -o "$run/stack"
 )
 "$compiler" -std=gnu11 -O2 -DRGDS_BANANAOS -D_LANGUAGE_C \
     -I"$p/include" -I"$c/controller" "$repo/tests/banana-sm64-controller.c" \
-    "$c/controller/controller_sdl.c" "$@" -o "$run/pad"
+    "$c/controller/controller_sdl.c" "$c/controller/rgds_sm64_controls.c" "$@" -o "$run/pad"
 timeout 12 "$run/pad"
 export LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true
 for panel in bottom top; do

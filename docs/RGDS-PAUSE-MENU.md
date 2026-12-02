@@ -295,3 +295,16 @@ read-only course star flags. A cached 320x240 card is updated only on value
 changes, blitted to the lower panel; the rich menu takes precedence. No
 minimap, altered missions or other gameplay changes. Hardware comparison
 and full build are pending.
+
+### Native controller mapping candidate
+
+Controls in the rich red overlay exposes twelve physical SDL controls,
+including both triggers and D-pad directions, each mapped to an N64 button
+or None. The original bindings and radial deadzone are the defaults. Left
+stick movement remains independent, with a 10/15/20/25/30 percent threshold.
+F+START and ordinary START remain reserved. The menu samples physical input
+before gameplay remaps; release latching operates on physical identities,
+including X/Y, so remapping cannot leak a different N64 action on close.
+Settings are a separate atomic per-port rgds-sm64-controls.cfg. Rumble is
+reserved in the settings schema but not yet exposed or driven by game events.
+The compact fallback retains its read-only controls screen.

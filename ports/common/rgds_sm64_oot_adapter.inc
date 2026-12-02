@@ -9,7 +9,12 @@ static const char *const overlay_rates[] = {"30 FPS", "60 FPS"};
 static const char *const overlay_filters[] = {"Sharp", "Smooth"};
 static const char *const overlay_scales[] = {"Fit 4:3", "Integer"};
 static const char *const overlay_themes[] = {"Dark", "Light"};
-enum { OVERLAY_DEFAULTS = 3, OVERLAY_EXIT };
+static RgdsSm64Controls overlay_controls;
+static const char *const overlay_bindings[]={"None","N64 A","N64 B","N64 Z","N64 R",
+    "N64 L","C Up","C Down","C Left","C Right"};
+static const char *const overlay_deadzones[]={"10%","15%","20%","25%","30%"};
+static const char *const overlay_rumble_levels[]={"Off","Low","Medium","High"};
+enum { OVERLAY_DEFAULTS = 3, OVERLAY_EXIT, OVERLAY_RESET_CONTROLS };
 static const RgdsOotRow general_rows[] = {
     {"Menu theme", "Switch between the dark and light Mario red palettes. The layout stays the same.",
      RGDS_OOT_CHOICE, &overlay_theme, overlay_themes, 1, 0},
@@ -22,14 +27,21 @@ static const RgdsOotRow general_rows[] = {
     {.label="Exit", .help="Returns to BananaOS Ports. Save in-game first. Press A twice.",
      .kind=RGDS_OOT_ACTION, .action=OVERLAY_EXIT}
 };
+#define BIND_ROW(label,index) {label,"Choose the N64 button sent by this physical control. Menu navigation is not remapped.",RGDS_OOT_CHOICE,&overlay_controls.map[index],overlay_bindings,SM64_MAP_COUNT-1,0}
 static const RgdsOotRow control_rows[] = {
-    {.label="Left stick: move", .help="Use the left stick to move Mario. It does not send any of the N64 camera buttons."},
-    {.label="D-pad: classic camera", .help="The D-pad sends the four digital C buttons. You can turn the camera while moving with the left stick."},
-    {.label="A: jump, B: attack", .help="Uses the physical Nintendo-style A and B labels on the RG DS Plus."},
-    {.label="L: crouch, R: camera mode", .help="L is mapped to N64 Z and R to N64 R. While this overlay is open, L and R change tabs."},
-    {.label="START: game pause", .help="Opens the original pause menu when the overlay is closed."},
-    {.label="F + START: port menu", .help="Opens or closes this overlay without changing the standard controls."}
+    BIND_ROW("Physical A",SM64_PAD_A), BIND_ROW("Physical B",SM64_PAD_B),
+    BIND_ROW("Physical X",SM64_PAD_X), BIND_ROW("Physical Y",SM64_PAD_Y),
+    BIND_ROW("L",SM64_PAD_L), BIND_ROW("R",SM64_PAD_R),
+    BIND_ROW("L2",SM64_PAD_L2), BIND_ROW("R2",SM64_PAD_R2),
+    BIND_ROW("D-pad Up",SM64_PAD_UP), BIND_ROW("D-pad Down",SM64_PAD_DOWN),
+    BIND_ROW("D-pad Left",SM64_PAD_LEFT), BIND_ROW("D-pad Right",SM64_PAD_RIGHT),
+    {"Stick deadzone","Left stick movement threshold; the original value is 15%.",
+     RGDS_OOT_CHOICE,&overlay_controls.deadzone,overlay_deadzones,SM64_DEADZONE_COUNT-1,0},
+    {.label="Restore controls",.help="Reset the original RG DS mapping and deadzone. Press A twice.",
+     .kind=RGDS_OOT_ACTION,.action=OVERLAY_RESET_CONTROLS},
+    {.label="START: original pause",.help="START and F+START are reserved; the menu cannot be disabled by remapping."}
 };
+#undef BIND_ROW
 static const RgdsOotRow gfx_rows[] = {
     {"Frame rate", "At 30 FPS the original frames are presented. At 60 FPS intermediate frames make the game look smoother. Both modes run the game at 30 updates per second.",
      RGDS_OOT_CHOICE, &overlay_fps, overlay_rates, 1, 0},
@@ -81,6 +93,7 @@ static void overlay_sync(void)
     overlay_strength = banana_menu.retro_strength;
     overlay_fast_forward = banana_fast_forward;
     overlay_status = banana_status_enabled;
+    overlay_controls = banana_controls;
     overlay_theme = banana_menu.light_menu;
     overlay.light = overlay_theme;
 }
@@ -100,6 +113,12 @@ static void overlay_apply(void)
         banana_status_dirty = true;
     banana_fast_forward = overlay_fast_forward != 0;
     banana_status_enabled = overlay_status != 0;
+    if (rgds_sm64_controls_valid(&overlay_controls) &&
+        memcmp(&banana_controls,&overlay_controls,sizeof banana_controls)!=0) {
+        banana_controls=overlay_controls;
+        if(!rgds_sm64_controls_store(&banana_controls,"rgds-sm64-controls.cfg"))
+            fputs("[rgds-controls] could not persist controls\n",stderr);
+    }
     if (!rgds_menu_store(&banana_menu))
         fputs("[rgds-menu] could not persist port settings\n", stderr);
 }
@@ -123,7 +142,10 @@ static void overlay_input(uint16_t pressed)
             overlay_fast_forward = 0;
             overlay_status = 1;
         }
-        if (result == RGDS_OOT_CHANGED || result == OVERLAY_DEFAULTS)
+        if (result == OVERLAY_RESET_CONTROLS || result == OVERLAY_DEFAULTS)
+            rgds_sm64_controls_defaults(&overlay_controls);
+        if (result == RGDS_OOT_CHANGED || result == OVERLAY_DEFAULTS ||
+            result == OVERLAY_RESET_CONTROLS)
             overlay_apply();
         break;
     }
