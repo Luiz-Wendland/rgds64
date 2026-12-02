@@ -188,3 +188,19 @@ void rgds_menu_hud(RgdsMenuRect rect, void *ctx, int width, int height,
     box(&p, 2 * s, 2 * s, s, 11 * s, ACCENT);
     label(&p, 4 * s, 4 * s, 6 * n * s, s, text, INK);
 }
+
+/* Same geometry as rgds_menu_draw with a nonempty footer. Reject row gaps,
+ * margins and letterbox (the latter is handled by the compositor). */
+int rgds_menu_hit(int width,int height,int count,int selected,int px,int py){
+    if(width<56||height<50||count<=0)return -1;
+    const int s=scale_for(width,height),pitch=12*s,pad=5*s,header=17*s,foot=13*s;
+    const int visible=min_i(count,max_i(0,(height-4*s-header-foot)/pitch));
+    const int first=visible>0&&selected>=0&&selected<count?
+        min_i(max_i(0,selected-visible/2),count-visible):0;
+    const int w=width-width/8,h=header+visible*pitch+foot;
+    const int x=(width-w)/2,y=(height-h)/2;
+    if(px<x+pad||px>=x+w-pad||py<y+header||py>=y+h)return -1;
+    int offset=py-y-header;
+    if(offset>=visible*pitch)return -2;
+    return offset%pitch>=pitch-s?-1:first+offset/pitch;
+}

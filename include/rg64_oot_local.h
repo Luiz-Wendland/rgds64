@@ -59,6 +59,10 @@ enum rg64_local_menu_page {
 };
 int rg64_oot_local_menu(rg64_oot_local *s,unsigned page,unsigned selected,unsigned hud);
 int rg64_oot_local_menu_fps(rg64_oot_local *s,unsigned page,unsigned selected,unsigned hud,unsigned fps);
+/* Additive v4: complete lower-panel tap, consumed once by the game input
+ * thread. A stale view is discarded; no menu mutations on graphics owner. */
+enum { RG64_LOCAL_TOUCH_OPEN=1, RG64_LOCAL_TOUCH_BACK=2, RG64_LOCAL_TOUCH_ROW0=3 };
+unsigned rg64_oot_local_touch_action(rg64_oot_local *s,unsigned page,unsigned selected,unsigned hud,unsigned fps);
 int rg64_oot_local_get_stats(rg64_oot_local *s,rg64_oot_local_stats *out);
 int rg64_oot_local_failed(rg64_oot_local *s);
 int rg64_oot_local_quit_requested(rg64_oot_local *s);

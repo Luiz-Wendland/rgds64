@@ -12,6 +12,7 @@
 #include "rg64_timing.h"
 #ifdef RG64_HAVE_DOBRA
 #include "dobra.h"
+#include "dobra_profile.h"
 #endif
 #include <time.h>
 #include <stdatomic.h>
@@ -40,6 +41,7 @@ struct rg64_oot_local {
     atomic_int fatal,stopping,quit;
     atomic_uint_least64_t vi;
     atomic_uint_least32_t ui;
+    atomic_uint_least64_t touch_action; /* one complete tap, tagged with displayed UI */
     uint32_t vi_seen,pending_addr,last_addr,drawn_ui;
     int pending,last_valid,ui_valid;
     unsigned char *menu_pixels;
@@ -54,11 +56,19 @@ struct rg64_oot_local {
     rg64_timing operation[DEPTH+1],compose_time,swap_time,game_interval;
     char error[512];
     Rg64NativeFiBatch fi[3];
-    uint64_t task_serial,fi_start,fi_dropped,fi_swaps;
+    uint64_t task_serial,fi_start,fi_dropped,fi_swaps,fi_draws;
+    uint64_t fi_cancel_generation,fi_late,fi_no_batch;
     unsigned fi_slot,fi_active;
 #ifdef RG64_HAVE_DOBRA
     DobraOutput dobra;
     int dobra_enabled;
+    DobraProfile touch_profile;
+    uint32_t touch_view,pressed_view;
+    SDL_TouchID pressed_touch;
+    SDL_FingerID pressed_finger;
+    unsigned pressed_action;
+    int touch_valid;
+    uint64_t touch_accepted,touch_rejected;
 #endif
 };
 enum { MENU_W=512,MENU_H=384 };
@@ -131,6 +141,9 @@ static int dispatch(void *p,void *request){
     int ok=0;
     switch(r->op){
     case TASK:{
+        /* Let due resident subframes submit before a new synchronous task
+         * occupies the graphics owner. Never wait for a future deadline. */
+        if(s->fi_active&&!tick(s))return 0;
         unsigned slot=(unsigned)((s->task_serial+1)%3u);
         if(s->fi_active&&s->fi_slot==slot)cancel_fi(s);
         Rg64NativeFiBatch *b=&s->fi[slot];b->mask=0;
@@ -256,13 +269,71 @@ static int dobra_compose(Compose *c,uint32_t ui){
     DobraResult result=dobra_present(&c->s->dobra,c->s->width,c->s->height,c->rw,c->rh,
         &upper,show?&lower:NULL,&backend,c);
     if(result!=DOBRA_OK)fprintf(stderr,"[native-dobra] failed result=%d\n",(int)result);
+    if(result==DOBRA_OK){
+        DobraProfile profile=dobra_profile_rgds_plus_0536();
+        if(!dobra_profile_matches(&profile,c->s->width,c->s->height)||
+           profile.top_width!=c->rw||profile.top_height!=c->rh)
+            profile=(DobraProfile){c->s->width,c->s->height,c->rw,c->rh,DOBRA_TOUCH_STACK,0};
+        const char *space=getenv("RGDS_NATIVE_TOUCH_SPACE");
+        if(space&&!strcmp(space,"lower"))profile.touch_space=DOBRA_TOUCH_LOWER;
+        c->s->touch_profile=profile;
+        c->s->touch_view=ui;
+        c->s->touch_valid=dobra_profile_valid(&profile)&&!!(ui&NATIVE_VIEW);
+    }
     return result==DOBRA_OK;
 }
+/* Coordinates are mapped from the last accepted composition, never from a
+ * guessed physical window size. Blank lower panel can open the native menu;
+ * HUD is not a second gameplay input surface. Only a complete tap activates. */
+static unsigned touch_hit(rg64_oot_local *s,float u,float v){
+    const DobraLayer upper={1,4,3,0},lower={2,MENU_W,MENU_H,0};
+    int x,y;
+    if(!s->touch_valid||!dobra_profile_touch(&s->touch_profile,&upper,&lower,u,v,MENU_W,MENU_H,&x,&y))return 0;
+    unsigned page=VIEW_PAGE(s->touch_view);
+    if(page==RGDS_CLOSED)return RG64_LOCAL_TOUCH_OPEN;
+    int rows=page==RGDS_MAIN?RGDS_ROWS:page==RGDS_CONFIRM_EXIT?2:5;
+    int hit=rgds_menu_hit(MENU_W,MENU_H,rows,VIEW_ROW(s->touch_view),x,y);
+    if(hit==-2)return RG64_LOCAL_TOUCH_BACK;
+    if(hit<0||page==RGDS_CONTROLS)return 0;
+    return RG64_LOCAL_TOUCH_ROW0+(unsigned)hit;
+}
+static void touch_event(rg64_oot_local *s,const SDL_TouchFingerEvent *e){
+    unsigned hit=touch_hit(s,e->x,e->y);
+    if(e->type==SDL_FINGERDOWN){
+        if(s->pressed_action)return; /* one finger at a time */
+        s->pressed_action=hit;s->pressed_view=s->touch_view;
+        s->pressed_touch=e->touchId;s->pressed_finger=e->fingerId;
+        if(!hit)s->touch_rejected++;
+        return;
+    }
+    if(!s->pressed_action||e->touchId!=s->pressed_touch||e->fingerId!=s->pressed_finger)return;
+    if(hit!=s->pressed_action||s->pressed_view!=s->touch_view){
+        s->pressed_action=0;s->touch_rejected++;return;
+    }
+    if(e->type==SDL_FINGERUP){
+        uint64_t expected=0,value=((uint64_t)s->pressed_view<<32)|hit;
+        if(atomic_compare_exchange_strong(&s->touch_action,&expected,value))s->touch_accepted++;
+        else s->touch_rejected++;
+        s->pressed_action=0;
+    }
+}
 #endif
+static void poll_events(rg64_oot_local *s){
+    if(!s->display.window)return;
+    SDL_Event e;
+    while(SDL_PollEvent(&e)){
+        if(e.type==SDL_QUIT||(e.type==SDL_WINDOWEVENT&&e.window.event==SDL_WINDOWEVENT_CLOSE&&
+           e.window.windowID==SDL_GetWindowID(s->display.window)))atomic_store(&s->quit,1);
+#ifdef RG64_HAVE_DOBRA
+        if(e.type==SDL_WINDOWEVENT&&e.window.event==SDL_WINDOWEVENT_FOCUS_LOST)s->pressed_action=0;
+        if(e.type==SDL_FINGERDOWN||e.type==SDL_FINGERMOTION||e.type==SDL_FINGERUP)touch_event(s,&e.tfinger);
+#endif
+    }
+}
 static int tick(void *p){
     rg64_oot_local *s=p;
     if(atomic_load(&s->fatal))return 0;
-    if(rgds_display_quit_requested(&s->display))atomic_store(&s->quit,1);
+    poll_events(s);
     uint64_t vi=atomic_load_explicit(&s->vi,memory_order_acquire);
     uint32_t seq=(uint32_t)(vi>>32);
     if(seq&&seq!=s->vi_seen){s->vi_seen=seq;s->pending_addr=(uint32_t)vi;s->pending=1;}
@@ -270,13 +341,20 @@ static int tick(void *p){
     int ui_changed=ui!=s->drawn_ui;
     int open=menu_open(ui);
     if(ui_changed){
+#ifdef RG64_HAVE_DOBRA
+        s->pressed_action=0;
+#endif
         cancel_fi(s);for(unsigned i=0;i<3;i++)s->fi[i].mask=0;
         s->clock=(RgdsPresentClock){0};s->swap_window=(RgdsSwapWindow){0};s->sample_valid=0;s->hud_dirty=1;s->last_game_swap=0;
     }
     int old_w=s->width,old_h=s->height;
     if(s->display.window&&!rgds_display_size(&s->display,&s->width,&s->height))return error(s,"invalid drawable");
     int resize=old_w!=s->width||old_h!=s->height;
-    if(resize)cancel_fi(s);
+    if(resize){cancel_fi(s);
+#ifdef RG64_HAVE_DOBRA
+        s->touch_valid=0;s->pressed_action=0;
+#endif
+    }
     if(!s->pending&&!s->fi_active&&!ui_changed&&!(resize&&s->last_valid))return 1;
     RgdsRect top,bottom,fit;
     if(!rgds_layout_panels(s->width,s->height,s->config.top_width,s->config.top_height,&top,&bottom)||
@@ -307,13 +385,14 @@ static int tick(void *p){
                         s->fi_slot=i;s->fi_active=b->mask;s->fi_start=now;s->pending=0;break;
                     }
                 }
+                if(!s->fi_active)s->fi_no_batch++;
             }
         }
         if(s->fi_active){
             Rg64NativeFiBatch *b=&s->fi[s->fi_slot];addr=b->addr;
-            if(!rg64_oot_native_fi_matches(s->native,addr,b)){cancel_fi(s);return 1;}
+            if(!rg64_oot_native_fi_matches(s->native,addr,b)){s->fi_cancel_generation++;cancel_fi(s);return 1;}
             fi_index=rgds_fi_due(s->fi_active,now-s->fi_start);
-            if(fi_index==-2){cancel_fi(s);force=1;fi_index=-1;}
+            if(fi_index==-2){s->fi_late++;cancel_fi(s);force=1;fi_index=-1;}
             else if(fi_index<0)return 1;
             else{
                 for(int i=0;i<fi_index;i++)if(s->fi_active&(1u<<i))s->fi_dropped++;
@@ -353,10 +432,15 @@ static int tick(void *p){
         }else
 #endif
         {
+            
+#ifdef RG64_HAVE_DOBRA
+            s->touch_valid=0;s->pressed_action=0;
+#endif
             if(!draw_menu(s,ui,rw,rh))return error(s,"native shared menu draw failed");
             if(!submit_composed(&composed))return error(s,"native compose/submit failed");
         }
         if(menu)s->menu_redraws++;
+        if(fi_index>=0&&fi_index<2)s->fi_draws++;
         if(s->display.window){
             uint64_t swap_start=composed.swap_start,done=composed.done;
             s->swaps++;if(menu)s->menu_swaps++;
@@ -401,10 +485,13 @@ static void close_owner(void *p){
         rg64_timing_log("native","swap",&s->swap_time);
         rg64_timing_log("native","host_game_interval",&s->game_interval);
     }
-    if(s->task_serial)fprintf(stderr,"[native-fi-schedule] canonical_tasks=%llu intermediate_swaps=%llu dropped=%llu host_swaps=%llu menu_swaps=%llu\n",
+    if(s->task_serial)fprintf(stderr,"[native-fi-schedule] canonical_tasks=%llu intermediate_swaps=%llu dropped=%llu host_swaps=%llu menu_swaps=%llu intermediate_draws=%llu generation_cancels=%llu late_groups=%llu no_batch=%llu\n",
         (unsigned long long)s->task_serial,(unsigned long long)s->fi_swaps,
-        (unsigned long long)s->fi_dropped,(unsigned long long)s->swaps,(unsigned long long)s->menu_swaps);
+        (unsigned long long)s->fi_dropped,(unsigned long long)s->swaps,(unsigned long long)s->menu_swaps,
+        (unsigned long long)s->fi_draws,(unsigned long long)s->fi_cancel_generation,
+        (unsigned long long)s->fi_late,(unsigned long long)s->fi_no_batch);
 #ifdef RG64_HAVE_DOBRA
+    if(s->dobra_enabled)fprintf(stderr,"[native-touch] accepted=%llu rejected=%llu\n",(unsigned long long)s->touch_accepted,(unsigned long long)s->touch_rejected);
     if(s->dobra_enabled)fprintf(stderr,"[native-dobra] submitted=%llu bad=%llu compose_failed=%llu swap_failed=%llu blocked=%llu last_draw_ns=%llu last_swap_ns=%llu\n",
         (unsigned long long)s->dobra.submitted,(unsigned long long)s->dobra.metrics.results[DOBRA_BAD_FRAME],
         (unsigned long long)s->dobra.metrics.results[DOBRA_COMPOSE_FAILED],(unsigned long long)s->dobra.metrics.results[DOBRA_SWAP_FAILED],
@@ -426,12 +513,12 @@ rg64_oot_local *rg64_oot_local_start(const rg64_oot_local_config *c,char *e,size
     rg64_oot_local *s=calloc(1,sizeof *s);
     if(!s){if(e&&n)snprintf(e,n,"local backend allocation failed");return NULL;}
     s->config=*c;atomic_init(&s->vi,0);atomic_init(&s->ui,0);atomic_init(&s->fatal,0);
-    atomic_init(&s->stopping,0);atomic_init(&s->quit,0);
+    atomic_init(&s->stopping,0);atomic_init(&s->quit,0);atomic_init(&s->touch_action,0);
     if(!atomic_is_lock_free(&s->vi)){
         if(e&&n)snprintf(e,n,"local VI requires lock-free 64-bit atomics");free(s);return NULL;
     }
     const RgdsOwnerOps ops={init,dispatch,tick,close_owner};
-    s->owner=rgds_owner_start(&ops,s,4);
+    s->owner=rgds_owner_start(&ops,s,2);
     if(!s->owner){
         if(e&&n)snprintf(e,n,"%s",s->error[0]?s->error:"owner startup failed");
         free(s);return NULL;
@@ -491,6 +578,12 @@ int rg64_oot_local_menu_fps(rg64_oot_local *s,unsigned page,unsigned row,unsigne
     uint32_t view=NATIVE_VIEW|page|(row<<2)|(hud<<5)|((fps==60?2u:fps==30?1u:0u)<<6);
     atomic_store_explicit(&s->ui,view,memory_order_release);
     rgds_owner_notify(s->owner);return 1;
+}
+unsigned rg64_oot_local_touch_action(rg64_oot_local *s,unsigned page,unsigned row,unsigned hud,unsigned fps){
+    if(!s||atomic_load(&s->stopping)||atomic_load(&s->fatal))return 0;
+    uint64_t event=atomic_exchange(&s->touch_action,0);
+    uint32_t view=NATIVE_VIEW|page|(row<<2)|(hud<<5)|((fps==60?2u:fps==30?1u:0u)<<6);
+    return (uint32_t)(event>>32)==view?(unsigned)(uint32_t)event:0;
 }
 int rg64_oot_local_menu(rg64_oot_local *s,unsigned page,unsigned row,unsigned hud){return rg64_oot_local_menu_fps(s,page,row,hud,20);}
 int rg64_oot_local_get_stats(rg64_oot_local *s,rg64_oot_local_stats *out){

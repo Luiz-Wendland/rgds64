@@ -1,5 +1,8 @@
 #define _GNU_SOURCE
 #include "rg64_oot_local.h"
+#ifndef TEST_DSO_ISOLATION
+#include <SDL2/SDL.h>
+#endif
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,6 +31,21 @@ static int wait_present(rg64_oot_local *s,uint64_t want,rg64_oot_local_stats *st
     }
     return 0;
 }
+#ifndef TEST_DSO_ISOLATION
+static int finger(Uint32 type,float x,float y){
+    SDL_Event e={0};e.type=type;e.tfinger.touchId=1;e.tfinger.fingerId=1;
+    e.tfinger.x=x;e.tfinger.y=y;return SDL_PushEvent(&e)==1;
+}
+static int wait_touch(rg64_oot_local *s,unsigned page,unsigned row,unsigned hud,unsigned fps,unsigned want){
+    const struct timespec wait={0,2000000};
+    for(int i=0;i<200;i++){
+        unsigned got=rg64_oot_local_touch_action(s,page,row,hud,fps);
+        if(got)return got==want;
+        nanosleep(&wait,NULL);
+    }
+    return want==0;
+}
+#endif
 int main(int argc,char **argv){
     int dobra=argc==2&&(!strcmp(argv[1],"--dobra")||!strcmp(argv[1],"--window-dobra"));
     int window=argc==2&&(!strcmp(argv[1],"--window")||!strcmp(argv[1],"--window-dobra"));
@@ -79,6 +97,22 @@ int main(int argc,char **argv){
     CHECK(rg64_oot_local_menu(s,RG64_LOCAL_MENU_CLOSED,0,1)&&wait_present(s,10,&st));
     CHECK(rg64_oot_local_menu(s,RG64_LOCAL_MENU_CLOSED,0,0)&&wait_present(s,11,&st));
     CHECK(st.menu_redraws==8&&st.tasks==2);
+#ifndef TEST_DSO_ISOLATION
+    if(window&&dobra){
+        /* Whole-stack coordinates. Upper panel is never interactive. */
+        CHECK(finger(SDL_FINGERDOWN,.5f,.25f)&&finger(SDL_FINGERUP,.5f,.25f));
+        CHECK(wait_touch(s,RG64_LOCAL_MENU_CLOSED,0,0,20,0));
+        CHECK(finger(SDL_FINGERDOWN,.5f,.75f)&&finger(SDL_FINGERUP,.5f,.75f));
+        CHECK(wait_touch(s,RG64_LOCAL_MENU_CLOSED,0,0,20,RG64_LOCAL_TOUCH_OPEN));
+        CHECK(rg64_oot_local_menu(s,RG64_LOCAL_MENU_MAIN,0,0)&&wait_present(s,12,&st));
+        /* row 1 at logical y=174; screen normalized ~= .727 */
+        CHECK(finger(SDL_FINGERDOWN,.5f,.727f)&&finger(SDL_FINGERUP,.5f,.727f));
+        CHECK(wait_touch(s,RG64_LOCAL_MENU_MAIN,0,0,20,RG64_LOCAL_TOUCH_ROW0+1));
+        CHECK(finger(SDL_FINGERDOWN,.5f,.727f)&&finger(SDL_FINGERMOTION,.5f,.25f)&&finger(SDL_FINGERUP,.5f,.727f));
+        CHECK(wait_touch(s,RG64_LOCAL_MENU_MAIN,0,0,20,0));
+        CHECK(rg64_oot_local_menu(s,RG64_LOCAL_MENU_CLOSED,0,0)&&wait_present(s,13,&st));
+    }
+#endif
     rg64_oot_local_stop(s);
     CHECK(!rg64_oot_local_task(s,base,&commands)&&!rg64_oot_local_vi(s,color));
 #ifdef TEST_DSO_ISOLATION

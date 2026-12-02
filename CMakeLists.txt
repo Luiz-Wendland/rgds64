@@ -31,7 +31,7 @@ enable_testing()
 # its core is linked, not its optional Next or SDL adapter (no recursion).
 option(RG64_BUILD_DOBRA "Build the Dobra dual-panel presentation candidate" ON)
 set(RG64_DOBRA_SOURCE "" CACHE PATH "Local clean checkout of pinned Dobra")
-set(RG64_DOBRA_PIN "28776b7d31f5b4256528957c6bbab3856e2014ce")
+set(RG64_DOBRA_PIN "af65b43132775855fc19c828029c46892c656e38")
 if(RG64_BUILD_DOBRA)
     if(RG64_DOBRA_SOURCE)
         execute_process(COMMAND git -C "${RG64_DOBRA_SOURCE}" rev-parse HEAD

@@ -15,6 +15,9 @@ void rgds_menu_draw(RgdsMenuRect rect, void *ctx, int width, int height,
                     const char *title, const char *const *rows, int row_count,
                     int selected, const char *footer);
 
+/* Row index, -1 outside/gap, -2 footer (nonempty footer layout). */
+int rgds_menu_hit(int width,int height,int count,int selected,int x,int y);
+
 /* Draw a label at the upper-left of the panel; NULL/empty labels draw nothing. */
 void rgds_menu_hud(RgdsMenuRect rect, void *ctx, int width, int height,
                    const char *label);

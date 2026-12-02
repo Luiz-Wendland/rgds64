@@ -26,9 +26,9 @@ struct rg64_oot_native {
     uint32_t probe_task;
     int probe_x,probe_y;
     ZcCapture capture;
-    double canonical_ms,fi_ms;
+    double canonical_ms,fi_step_ms[2];
     unsigned cooldown;
-    uint64_t fi_attempts,fi_batches,fi_budget_skips,fi_rejected,fi_presents;
+    uint64_t fi_requests,fi_attempts,fi_batches,fi_budget_skips,fi_rejected,fi_presents,fi_partial;
 };
 static atomic_int used;
 static int owner(rg64_oot_native *n){return n&&pthread_equal(n->owner,pthread_self());}
@@ -124,39 +124,54 @@ int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
     /* A missed deadline must never suppress the canonical task. The
      * previous measured wall cost estimates the budget, not GPU time. */
     int valid=bytes==sizeof(rg64_fi_packet)&&((mode==30&&(want==1||want==2))||(mode==60&&want==3));
-    if(valid&&n->attach&&(n->cooldown||n->canonical_ms>25.0||
-                        n->canonical_ms+n->fi_ms>40.0)){
+    n->fi_requests++;
+    /* Use observed per-pose wall cost, reserving a canonical render and
+     * presentation margin. Retry after one task rather than seven. A 60 Hz
+     * request may admit one real intermediate if only that fits. */
+    if(valid&&n->attach&&(n->cooldown||n->canonical_ms>44.0)){
         if(n->cooldown)n->cooldown--;
-        else {n->cooldown=7;n->fi_ms=0;}
         n->fi_budget_skips++;valid=0;
     }
     double t0=oot_gpu_now_ms();
+    int budget_stop=0,invalid_pose=0;
     if(valid){
         n->fi_attempts++;
         for(unsigned i=0;i<2;i++)if(want&(1u<<i)){
+            double elapsed=oot_gpu_now_ms()-t0;
+            if(n->attach&&((n->fi_step_ms[i]>0&&elapsed+n->canonical_ms+n->fi_step_ms[i]>44.0)||
+                          elapsed+n->canonical_ms>44.0)){
+                budget_stop=1;break;
+            }
             const rg64_fi_packet *p=packets[i];uint32_t addr=0;
-            if(p->step!=i+1||!oot_fi_bind(p,(uint32_t)dl,n->end))break;
+            if(p->step!=i+1||!oot_fi_bind(p,(uint32_t)dl,n->end)){invalid_pose=1;break;}
+            double start=oot_gpu_now_ms();
             int rc=oot_gpu_live_intermediate_readonly((uint32_t)dl,&b->ids[i],&addr);
             oot_fi_replay_close();
+            n->fi_step_ms[i]=oot_gpu_now_ms()-start;
             if(rc<0)return fail(n);
-            if(!rc||!addr||(common&&common!=addr))break;
+            if(!rc||!addr||(common&&common!=addr)){invalid_pose=1;break;}
             common=addr;good|=1u<<i;
-            if(n->attach&&oot_gpu_now_ms()-t0+n->canonical_ms>40.0)break;
         }
-        n->fi_ms=oot_gpu_now_ms()-t0;
-        if(good!=want)n->fi_rejected++;
+        if(budget_stop){
+            n->fi_budget_skips++;
+            /* Forget a stale cost after a skip so cheaper scenes can recover. */
+            for(unsigned i=0;i<2;i++)if(!(good&(1u<<i)))n->fi_step_ms[i]=0;
+        }
+        if(invalid_pose)n->fi_rejected++;
     }
     if(!rg64_oot_native_task(n,dl,commands))return 0;
     uint32_t id;uint64_t gen,task;
-    if(valid&&good==want&&oot_gpu_live_completed_color(common,&id,&gen,&task)&&task==n->tasks){
-        unsigned mask=want==2?2:want|4;
+    if(valid&&!invalid_pose&&(good==want||(mode==60&&good&&budget_stop))&&
+       oot_gpu_live_completed_color(common,&id,&gen,&task)&&task==n->tasks){
+        unsigned mask=mode==30&&want==2?2:good|4;
         if(mask&4){
             if(!b->ids[2])b->ids[2]=rg64_color_create(n->r,320,240);
             if(!b->ids[2]||!rg64_copy_color(n->r,b->ids[2],id))return fail(n);
         }
         b->addr=common;b->generation=gen;b->task=task;b->mode=mode;b->mask=mask;n->fi_batches++;
+        if(good!=want)n->fi_partial++;
     }
-    if(valid&&n->attach&&oot_gpu_now_ms()-t0>48.0){b->mask=0;n->cooldown=7;n->fi_budget_skips++;}
+    if(valid&&n->attach&&oot_gpu_now_ms()-t0>48.0){b->mask=0;n->cooldown=1;n->fi_budget_skips++;}
     return 1;
 }
 int rg64_oot_native_fi_matches(rg64_oot_native *n,uintptr_t addr,const Rg64NativeFiBatch *b){
@@ -293,10 +308,11 @@ int rg64_oot_native_close(rg64_oot_native *n){
                     p.texture_create_ns/1e6,p.target_alloc_ns/1e6,p.color_upload_ns/1e6,p.target_bind_ns/1e6,p.clear_ns/1e6);
         }
     }
-    if(n->fi_attempts||n->fi_budget_skips)fprintf(stderr,"[native-fi] canonical_tasks=%llu attempts=%llu batches=%llu rejected=%llu budget_skips=%llu intermediate_presents=%llu total_presents=%llu\n",
+    if(n->fi_requests)fprintf(stderr,"[native-fi] canonical_tasks=%llu attempts=%llu batches=%llu rejected=%llu budget_skips=%llu intermediate_presents=%llu total_presents=%llu requests=%llu partial=%llu canonical_ms=%.2f pose1_ms=%.2f pose2_ms=%.2f\n",
         (unsigned long long)n->tasks,(unsigned long long)n->fi_attempts,(unsigned long long)n->fi_batches,
         (unsigned long long)n->fi_rejected,(unsigned long long)n->fi_budget_skips,
-        (unsigned long long)n->fi_presents,(unsigned long long)n->presents);
+        (unsigned long long)n->fi_presents,(unsigned long long)n->presents,
+        (unsigned long long)n->fi_requests,(unsigned long long)n->fi_partial,n->canonical_ms,n->fi_step_ms[0],n->fi_step_ms[1]);
     zc_capture_close(&n->capture);
     gx_tex_flush();oot_gpu_stop();free(n);
     return 1;
