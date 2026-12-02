@@ -40,6 +40,8 @@ static uint32_t hud[MK64_HUD_W * MK64_HUD_H] SAVESTATE_EXCLUDE;
 static uint32_t page[RGDS_OOT_W*RGDS_OOT_H] SAVESTATE_EXCLUDE;
 static uint32_t frozen[320*240] SAVESTATE_EXCLUDE;
 static bool stacked SAVESTATE_EXCLUDE, dual_confirmed SAVESTATE_EXCLUDE, open SAVESTATE_EXCLUDE;
+/* A valid drawable is not proof that the companion HUD was submitted. */
+static bool companion_submitted SAVESTATE_EXCLUDE;
 static int layout_hud SAVESTATE_EXCLUDE = 1, smooth SAVESTATE_EXCLUDE;
 static char settings[512] SAVESTATE_EXCLUDE;
 static int freeze_w SAVESTATE_EXCLUDE, freeze_h SAVESTATE_EXCLUDE;
@@ -132,9 +134,11 @@ static void copy_dimmed(void)
         page[y*RGDS_OOT_W+x]=(c & 0x00fcfcfc)>>2;
     }
 }
-static void draw(const Uint32 *pixels,int w,int h,const Uint32 *other,int ow,int oh)
+static bool draw(const Uint32 *pixels,int w,int h,const Uint32 *other,int ow,int oh)
 {
     int dw=0,dh=0;
+    if (!pixels || w <= 0 || h <= 0) return false;
+    if (other && (ow <= 0 || oh <= 0)) other=NULL;
     if (gl) {
         SDL_GL_GetDrawableSize(window,&dw,&dh);
         const bool dual=stacked && dw==1024 && dh==1536;
@@ -151,15 +155,20 @@ static void draw(const Uint32 *pixels,int w,int h,const Uint32 *other,int ow,int
         const bool measure=profile_video && samples.hz && !open;
         const uint64_t t0=measure ? SDL_GetPerformanceCounter() : 0;
         mk64_diag_phase=MK64_PIXEL_UPLOAD;
-        if (!pixels || !rgds_pixel_panel_upload(&top,pixels,w,h)) {
+        if (dw <= 0 || dh <= 0) return false;
+        if (!rgds_pixel_panel_upload(&top,pixels,w,h)) {
             static bool logged;
             if (!logged) { logged=true; fprintf(stderr,"video: top texture upload failed\n"); }
-            return;
+            return false;
         }
         const bool lower_ready=dual && other && rgds_pixel_panel_upload(&lower,other,ow,oh);
+        if (dual && other && !lower_ready) {
+            static bool logged;
+            if (!logged) { logged=true; fprintf(stderr,"video: companion upload failed; restoring native map on next game tick\n"); }
+        }
         const uint64_t t1=measure ? SDL_GetPerformanceCounter() : 0;
         mk64_diag_phase=MK64_PANEL_COMPOSE;
-        if (rgds_gles_compose_scaled(top.fbo,w,h,dw,dh,dual,false,NULL,NULL,NULL,smooth,false)!=RGDS_COMPOSE_OK) return;
+        if (rgds_gles_compose_scaled(top.fbo,w,h,dw,dh,dual,false,NULL,NULL,NULL,smooth,false)!=RGDS_COMPOSE_OK) return false;
         glDisable(GL_SCISSOR_TEST);
         if (lower_ready) rgds_pixel_panel_draw(&lower,dw,dh/2,0);
         const uint64_t t2=measure ? SDL_GetPerformanceCounter() : 0;
@@ -176,10 +185,15 @@ static void draw(const Uint32 *pixels,int w,int h,const Uint32 *other,int ow,int
                 samples.hud=samples.upload=samples.compose=samples.swap=samples.count=0;
             }
         }
+        return lower_ready;
     } else if (fallback) {
-        SDL_GetRendererOutputSize(fallback,&dw,&dh);
+        if (SDL_GetRendererOutputSize(fallback,&dw,&dh)!=0 || dw <= 0 || dh <= 0) {
+            dual_confirmed=false;
+            return false;
+        }
         const bool dual=stacked && dw==1024 && dh==1536;
         dual_confirmed=dual;
+        bool lower_ready=false;
         const int ph=dual ? dh/2 : dh;
         SDL_SetRenderDrawColor(fallback,0,0,0,255);
         SDL_RenderClear(fallback);
@@ -204,10 +218,13 @@ static void draw(const Uint32 *pixels,int w,int h,const Uint32 *other,int ow,int
             }
             SDL_Rect r={0,ph,dw,ph};
             if (fallback_lower && !SDL_UpdateTexture(fallback_lower,NULL,other,ow*4))
-                SDL_RenderCopy(fallback,fallback_lower,NULL,&r);
+                lower_ready=SDL_RenderCopy(fallback,fallback_lower,NULL,&r)==0;
         }
         SDL_RenderPresent(fallback);
+        return lower_ready;
     }
+    dual_confirmed=false;
+    return false;
 }
 static void asset_rect(void *unused,int x,int y,int w,int h,unsigned rgb)
 {
@@ -247,7 +264,9 @@ int mk64_banana_replaces_map(void)
         snapshot_valid=mk64_hud_read_donor(&racing);
         snapshot_pending=true;
     }
-    return snapshot_valid && racing.map_width && racing.map_height;
+    /* On the first frame, after pause, or after a failed HUD submission, keep
+     * the stock minimap. Recover automatically once a valid lower frame returns. */
+    return companion_submitted && snapshot_valid && racing.map_width && racing.map_height;
 }
 static void dump_hud_diagnostic(void)
 {
@@ -269,7 +288,7 @@ static void dump_hud_diagnostic(void)
 }
 void mk64_banana_present(const Uint32 *pixels,int w,int h)
 {
-    if(w==320 && h==240) { memcpy(frozen,pixels,sizeof frozen); freeze_w=w; freeze_h=h; }
+    if(pixels && w==320 && h==240) { memcpy(frozen,pixels,sizeof frozen); freeze_w=w; freeze_h=h; }
     const bool measure=profile_video && samples.hz && gl && !open;
     const uint64_t t0=measure ? SDL_GetPerformanceCounter() : 0;
     const bool show=stacked && layout_hud &&
@@ -278,7 +297,7 @@ void mk64_banana_present(const Uint32 *pixels,int w,int h)
     snapshot_pending=false;
     if (measure) samples.hud+=SDL_GetPerformanceCounter()-t0;
     if (show) dump_hud_diagnostic();
-    draw(pixels,w,h,show ? hud : NULL,MK64_HUD_W,MK64_HUD_H);
+    companion_submitted=draw(pixels,w,h,show ? hud : NULL,MK64_HUD_W,MK64_HUD_H);
 }
 
 void mk64_banana_event(const SDL_Event *event)
@@ -330,6 +349,7 @@ bool mk64_banana_pump_menu(void)
         rgds_menu_input(&hotkey,1,pad_held);
         if(hotkey.page==RGDS_CLOSED) return false;
         open=true;
+        companion_submitted=false;
         tick_clock=(RgdsPresentClock){0};
         repeat_key=0;
         reset_keys();
@@ -361,8 +381,10 @@ bool mk64_banana_pump_menu(void)
                 FILE *f=fopen(tmp,"w");
                 if(f) {
                     bool ok=fprintf(f,"%d %d\n",layout_hud,smooth)>0;
-                    if(fclose(f)==0 && ok) rename(tmp,settings);
-                    else remove(tmp);
+                    if(fclose(f)!=0 || !ok || rename(tmp,settings)!=0) {
+                        fprintf(stderr,"settings: failed to replace %s; keeping previous settings\n",settings);
+                        remove(tmp);
+                    }
                 }
             }
         }
@@ -378,7 +400,7 @@ bool mk64_banana_pump_menu(void)
     if(rgds_oot_skin_dirty(&menu,now)) {
         copy_dimmed();
         rgds_oot_skin_draw(&menu,page,now);
-        if(stacked) draw(frozen,320,240,page,RGDS_OOT_W,RGDS_OOT_H);
+        if(dual_confirmed) draw(frozen,320,240,page,RGDS_OOT_W,RGDS_OOT_H);
         else draw(page,RGDS_OOT_W,RGDS_OOT_H,NULL,0,0);
     }
     SDL_Delay(8);
