@@ -31,23 +31,26 @@ bool rgds_pixel_panel_upload(RgdsPixelPanel *p, const uint32_t *pixels, int w, i
     }
     /* Upload GL_BGRA if supplied by the driver would change portability;
        reuse one conversion buffer per GL thread instead. */
-    static __thread uint8_t *rgba;
+    static __thread uint32_t *rgba;
     static __thread size_t capacity;
     if (capacity < 4*n) {
-        uint8_t *r = realloc(rgba, 4*n);
+        uint32_t *r = realloc(rgba, 4*n);
         if (!r) return false;
         rgba = r;
         capacity = 4*n;
     }
     for (int y=0; y<h; ++y) {
-        uint8_t *d = rgba + (size_t)(h-1-y)*w*4;
-        const uint32_t *s = pixels + (size_t)y*w;
+        uint32_t *restrict d = rgba + (size_t)(h-1-y)*w;
+        const uint32_t *restrict s = pixels + (size_t)y*w;
         for (int x=0; x<w; ++x) {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+            /* One word per texel, letting the compiler vectorize the RGB
+               swizzle/opaque alpha instead of emitting four byte stores. */
+            d[x] = __builtin_bswap32(s[x] << 8) | UINT32_C(0xff000000);
+#else
             const uint32_t rgb = s[x];
-            *d++ = rgb >> 16;
-            *d++ = rgb >> 8;
-            *d++ = rgb;
-            *d++ = 255;
+            d[x] = (rgb << 8) | UINT32_C(0xff);
+#endif
         }
     }
     glBindTexture(GL_TEXTURE_2D, p->texture);

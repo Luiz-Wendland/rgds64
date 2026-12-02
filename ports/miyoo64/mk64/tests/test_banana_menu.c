@@ -6,7 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-static int stopped, pause_calls, resume_calls;
+static int stopped, pause_calls, resume_calls, snapshots;
+extern int mk64_banana_replaces_map(void);
 static bool key_state[512];
 void port_request_exit(void) { ++stopped; }
 void controller_sdl_key(int k,bool down) { if(k>=0 && k<512) key_state[k]=down; }
@@ -17,7 +18,7 @@ int savestate_slot_exists(int unused) { (void)unused; return 0; }
 int savestate_slot_valid(int unused) { (void)unused; return 0; }
 void savestate_request_save(int unused) { (void)unused; abort(); }
 void savestate_request_load(int unused) { (void)unused; abort(); }
-bool mk64_hud_read_donor(Mk64RaceHud *r) { (void)r; return false; }
+bool mk64_hud_read_donor(Mk64RaceHud *r) { (void)r; ++snapshots; return false; }
 static void key(SDL_Scancode code,bool down) {
     SDL_Event ev={.type=down?SDL_KEYDOWN:SDL_KEYUP};
     ev.key.keysym.scancode=code;
@@ -30,6 +31,14 @@ int main(void) {
     mk64_banana_init("MK64 test",320,240);
     mk64_banana_present(sample,320,240);
     assert(!stopped && mk64_diag_phase==MK64_PANEL_SWAP);
+    snapshots=0;
+    assert(mk64_banana_replaces_map()==0);
+    assert(mk64_banana_replaces_map()==0);
+    mk64_banana_present(sample,320,240);
+    assert(snapshots==(getenv("MK64_RGDS_STACK")[0]=='1' && !getenv("MK64_SETTINGS_READ") ? 1 : 0));
+    if (getenv("MK64_RGDS_PROFILE")) {
+        for (unsigned i=0;i<298;++i) mk64_banana_present(sample,320,240);
+    }
     key(SDL_SCANCODE_F,true); key(SDL_SCANCODE_RETURN,true);
     assert(mk64_banana_pump_menu() && pause_calls==1 && !key_state[SDL_SCANCODE_RETURN]);
     key(SDL_SCANCODE_F,false);key(SDL_SCANCODE_RETURN,false);

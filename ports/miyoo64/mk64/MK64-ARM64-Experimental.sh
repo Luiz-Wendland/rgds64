@@ -6,6 +6,9 @@ cd "$entry"
 export SDL_VIDEODRIVER=offscreen SDL_BANANA_PANELS=stack MK64_RGDS_STACK=1
 export MK64_DATA="$entry" MK64_PRIO=0
 mkdir -p data
+if [ -f "$entry/data/profile-video" ]; then
+    export MK64_RGDS_PROFILE=1
+fi
 . "$entry/rgds-panels.sh"
 if [ -f "$entry/data/test-single-panel" ] || ! rgds_restore_companion_panel /run/banana/panel-off /sys/class/backlight; then
     export MK64_RGDS_STACK=0

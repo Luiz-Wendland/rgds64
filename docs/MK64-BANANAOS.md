@@ -130,3 +130,27 @@ the zero upper word of the previous entry; other slots selected the wrong
 geometry. On BananaOS, resolve the table without truncating its base and read
 each native pointer at its full stride. The NULL guard remains defensive.
 ARM32/N64 keep their existing path.
+
+### Performance baseline: behavior-preserving cleanup
+
+Build 5422B75E was the first device test reported without graphical glitches.
+Its steady samples averaged 11.5 ms per iteration (15.8/14.4 ms maxima);
+seven initial underruns did not recur in the two later windows. These are
+from Issue #6, not a measurement of physical panel flips. Do not treat the
+existing `pres` timing as the full GLES presentation path.
+
+The renderer still uses the same course data, present cadence, input,
+EEPROM and software rasterizer. The GLES uploader packs RGBA into one word
+per texel with the same output. The lower panel reuses the snapshot already
+taken by the top HUD in the same tick, and normal play does not reread
+diagnostic environment variables every frame. Removed nonfunctional Save
+State/Load State placeholders; native saves are unchanged.
+
+To measure on a real RG DS Plus, create an empty
+`mk64-arm64-exp/data/profile-video` marker while the game is closed. The
+launcher enables `VIDEO 300 presents` samples in `run.log`, with separate
+CPU-side wall times for the lower HUD, texture upload, composition, and the
+SDL swap call (not GPU execution time or physical flips). Remove the marker
+when done. Compare the same section of Luigi Raceway at 30 Hz; do not compare
+QEMU timings with the device. Faster cold loads and startup audio remain
+separate from steady-state frame cost.
