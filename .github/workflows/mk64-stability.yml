@@ -1,0 +1,42 @@
+name: MK64 stability and HUD
+on:
+  pull_request:
+    branches: [experimental/mk64-arm64-gate]
+    paths:
+      - 'ports/miyoo64/mk64/**'
+      - 'ports/common/**'
+      - '.github/workflows/mk64-stability.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  romfree:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: mr-finster/miyoo64
+          ref: 68202e05001b6acb6ba7a9ca5b88d3e769955161
+          path: donor/miyoo64
+      - run: sudo apt-get update && sudo apt-get install -y qemu-user squashfs-tools curl xz-utils file binutils pkg-config libsdl2-dev libegl1-mesa-dev libgles2-mesa-dev libgl1-mesa-dri xvfb xauth
+      - uses: actions/cache@v4
+        with:
+          path: .banana-downloads
+          key: banana-release-0.5.3.6-bootlin-2025.08-1-mesa-25.0.7-sdl2-2.32.10-v2
+      - name: Assemble pinned release SDK
+        run: bash tools/banana-sdk.sh "$PWD/.banana-downloads" "$PWD/banana-sdk"
+      - name: Apply pinned recipe
+        run: python3 tools/miyoo64-port.py prepare mk64 "$PWD/donor/miyoo64" "$RUNNER_TEMP/mk64-work"
+      - name: ARM64 compile gate without ROM
+        run: python3 tools/miyoo64-romfree.py mk64 "$RUNNER_TEMP/mk64-work" "$PWD/banana-sdk" "$RUNNER_TEMP/mk64-romfree.json" --jobs 4
+      - name: HUD, donor ABI, touch and GLES fixtures
+        if: always()
+        run: bash ports/miyoo64/mk64/tests/run-stability.sh "$RUNNER_TEMP/mk64-work" "$PWD/banana-sdk"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mk64-romfree-report
+          path: ${{ runner.temp }}/mk64-romfree.json
+          if-no-files-found: warn

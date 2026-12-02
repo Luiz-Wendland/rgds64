@@ -16,7 +16,7 @@ void controller_sdl_key(int key, bool down) { (void)key; (void)down; }
 void port_request_exit(void) { }
 void port_log_p1_pos(long frame) { (void)frame; }
 
-bool mk64_hud_read_donor(Mk64RaceHud *p) { (void)p; return false; }
+bool mk64_hud_read_donor(Mk64RaceHud *p,bool with_art) { (void)p; (void)with_art; return false; }
 const char *port_save_path(const char *name) { return name; }
 void port_audio_out_gap(int unused) { (void)unused; }
 void port_audio_backstop_enable(int unused) { (void)unused; }

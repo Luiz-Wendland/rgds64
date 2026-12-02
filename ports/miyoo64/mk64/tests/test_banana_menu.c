@@ -18,7 +18,16 @@ int savestate_slot_exists(int unused) { (void)unused; return 0; }
 int savestate_slot_valid(int unused) { (void)unused; return 0; }
 void savestate_request_save(int unused) { (void)unused; abort(); }
 void savestate_request_load(int unused) { (void)unused; abort(); }
-bool mk64_hud_read_donor(Mk64RaceHud *r) { (void)r; ++snapshots; return false; }
+static bool active_race;
+bool mk64_hud_read_donor(Mk64RaceHud *r,bool with_art) {
+    (void)with_art;
+    static const uint8_t map[2]={0xff,0xff};
+    ++snapshots;
+    const Mk64HudInput state={.active=active_race,.mode=MK64_HUD_GP,
+        .outline_i4=map,.outline_size=sizeof map,.width=2,.height=2,
+        .marker_scale=1,.lap=1,.max_laps=3};
+    return mk64_hud_capture(r,&state);
+}
 static void key(SDL_Scancode code,bool down) {
     SDL_Event ev={.type=down?SDL_KEYDOWN:SDL_KEYUP};
     ev.key.keysym.scancode=code;
@@ -39,6 +48,20 @@ int main(void) {
     if (getenv("MK64_RGDS_PROFILE")) {
         for (unsigned i=0;i<298;++i) mk64_banana_present(sample,320,240);
     }
+    if (getenv("MK64_RGDS_STACK")[0]=='1' && !getenv("MK64_SETTINGS_READ")) {
+        active_race=true;
+        assert(!mk64_banana_pump_menu());
+        assert(!mk64_banana_replaces_map()); /* no lower submission yet */
+        mk64_banana_present(sample,320,240);
+        assert(!mk64_banana_pump_menu());
+        assert(mk64_banana_replaces_map());
+        mk64_banana_present(NULL,320,240); /* failed presentation must restore map */
+        assert(!mk64_banana_pump_menu());
+        assert(!mk64_banana_replaces_map());
+        mk64_banana_present(sample,320,240);
+        assert(!mk64_banana_pump_menu());
+        assert(mk64_banana_replaces_map());
+    }
     key(SDL_SCANCODE_F,true); key(SDL_SCANCODE_RETURN,true);
     assert(mk64_banana_pump_menu() && pause_calls==1 && !key_state[SDL_SCANCODE_RETURN]);
     key(SDL_SCANCODE_F,false);key(SDL_SCANCODE_RETURN,false);
@@ -50,9 +73,21 @@ int main(void) {
     FILE *settings=fopen(getenv("MK64_TEST_SETTINGS"),"r");
     int map=-1,smooth=-1; assert(settings && fscanf(settings,"%d %d",&map,&smooth)==2); fclose(settings);
     assert(map==(getenv("MK64_SETTINGS_READ")?1:0) && smooth==0);
+    if (getenv("MK64_RGDS_STACK")[0]=='1' && !getenv("MK64_SETTINGS_READ")) {
+        SDL_Event touch={.type=SDL_FINGERDOWN};
+        touch.tfinger.x=.5f; touch.tfinger.y=.1f;
+        assert(SDL_PushEvent(&touch)==1 && mk64_banana_pump_menu());
+        touch.tfinger.y=.5f+120.f/960.f; /* third Graphics row, lower panel */
+        assert(SDL_PushEvent(&touch)==1 && mk64_banana_pump_menu());
+        settings=fopen(getenv("MK64_TEST_SETTINGS"),"r");
+        int style=-1; assert(settings && fscanf(settings,"%d %d %d",&map,&smooth,&style)==3);
+        fclose(settings);
+        assert(map==0 && smooth==0 && style==MK64_LAYOUT_CLEAN);
+    }
     key(SDL_SCANCODE_BACKSPACE,true);
     assert(!mk64_banana_pump_menu() && resume_calls==1 && !key_state[SDL_SCANCODE_BACKSPACE]);
     key(SDL_SCANCODE_BACKSPACE,false); assert(!mk64_banana_pump_menu());
+    assert(!mk64_banana_replaces_map()); /* paused presentation is not a race HUD */
     key(SDL_SCANCODE_F,true); key(SDL_SCANCODE_RETURN,true); assert(mk64_banana_pump_menu());
     key(SDL_SCANCODE_F,false); key(SDL_SCANCODE_RETURN,false); assert(mk64_banana_pump_menu());
     key(SDL_SCANCODE_PAGEUP,true); assert(mk64_banana_pump_menu()); /* general */

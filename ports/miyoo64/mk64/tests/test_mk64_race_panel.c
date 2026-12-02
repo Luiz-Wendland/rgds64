@@ -46,6 +46,27 @@ int main(void)
             {.world_x=2,.world_z=4,.rank=19,.character=3,.kind=MK64_HUD_GHOST},
         }};
     assert(mk64_hud_capture(&hud,&in));
+    /* Original byte format: transparent black, red, green, blue. */
+    const uint8_t colors[]={0,0,0xf8,1,0x07,0xc1,0x00,0x3f};
+    uint8_t palette[512]={0}, indexes[1024]={0};
+    uint32_t decoded[4]={0};
+    memcpy(palette,colors,sizeof colors);
+    assert(mk64_hud_decode_rgba16(decoded,4,colors,sizeof colors));
+    assert(decoded[0]==0 && decoded[1]==0xffff0000 && decoded[2]==0xff00ff00 && decoded[3]==0xff0000ff);
+    assert(!mk64_hud_decode_rgba16(decoded,4,colors,7));
+    memset(indexes,1,sizeof indexes);
+    for (unsigned id=0;id<MK64_HUD_PORTRAITS;++id)
+        assert(mk64_hud_set_portrait(&hud,id,indexes,sizeof indexes,palette,sizeof palette));
+    assert(mk64_hud_draw_native(&hud,fb+1,STRIDE,STRIDE*MK64_HUD_H));
+    assert(count_color(0xffff0000)>0);
+    for (int layout=MK64_LAYOUT_CLEAN;layout<=MK64_LAYOUT_CLASSIC;++layout)
+        assert(mk64_hud_draw_layout(&hud,(enum Mk64HudLayout)layout,fb+1,STRIDE,STRIDE*MK64_HUD_H));
+    assert(!mk64_hud_draw_layout(&hud,MK64_LAYOUT_LEGACY,fb+1,STRIDE,STRIDE*MK64_HUD_H));
+    hud.racers[0].spin_phase=2;
+    assert(mk64_hud_draw_native(&hud,fb+1,STRIDE,STRIDE*MK64_HUD_H));
+    assert(count_color(0xffff0000)>0);
+    assert(!mk64_hud_set_portrait(&hud,4,indexes,1023,palette,sizeof palette));
+    assert(!mk64_hud_draw_native(&hud,fb+1,STRIDE,STRIDE*MK64_HUD_H));
     memset(i4,0,sizeof i4);
     assert(hud.outline_i4[0] == 0xF0); /* no donor pointer retained */
     assert(hud.racers[1].on_map && hud.racers[1].x == 4 && hud.racers[1].y == 3);
