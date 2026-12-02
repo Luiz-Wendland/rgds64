@@ -226,3 +226,45 @@ floor and audio rate experiments are lower priority. No unsafe
 fast-math, skipped required depth/color updates, disabled validation,
 or shader simplifications that hide defects. Preserve both panels,
 original game rate, normal SRAM and the previous verified package.
+
+## Depth-domain differential (experimental/oot-fidelity-depth)
+
+Start with the 320×240 original-rate mode and keep the two-panel setup.
+[GLideN64 #1754](https://github.com/gonetz/GLideN64/issues/1754#issuecomment-373393726)
+documents the same disappearing dirt path on modern OpenGL. The shader
+experiment in [PR #1763](https://github.com/gonetz/GLideN64/pull/1763) also
+shows why a fixed global offset is insufficient for shadows. The
+[libultraship decal fix](https://github.com/HarbourMasters/libultraship/commit/927ff7a2c865f59afac66d598ac19564eb05f824)
+keeps decal-specific behavior separate across OpenGL, Metal and D3D11.
+Keep those distinctions; do not copy bias constants, add a per-draw
+framebuffer readback, or enable a driver extension based on another GPU.
+The [Adreno](https://github.com/gonetz/GLideN64/commit/35554dabf06d85f4378b1266d4c37e674e7c4d92)
+and [Intel](https://github.com/gonetz/GLideN64/commit/7a6289b270b95fa436692840e617cc12c82838fe)
+GLideN64 corrections are further evidence that destination-depth shader
+paths must be verified on the actual driver.
+
+A distinct bug in this port: the donor converts viewport Z to integer
+Z18 using 1023×256, while the GLES triangle was normalized directly to
+the full Z18 range (262143). The two differ by about 128 Z18 units at
+half depth. The new test uses the donor pixel pipeline to compare a
+triangle over a restored depth image with both nearer and farther
+samples. The old GLES path wrongly hides the decal on the farther
+samples; mapping triangle depth to the same domain as import, clear,
+and queries fixes it without changing the depth-write policy. The
+bounded decal tolerance remains a separate experiment. This correction
+does not implement full N64 Z/DZ/coverage, and is not a claim that
+Kokiri/Hyrule shadows, dirt paths, or fog are fixed on Mali-G52.
+
+Use trusted local OOTCAP1 files only. To isolate initial depth in replay:
+
+    rgds64-oot-replay --captured-depth far private.cap far.ppm
+    rgds64-oot-replay --captured-depth keep private.cap keep.ppm
+
+Both branches use the same sampled-depth attachment. Keep requires every
+page of the captured starting depth buffer; it will not silently use the
+zero-filled holes of a sparse capture. Compare against the same capture
+replayed with Miyoo software and probe a known wrong pixel in both. Cases
+where the live GPU already owned depth or a previous frame's color is
+required cannot be made deterministic by a RAM snapshot alone. The six
+old public report images are evidence of discrepancies, not a
+replacement for the original private captures.
