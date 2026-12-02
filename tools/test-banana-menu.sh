@@ -23,12 +23,24 @@ else
     # shellcheck disable=SC2046
     set -- $(pkg-config --cflags --libs sdl2 glesv2)
 fi
-"$compiler" -std=gnu11 -O2 -DRGDS_BANANAOS -DENABLE_OPENGL -D_LANGUAGE_C \
-    -DNON_MATCHING -DAVOID_UB -DVERSION_US -DTARGET_LINUX \
-    -I"$p/include" -I"$p/src" -I"$c/gfx" -I"$c/audio" \
-    "$repo/tests/banana-menu-sdl.c" "$c/gfx/gfx_sdl2.c" "$c/gfx/rgds_menu.c" \
-    "$c/gfx/rgds_menu_draw.c" "$c/gfx/rgds_present_clock.c" "$c/gfx/rgds_perf.c" "$c/audio/audio_sdl.c" \
-    "$c/audio/rgds_pcm.c" -Wl,--wrap=SDL_GL_SwapWindow "$@" -o "$run/stack"
+(
+    # Prepared trees from before platform extraction keep these units in
+    # gfx_sdl2.c. New trees compile the same adapter with separate modules.
+    for module in rgds_sdl_menu_input rgds_gles_panels; do
+        if [ -f "$c/gfx/$module.c" ]; then
+            set -- "$c/gfx/$module.c" "$@"
+        fi
+    done
+    "$compiler" -std=gnu11 -O2 -DRGDS_BANANAOS -DENABLE_OPENGL -D_LANGUAGE_C \
+        -DNON_MATCHING -DAVOID_UB -DVERSION_US -DTARGET_LINUX \
+        -I"$p/include" -I"$p/src" -I"$c/gfx" -I"$c/audio" -I"$c/controller" \
+        "$repo/tests/banana-menu-sdl.c" "$c/gfx/gfx_sdl2.c" "$c/gfx/rgds_menu.c" \
+        "$c/gfx/rgds_menu_draw.c" "$c/gfx/rgds_present_clock.c" "$c/gfx/rgds_perf.c" "$c/audio/audio_sdl.c" \
+        "$c/audio/rgds_pcm.c" "$c/controller/controller_sdl.c" \
+        -Wl,--wrap=SDL_GL_SwapWindow -Wl,--wrap=SDL_OpenAudioDevice \
+        -Wl,--wrap=rgds_sm64_audio_pause -Wl,--wrap=rgds_present_wait \
+        -Wl,--wrap=rgds_swap_window_record "$@" -o "$run/stack"
+)
 "$compiler" -std=gnu11 -O2 -DRGDS_BANANAOS -D_LANGUAGE_C \
     -I"$p/include" -I"$c/controller" "$repo/tests/banana-sm64-controller.c" \
     "$c/controller/controller_sdl.c" "$@" -o "$run/pad"
@@ -38,6 +50,8 @@ for panel in bottom top; do
     mkdir "$run/$panel"
     (cd "$run/$panel"; RGDS_MENU_PANEL="$panel" timeout 12 "$run/stack")
 done
+mkdir "$run/controller"
+(cd "$run/controller"; RGDS_MENU_PANEL=bottom RGDS_TEST_VIRTUAL_PAD=1 timeout 12 "$run/stack")
 "$compiler" -std=gnu11 -I"$common" "$repo/tests/banana-pcm-recovery.c" \
     "$common/rgds_pcm.c" "$@" -o "$run/pcm"
 SDL_AUDIODRIVER=dummy timeout 12 "$run/pcm"

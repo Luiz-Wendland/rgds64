@@ -6,15 +6,94 @@
 #include <string.h>
 #include <GLES3/gl3.h>
 #include <SDL2/SDL.h>
+#include <ultra64.h>
 #include "gfx_window_manager_api.h"
 #include "audio_api.h"
 #include "audio_sdl.h"
+#include "controller_api.h"
+#include "rgds_present_clock.h"
 
 extern struct GfxWindowManagerAPI gfx_sdl;
 extern int rgds_sm64_fps(void);
+extern struct ControllerAPI controller_sdl;
 extern void __real_SDL_GL_SwapWindow(SDL_Window *window);
 static SDL_atomic_t phase, ticks, timer_checks, menu_visible, hud_visible;
-static bool keyboard_start, expect_top;
+static bool keyboard_start, expect_top, virtual_test;
+static SDL_Joystick *joystick;
+static int virtual_device = -1;
+static SDL_AudioDeviceID audio_device;
+static SDL_atomic_t audio_pauses, audio_resumes, pre_pause_window, resumed_clock, resumed_window;
+static SDL_atomic_t held_seen, partial_seen, repressed_seen;
+enum { PAD_HELD = 3, PAD_PARTIAL, PAD_RELEASED, PAD_REPRESSED, PAD_DONE };
+
+extern SDL_AudioDeviceID __real_SDL_OpenAudioDevice(const char *, int,
+    const SDL_AudioSpec *, SDL_AudioSpec *, int);
+extern void __real_rgds_sm64_audio_pause(bool);
+extern uint64_t __real_rgds_present_wait(RgdsPresentClock *, uint64_t,
+    uint64_t, unsigned);
+extern bool __real_rgds_swap_window_record(RgdsSwapWindow *, uint64_t,
+    uint64_t, RgdsSwapSample *);
+
+SDL_AudioDeviceID __wrap_SDL_OpenAudioDevice(const char *device, int capture,
+    const SDL_AudioSpec *want, SDL_AudioSpec *have, int changes)
+{
+    audio_device = __real_SDL_OpenAudioDevice(device, capture, want, have, changes);
+    return audio_device;
+}
+
+void __wrap_rgds_sm64_audio_pause(bool paused)
+{
+    __real_rgds_sm64_audio_pause(paused);
+    assert(audio_device);
+    assert(SDL_GetAudioDeviceStatus(audio_device) ==
+           (paused ? SDL_AUDIO_PAUSED : SDL_AUDIO_PLAYING));
+    if (paused) {
+        /* The real PCM backend must discard pending samples and reject writes
+         * until resume, rather than playing the buffered tail under the menu. */
+        static const uint8_t pcm[128] = {1};
+        assert(!SDL_GetQueuedAudioSize(audio_device));
+        audio_sdl.play(pcm, sizeof pcm);
+        assert(!SDL_GetQueuedAudioSize(audio_device));
+        SDL_AtomicIncRef(&audio_pauses);
+    } else {
+        SDL_AtomicIncRef(&audio_resumes);
+    }
+}
+
+uint64_t __wrap_rgds_present_wait(RgdsPresentClock *clock, uint64_t now,
+    uint64_t frequency, unsigned rate)
+{
+    if (virtual_test) {
+        if (SDL_AtomicGet(&phase) < PAD_HELD) {
+            assert(rate == 60);
+        } else {
+            assert(rate == 30);
+            if (!SDL_AtomicGet(&resumed_clock)) {
+                assert(!clock->deadline && !clock->frequency && !clock->remainder);
+                SDL_AtomicSet(&resumed_clock, 1);
+            }
+        }
+    }
+    return __real_rgds_present_wait(clock, now, frequency, rate);
+}
+
+bool __wrap_rgds_swap_window_record(RgdsSwapWindow *window, uint64_t completed,
+    uint64_t frequency, RgdsSwapSample *sample)
+{
+    if (virtual_test) {
+        if (SDL_AtomicGet(&phase) < PAD_HELD) {
+            if (window->intervals > 0)
+                SDL_AtomicSet(&pre_pause_window, 1);
+        } else if (!SDL_AtomicGet(&resumed_window)) {
+            /* The pre-menu history was nonempty, but the first post-menu record
+             * must begin a fresh window with no pause included in its maximum. */
+            assert(!window->start && !window->previous && !window->intervals);
+            SDL_AtomicSet(&resumed_window, 1);
+        }
+    }
+    return __real_rgds_swap_window_record(window, completed, frequency, sample);
+}
+
 
 static bool key_down(int scancode)
 {
@@ -117,8 +196,143 @@ static Uint32 drive(Uint32 interval, void *unused)
     return interval;
 }
 
+static void pad_button(SDL_GameControllerButton id, bool held)
+{
+    assert(!SDL_JoystickSetVirtualButton(joystick, id, held ? 1 : 0));
+}
+
+static Uint32 drive_pad(Uint32 interval, void *unused)
+{
+    (void)unused;
+    static int stage, frozen;
+    const int n = SDL_AtomicGet(&ticks);
+    switch (stage) {
+    case 0:
+        if (n < 4) return interval;
+        pad_button(SDL_CONTROLLER_BUTTON_GUIDE, true);
+        frozen = n;
+        break;
+    case 1:
+        if (n < frozen + 3) return interval; /* GUIDE/F alone is harmless */
+        pad_button(SDL_CONTROLLER_BUTTON_START, true);
+        break;
+    case 2:
+        if (!SDL_AtomicGet(&menu_visible)) return interval;
+        assert(SDL_AtomicGet(&audio_pauses) == 1 && SDL_AtomicGet(&pre_pause_window));
+        frozen = n;
+        SDL_LockJoysticks();
+        pad_button(SDL_CONTROLLER_BUTTON_GUIDE, false);
+        pad_button(SDL_CONTROLLER_BUTTON_START, false);
+        SDL_UnlockJoysticks();
+        break;
+    case 3:
+        assert(n == frozen);
+        pad_button(SDL_CONTROLLER_BUTTON_DPAD_DOWN, true);
+        break;
+    case 4:
+        assert(n == frozen);
+        SDL_LockJoysticks();
+        pad_button(SDL_CONTROLLER_BUTTON_DPAD_DOWN, false);
+        pad_button(SDL_CONTROLLER_BUTTON_DPAD_RIGHT, true); /* 60 -> 30 */
+        SDL_UnlockJoysticks();
+        break;
+    case 5:
+        assert(n == frozen);
+        pad_button(SDL_CONTROLLER_BUTTON_DPAD_UP, true);
+        break;
+    case 6:
+        assert(n == frozen);
+        /* Close with the chord while both face buttons and the directions are
+         * held. Process events/polling and check actual N64 pad bits in tick. */
+        SDL_AtomicSet(&phase, PAD_HELD);
+        SDL_LockJoysticks();
+        pad_button(SDL_CONTROLLER_BUTTON_GUIDE, true);
+        pad_button(SDL_CONTROLLER_BUTTON_START, true);
+        pad_button(SDL_CONTROLLER_BUTTON_B, true); /* Nintendo A */
+        pad_button(SDL_CONTROLLER_BUTTON_A, true); /* Nintendo B */
+        SDL_UnlockJoysticks();
+        break;
+    case 7:
+        if (n < frozen + 3) return interval;
+        assert(SDL_AtomicGet(&held_seen));
+        /* A partial F release must not hand START back to gameplay. */
+        SDL_AtomicSet(&phase, PAD_PARTIAL);
+        pad_button(SDL_CONTROLLER_BUTTON_GUIDE, false);
+        frozen = n;
+        break;
+    case 8:
+        if (n < frozen + 3) return interval;
+        assert(SDL_AtomicGet(&partial_seen));
+        SDL_AtomicSet(&phase, PAD_RELEASED);
+        SDL_LockJoysticks();
+        pad_button(SDL_CONTROLLER_BUTTON_START, false);
+        pad_button(SDL_CONTROLLER_BUTTON_B, false);
+        pad_button(SDL_CONTROLLER_BUTTON_A, false);
+        pad_button(SDL_CONTROLLER_BUTTON_DPAD_UP, false);
+        pad_button(SDL_CONTROLLER_BUTTON_DPAD_RIGHT, false);
+        SDL_UnlockJoysticks();
+        frozen = n;
+        break;
+    case 9:
+        if (n < frozen + 3) return interval;
+        SDL_AtomicSet(&phase, PAD_REPRESSED);
+        SDL_LockJoysticks();
+        pad_button(SDL_CONTROLLER_BUTTON_START, true); /* No GUIDE this time. */
+        pad_button(SDL_CONTROLLER_BUTTON_B, true);
+        pad_button(SDL_CONTROLLER_BUTTON_A, true);
+        pad_button(SDL_CONTROLLER_BUTTON_DPAD_UP, true);
+        pad_button(SDL_CONTROLLER_BUTTON_DPAD_RIGHT, true);
+        SDL_UnlockJoysticks();
+        break;
+    default:
+        if (!SDL_AtomicGet(&repressed_seen)) return interval;
+        SDL_AtomicSet(&phase, PAD_DONE);
+        SDL_Event quit = {.type = SDL_QUIT};
+        assert(SDL_PushEvent(&quit) == 1);
+        return 0;
+    }
+    ++stage;
+    return interval;
+}
+
 static void tick(void)
 {
+    if (virtual_test) {
+        const int p = SDL_AtomicGet(&phase);
+        const Uint16 actions = START_BUTTON | A_BUTTON | B_BUTTON | U_CBUTTONS |
+                               D_CBUTTONS | L_CBUTTONS | R_CBUTTONS;
+        OSContPad pad = {0};
+        controller_sdl.read(&pad);
+        if (p < PAD_HELD) {
+            assert(rgds_sm64_fps() == 60);
+            assert(!(pad.button & actions));
+        } else {
+            assert(rgds_sm64_fps() == 30);
+            assert(SDL_AtomicGet(&audio_resumes) == 1);
+            if (p == PAD_HELD || p == PAD_PARTIAL || p == PAD_RELEASED) {
+                assert(!(pad.button & actions));
+                if (p == PAD_HELD &&
+                    SDL_JoystickGetButton(joystick, SDL_CONTROLLER_BUTTON_GUIDE) &&
+                    SDL_JoystickGetButton(joystick, SDL_CONTROLLER_BUTTON_START) &&
+                    SDL_JoystickGetButton(joystick, SDL_CONTROLLER_BUTTON_A) &&
+                    SDL_JoystickGetButton(joystick, SDL_CONTROLLER_BUTTON_B) &&
+                    SDL_JoystickGetButton(joystick, SDL_CONTROLLER_BUTTON_DPAD_UP) &&
+                    SDL_JoystickGetButton(joystick, SDL_CONTROLLER_BUTTON_DPAD_RIGHT))
+                    SDL_AtomicSet(&held_seen, 1);
+                if (p == PAD_PARTIAL &&
+                    !SDL_JoystickGetButton(joystick, SDL_CONTROLLER_BUTTON_GUIDE) &&
+                    SDL_JoystickGetButton(joystick, SDL_CONTROLLER_BUTTON_START))
+                    SDL_AtomicSet(&partial_seen, 1);
+            } else if (p == PAD_REPRESSED) {
+                const Uint16 expected = START_BUTTON | A_BUTTON | B_BUTTON |
+                                        U_CBUTTONS | R_CBUTTONS;
+                if (SDL_JoystickGetButton(joystick, SDL_CONTROLLER_BUTTON_START)) {
+                    assert((pad.button & actions) == expected);
+                    SDL_AtomicSet(&repressed_seen, 1);
+                }
+            }
+        }
+    }
     if (SDL_AtomicGet(&phase) == 1) {
         assert(rgds_sm64_fps() == 30);
         assert(!keyboard_start);
@@ -143,12 +357,22 @@ static Uint32 finish(Uint32 interval, void *unused)
 
 static void check_at_exit(void)
 {
-    assert(SDL_AtomicGet(&phase) == 2 && SDL_AtomicGet(&hud_visible));
+    assert(SDL_AtomicGet(&phase) == (virtual_test ? PAD_DONE : 2));
+    assert(SDL_AtomicGet(&hud_visible) && SDL_AtomicGet(&menu_visible));
     FILE *f = fopen("rgds-menu.cfg", "r");
     unsigned fps, hud;
     assert(f && fscanf(f, "RGDSM1 %u %u", &fps, &hud) == 2 && fps == 30 && hud == 1);
     assert(!fclose(f));
-    puts("SDL/GLES stack smoke: overlay placement, held pause, keyboard chord, live 30, persisted and visible HUD, and confirmed exit passed");
+    if (virtual_test) {
+        assert(SDL_AtomicGet(&audio_pauses) == 1 && SDL_AtomicGet(&audio_resumes) == 1);
+        assert(SDL_AtomicGet(&resumed_clock) && SDL_AtomicGet(&resumed_window));
+        assert(SDL_AtomicGet(&repressed_seen));
+        SDL_JoystickClose(joystick);
+        assert(!SDL_JoystickDetachVirtual(virtual_device));
+        puts("SDL/GLES virtual pad: harmless GUIDE, chord pause + dummy PCM, 60->30 and fresh timers, held input suppressed until release/repress");
+    } else {
+        puts("SDL/GLES stack smoke: overlay placement, held pause, keyboard chord, live 30, persisted and visible HUD, and confirmed exit passed");
+    }
 }
 
 int main(void)
@@ -157,14 +381,34 @@ int main(void)
     assert(!SDL_setenv("SDL_AUDIODRIVER", "dummy", 1));
     assert(!SDL_setenv("SM64_RGDS_STACK", "1", 1));
     assert(!SDL_setenv("RGDS_SM64_FPS", "60", 1));
+    virtual_test = SDL_getenv("RGDS_TEST_VIRTUAL_PAD") != NULL;
+    if (virtual_test) {
+        /* Start a HUD interval before pausing; resume must not time from it. */
+        FILE *f = fopen("rgds-menu.cfg", "w");
+        assert(f && fputs("RGDSM1 60 1\n", f) >= 0 && !fclose(f));
+        assert(!SDL_setenv("RGDS_MENU_F_BUTTON", "guide", 1));
+    }
     const char *panel = SDL_getenv("RGDS_MENU_PANEL");
     expect_top = panel && !strcmp(panel, "top");
     gfx_sdl.init("RGDS menu platform smoke", false);
     assert(audio_sdl.init());
+    assert(audio_device && SDL_GetAudioDeviceStatus(audio_device) == SDL_AUDIO_PLAYING);
+    if (virtual_test) {
+        controller_sdl.init();
+        virtual_device = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,
+            SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0);
+        assert(virtual_device >= 0 && SDL_IsGameController(virtual_device));
+        joystick = SDL_JoystickOpen(virtual_device);
+        assert(joystick);
+    }
     gfx_sdl.set_keyboard_callbacks(key_down, key_up, reset_keys);
     assert(atexit(check_at_exit) == 0);
-    assert(SDL_AddTimer(100, drive, NULL));
-    assert(SDL_AddTimer(300, finish, NULL));
+    if (virtual_test) {
+        assert(SDL_AddTimer(100, drive_pad, NULL));
+    } else {
+        assert(SDL_AddTimer(100, drive, NULL));
+        assert(SDL_AddTimer(300, finish, NULL));
+    }
     gfx_sdl.main_loop(tick);
     return 1;
 }
