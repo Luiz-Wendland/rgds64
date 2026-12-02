@@ -45,3 +45,10 @@ and omitted, never approximated as zero. CPU is in percent of one core
 (e.g. 150% is 1.5 core equivalents). Compare normal gameplay before and
 after changes; measure each supported presentation rate and resolution as
 its own pair, not as interchangeable configurations.
+
+For the final SM64 candidate, keep the default O2 build and donor vertex
+upload for the first comparison. In a separate matched pair test each
+opt-in upload/clear strategy or compiler profile. The trace records
+render-normalized draw batches, triangles, vertex bytes and texture
+hits/misses/reuses/evictions when available; do not infer these from older
+logs. See [the candidate checklist](NATIVE-PERFORMANCE-CANDIDATE.md).

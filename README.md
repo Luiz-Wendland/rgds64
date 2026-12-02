@@ -6,7 +6,7 @@ RGDS64 combines CPU-efficient native game runtimes and display-list interpreters
 
 ## Status
 
-Early development. The GLES3 renderer and synthetic OOTCAP1 replay have passed native x86-64 and AArch64 CI. Offscreen diagnostics and six real OOT captures at 320x240 ran on RG DS Plus (Mali-G52/Panfrost); see [hardware evidence #1](https://github.com/Luiz-Wendland/rgds64/issues/1) and [issue #2](https://github.com/Luiz-Wendland/rgds64/issues/2). The official BananaOS Ports launcher also completed 600 synthetic presentation frames at 60 Hz and 600 unpaced mixed-capture frames in 16.711 s (27.85 ms/frame) through the patched SDL offscreen/GBM path ([hardware report](https://github.com/Luiz-Wendland/rgds64/issues/2#issuecomment-7329599601)). Direct visual observation of the panel was not recorded; the separate KMSDRM path still fails at the first swap. Fog and shadow/depth differences remain open. No game is integrated or certified playable; replay throughput is not gameplay FPS.
+Early development. The GLES3 renderer and synthetic OOTCAP1 replay have passed native x86-64 and AArch64 CI. Offscreen diagnostics and six real OOT captures at 320x240 ran on RG DS Plus (Mali-G52/Panfrost); see [hardware evidence #1](https://github.com/Luiz-Wendland/rgds64/issues/1) and [issue #2](https://github.com/Luiz-Wendland/rgds64/issues/2). The official BananaOS Ports launcher also completed 600 synthetic presentation frames at 60 Hz and 600 unpaced mixed-capture frames in 16.711 s (27.85 ms/frame) through the patched SDL offscreen/GBM path ([hardware report](https://github.com/Luiz-Wendland/rgds64/issues/2#issuecomment-7329599601)). Direct visual observation of the panel was not recorded; the separate KMSDRM path still fails at the first swap. Fog and shadow/depth differences remain open. These replay results do not certify any game's gameplay FPS. The separate native SM64 recipe has device boot/gameplay evidence; see the consolidation milestone below.
 
 - [Renderer CI](https://github.com/Luiz-Wendland/rgds64/actions/workflows/build.yml)
 - [BananaOS release CI](https://github.com/Luiz-Wendland/rgds64/actions/workflows/bananaos.yml)
@@ -20,6 +20,10 @@ Early development. The GLES3 renderer and synthetic OOTCAP1 replay have passed n
 - Prefer a native single-process runtime. ARM32 bridges are transitional, only if necessary.
 
 Ocarina of Time is the first validation workload. The target is 320x240 at 60 presented FPS with normal game speed, not a demonstrated result.
+
+## Native performance candidate
+
+See [native performance consolidation](docs/NATIVE-PERFORMANCE-CANDIDATE.md) for the feature-frozen SM64 recipe, shared renderer improvements, handheld-port research, private build and device acceptance gates. This candidate is on `experimental/sm64-native-enhancements`; it does not replace the independent Zelda development line or certify either game on hardware.
 
 ## Documentation
 
