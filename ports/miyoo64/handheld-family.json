@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "donor": {
+    "repository": "https://github.com/mr-finster/miyoo64",
+    "commit": "68202e05001b6acb6ba7a9ca5b88d3e769955161"
+  },
+  "profile": "miyoo64-handheld-packed-v1",
+  "games": [
+    {
+      "id": "sm64",
+      "directory": "super-mario-64",
+      "build": "port/Makefile",
+      "graphics": "port/src/hh/gfx",
+      "assets": "local-extraction",
+      "vertex_format": "softvtx-le-f32-rgba8-28",
+      "native_pointer_policy": "host-pointer-not-n64-address",
+      "presentation": "caller-owned-dual-panel-targets",
+      "microcode": "donor-interpreter",
+      "adapter_status": "donor-callback-candidate",
+      "romfree_test": "sm64-donor-callbacks",
+      "acceptance": [
+        "title",
+        "level",
+        "camera",
+        "HUD",
+        "return-to-menu"
+      ]
+    },
+    {
+      "id": "mk64",
+      "directory": "mario-kart-64",
+      "build": "base-psp/Makefile.handheld",
+      "graphics": "base-psp/src/port/gfx",
+      "assets": "local-extraction",
+      "vertex_format": "softvtx-le-f32-rgba8-28",
+      "native_pointer_policy": "host-pointer-not-n64-address",
+      "presentation": "caller-owned-dual-panel-targets",
+      "microcode": "donor-interpreter",
+      "adapter_status": "donor-callback-candidate",
+      "romfree_test": "mk64-donor-callbacks",
+      "acceptance": [
+        "race",
+        "time-trial",
+        "track-visibility",
+        "independent-HUD",
+        "return-to-menu"
+      ]
+    },
+    {
+      "id": "fzx",
+      "directory": "f-zero-x",
+      "build": "game/Makefile.handheld",
+      "graphics": "game/src/port/gfx",
+      "assets": "runtime-rom",
+      "vertex_format": "softvtx-le-f32-rgba8-28",
+      "native_pointer_policy": "host-pointer-not-n64-address",
+      "presentation": "caller-owned-dual-panel-targets",
+      "microcode": "donor-interpreter",
+      "adapter_status": "layout-audited",
+      "romfree_test": null,
+      "acceptance": [
+        "audit direct hooks",
+        "replay",
+        "physical A/B"
+      ]
+    },
+    {
+      "id": "sf64",
+      "directory": "star-fox-64",
+      "build": "port/Makefile.handheld",
+      "graphics": "port/src/port/gfx",
+      "assets": "local-runtime-image",
+      "vertex_format": "softvtx-le-f32-rgba8-28",
+      "native_pointer_policy": "host-pointer-not-n64-address",
+      "presentation": "caller-owned-dual-panel-targets",
+      "microcode": "donor-interpreter",
+      "adapter_status": "layout-audited",
+      "romfree_test": null,
+      "acceptance": [
+        "audit direct hooks",
+        "replay",
+        "physical A/B"
+      ]
+    }
+  ]
+}

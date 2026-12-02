@@ -94,7 +94,34 @@ int main(void){
     ok=ok&&test(r,&s,&m,t0,t1,fogged,0);
     m.fog_blend=0;
     ok=ok&&test(r,&s,&m,t0,t1,neg,0)&&test_dither(r);
+    /* The unused first-cycle RGB A selector creates distinct cache keys
+       while D supplies the same primitive color in both cycles. Exercise
+       more than the 64-entry cache, then re-render the evicted first key. */
+    rg64_material stress={.cycles=1};
+    const Cycle prim={15,15,31,3,7,7,7,3};
+    const uint8_t expected[4]={17,63,129,255};
+    memcpy(stress.primitive,expected,4);
+    rg64_state plain={0};
+    rg64_stats cold,warm;
+    ok=ok&&rg64_get_stats(r,&cold);
+    for(unsigned i=0;i<80&&ok;i++){
+        Cycle unused=prim;unused.a=i&15;unused.c=(i>>4)&31;unused.b=13;
+        pack(&stress,unused,prim);
+        ok=test(r,&plain,&stress,t0,t1,expected,0);
+    }
+    ok=ok&&rg64_get_stats(r,&warm)&&warm.shader_misses-cold.shader_misses==80;
+    Cycle unused=prim;unused.a=0;unused.c=0;unused.b=13;
+    pack(&stress,unused,prim);
+    ok=ok&&test(r,&plain,&stress,t0,t1,expected,0)&&rg64_get_stats(r,&cold)&&
+       cold.shader_misses==warm.shader_misses+1;
+    ok=ok&&test(r,&plain,&stress,t0,t1,expected,0)&&rg64_get_stats(r,&warm)&&
+       warm.shader_hits==cold.shader_hits+1;
     rg64_texture_delete(r,a);rg64_texture_delete(r,b);rg64_destroy(r);
+    /* A newly created context must not reuse an old GLuint. */
+    r=rg64_create(8,8,error,sizeof error);
+    if(!r)return 1;
+    ok=ok&&test(r,&plain,&stress,t0,t1,expected,0);
+    rg64_destroy(r);
     if(ok)puts("N64 selector, dual-cycle remap, alpha threshold, uniform reuse and signed math passed");
     return ok?0:1;
 }

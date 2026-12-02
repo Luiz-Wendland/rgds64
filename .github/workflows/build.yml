@@ -1,7 +1,7 @@
 name: Renderer build
 on:
   push:
-    branches: [dev, experimental/native-portability, experimental/native-runtime, fix/oot-native-fidelity]
+    branches: [dev, experimental/native-portability, experimental/native-runtime, fix/oot-native-fidelity, experimental/rgds64-next-foundation]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -20,18 +20,60 @@ jobs:
           repository: cacuracaptors/oot-miyoomini
           ref: 2a7f3799fc56d76db6587f0770b2585de25bf8a5
           path: donor/oot-miyoo
-      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build pkg-config libegl1-mesa-dev libgles2-mesa-dev libgl1-mesa-dri libsdl2-dev xvfb xauth
-      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRG64_OOT_SOURCE=${{ github.workspace }}/donor/oot-miyoo -DRG64_BUILD_SDL2=ON -DRG64_TEST_SDL2_WINDOW=ON
-      - run: cmake --build build
-      - run: ctest --test-dir build --output-on-failure
-      - run: python3 tests/native-sdk.py
-      - run: python3 tools/native-library-package.py --help
-      - run: sh tools/test-banana-menu.sh
       - uses: actions/checkout@v4
         with:
           repository: mr-finster/miyoo64
           ref: 68202e05001b6acb6ba7a9ca5b88d3e769955161
           path: donor/miyoo64
+      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build pkg-config libegl1-mesa-dev libgles2-mesa-dev libgl1-mesa-dri libsdl2-dev xvfb xauth
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRG64_OOT_SOURCE=${{ github.workspace }}/donor/oot-miyoo -DRG64_BUILD_SDL2=ON -DRG64_TEST_SDL2_WINDOW=ON -DRG64_MIYOO_SOURCE=${{ github.workspace }}/donor/miyoo64
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure
+      - name: Compare full shader fixture against pinned Next baseline
+        if: github.ref == 'refs/heads/experimental/rgds64-next-foundation' || github.head_ref == 'experimental/rgds64-next-foundation'
+        env:
+          EGL_PLATFORM: surfaceless
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          RG64_RECEIVER_DZ: "0"
+          MESA_SHADER_CACHE_DISABLE: "true"
+        run: |
+          set -eu
+          git fetch --no-tags --depth=1 origin 4b5181ca72fb981700c80e60114ca3310befc23f
+          git worktree add --detach "$RUNNER_TEMP/rg64-baseline" FETCH_HEAD
+          base="$RUNNER_TEMP/rg64-baseline"
+          cc -std=c11 -O2 -I"$base/include" $(pkg-config --cflags egl glesv2) \
+            tests/shader-reuse.c "$base/renderer/gles.c" "$base/renderer/combiner.c" \
+            -Wl,--wrap=glCreateShader -Wl,--wrap=glCompileShader -Wl,--wrap=glDeleteShader \
+            -Wl,--wrap=glCreateProgram -Wl,--wrap=glLinkProgram -Wl,--wrap=glDeleteProgram \
+            $(pkg-config --libs egl glesv2) -lm -o "$RUNNER_TEMP/shader-baseline"
+          "$RUNNER_TEMP/shader-baseline" --baseline "$RUNNER_TEMP/baseline.rgba"
+          build/rgds64-shader-reuse "$RUNNER_TEMP/foundation.rgba"
+          cmp "$RUNNER_TEMP/baseline.rgba" "$RUNNER_TEMP/foundation.rgba"
+          RG64_SHADER_CANONICAL=1 build/rgds64-shader-reuse --canonical "$RUNNER_TEMP/canonical.rgba"
+          cmp "$RUNNER_TEMP/baseline.rgba" "$RUNNER_TEMP/canonical.rgba"
+          sha256sum "$RUNNER_TEMP/baseline.rgba" "$RUNNER_TEMP/foundation.rgba" "$RUNNER_TEMP/canonical.rgba"
+          cc -std=c11 -I"$base/include" tests/public-abi.c -o "$RUNNER_TEMP/abi-baseline"
+          "$RUNNER_TEMP/abi-baseline" > "$RUNNER_TEMP/baseline.abi"
+          build/rgds64-public-abi > "$RUNNER_TEMP/foundation.abi"
+          cmp "$RUNNER_TEMP/baseline.abi" "$RUNNER_TEMP/foundation.abi"
+          cat "$RUNNER_TEMP/foundation.abi"
+          git worktree remove "$base"
+      - run: python3 tests/native-sdk.py
+      - run: python3 tests/session-metrics.py
+      - name: Exercise isolated Mesa cache diagnostic with ROM-free capture
+        if: matrix.runner == 'ubuntu-24.04-arm'
+        env:
+          RGDS64_ALLOW_SOFTWARE: "1"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          build/rgds64-oot-replay --fixture "$RUNNER_TEMP/cache-test.cap"
+          sh tools/measure-mesa-cache.sh "$RUNNER_TEMP/cache-test" build/rgds64-oot-replay "$RUNNER_TEMP/cache-test.cap"
+      - run: python3 tools/native-library-package.py --help
+      - run: sh tools/test-banana-menu.sh
+      - name: Verify pinned handheld and PC adapter contracts
+        run: |
+          python3 tools/check-adapter-contract.py donor/miyoo64
+          python3 tools/fast3d-inventory.py donor/miyoo64 build/rgds64-fast3d-probe
       - name: Check the actual SM64 recipe consumes the shared platform
         run: |
           python3 tools/miyoo64-port.py prepare sm64 donor/miyoo64 "$RUNNER_TEMP/sm64-shared"
@@ -40,13 +82,19 @@ jobs:
         run: |
           mkdir -p package
           cp build/rgds64-smoke build/rgds64-combiner build/rgds64-tiles build/rgds64-targets build/rgds64-oot-replay build/rgds64-oot-window build/rgds64-oot-bridge build/rgds64-oot-bridge-test build/rgds64-oot-zc build/rgds64-oot-zc-test build/rgds64-oot-s2dex-test build/rgds64-miyoo64-test build/rgds64-zc-diagnostics-test build/rgds64-fi-wire-test build/rgds64-panfrost-profile-test build/rgds64-oot-zc-fi-test build/rgds64-fi-snapshot-test build/rgds64-native-menu-test build/rgds64-native-clock-test build/rgds64-native-memory-test build/rgds64-native-layout-test build/rgds64-native-pcm-test build/rgds64-oot-native-test build/rgds64-oot-depth-init-test build/rgds64-oot-opaque-blend-test build/rgds64-native-owner-test build/rgds64-oot-local-test build/rgds64-oot-local-dso-test build/rgds64-oot-local-compat-test package/
+          cp build/rgds64-combiner-rdp9 build/rgds64-lifecycle-failures build/rgds64-oot-color-quantize-test build/rgds64-batch-canonical build/rgds64-public-abi build/rgds64-cpu-contract build/rgds64-oot-tmem-feedback-test build/rgds64-oot-memory-blend-test package/
+          cp build/rgds64-texture-order build/rgds64-sm64-handheld-smoke build/rgds64-fast3d-probe build/rgds64-fast3d-test build/rgds64-fast3d-gpu-test build/rgds64-adapters-test build/rgds64-rdp-semantics build/rgds64-shader-reuse build/rgds64-rdp-setup build/rgds64-rdp-raster build/rgds64-oot-rdp-raster-test build/rgds64-region-copy build/rgds64-gpu-timer-test package/
+          # Donor gfx_cc.c has no verified redistribution license; keep linked
+          # donor tests and objects in the runner workspace, not artifacts.
+          cp build/librgds64.a build/librgds64-miyoo64.a build/librgds64-fast3d.a build/librgds64-fast3d-queue.a package/
+          cp include/rg64_frame.h include/rg64_fast3d.h include/rgds64_miyoo64.h include/rgds64_miyoo64_frame.h package/
           cp -L build/librgds64-oot-local.so.1 package/
           cp build/librgds64-oot-local-compat.a package/
           cp include/rg64_oot_local.h include/rg64_oot_guest.h include/rg64_oot_zc_client.h include/rg64_oot_zc_wire.h include/rg64_fi_wire.h include/rgds64.h package/
           uname -m > package/architecture.txt
           ldd build/rgds64-oot-replay > package/dependencies.txt
           file package/rgds64-* > package/elf.txt
-          cp tools/device-check.sh tools/analyze-zc-session.py package/
+          cp tools/device-check.sh tools/analyze-zc-session.py tools/measure-mesa-cache.sh package/
           cp third_party/oot-miyoo-LICENSE.txt package/
           git rev-parse HEAD > package/renderer-commit.txt
           (cd package && sha256sum rgds64-* librgds64-* > SHA256SUMS)
@@ -57,5 +105,5 @@ jobs:
 
   bananaos:
     needs: smoke
-    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[banana-build]')
+    if: (github.event_name == 'push' && contains(github.event.head_commit.message, '[banana-build]')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/experimental/rgds64-next-foundation') || (github.event_name == 'pull_request' && github.head_ref == 'experimental/rgds64-next-foundation')
     uses: ./.github/workflows/bananaos.yml

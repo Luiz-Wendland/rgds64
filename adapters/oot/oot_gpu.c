@@ -14,11 +14,20 @@ double oot_gpu_now_ms(void){
 
 /* Initial native-resolution replay, not a full RDP emulator. The interpreter
  * keeps its original TMEM and CPU geometry. Only the pixel path is replaced. */
-enum { W=320,H=240,PW=64,PH=112,MAX_IMAGES=16,MAX_TEX=128,MAX_BG=4,PROBE_LIMIT=512,STATE_LIMIT=256 };
+enum { W=320,H=240,PW=64,PH=112,MAX_IMAGES=16,MAX_TEX=128,MAX_BG=4,PROBE_LIMIT=512,STATE_LIMIT=256, FOG_LIMIT=32 };
 typedef struct {
     uint32_t geom,omH,omL,comb0,comb1;
     unsigned kind,depth_test,depth_write,blend,count;
 } ModeCount;
+/* Bounded live fog audit. No address, guest data, pixel read or GL wait. */
+typedef struct {
+    uint32_t other_l;
+    unsigned cycles,geom_fog,fog_applied,blend,opaque,affine;
+    unsigned alpha_min,alpha_max,zero_range;
+    int mul_min,mul_max,off_min,off_max;
+    uint8_t color_min[4],color_max[4];
+    uint64_t triangles,first_task,last_task;
+} FogCount;
 typedef struct { uintptr_t addr; uint32_t id; int initialized,dirty; uint64_t generation,export_epoch,export_generation,ready_generation,ready_task; } Img;
 typedef struct { uint64_t key,age; int w,h; uint32_t id; } Tex;
 /* Backgrounds are much larger than TMEM textures. Keep a small independent
@@ -48,6 +57,13 @@ typedef struct {
     int bound_w,bound_h;
     unsigned trace_binds;int trace,legacy_raster,legacy_blender,restore_depth,opaque_blender;
     uint64_t opaque_blend_draws;
+    int selector_blender,color_quantize,export_direct,memory_blend,export_metrics;
+    uint64_t memory_blend_draws;
+    int rdp_raster,depth_tmem;
+    uint64_t tmem_depth_exports,tmem_depth_far_exports,tmem_depth_hits;
+    uint64_t rdp_triangles,rdp_fallback;
+    uint64_t quantized_draws,dithered_draws;
+    uint64_t selector_supported,selector_unsupported;
     uint64_t depth_imports,depth_import_skipped;
     uint32_t captured_depth_addr;
     int captured_depth_keep;
@@ -55,8 +71,23 @@ typedef struct {
     int sc[4],failed,live,fi_pass,approx_blend,approx_depth,approx_fog,approx_alpha;
     uint64_t triangles,rectangles,uploads,bg_draws,bg_uploads,bg_hits,bg_resident,generation;
     uint64_t depth_cache_hits,depth_far_hits,resident_copies,live_epoch;
+    uint64_t depth_duplicate_hits,depth_tile_hits,depth_probe_calls,depth_probe_samples;
+    int depth_tile_cache,fog_trace,texture_reuse,texture_mask_enabled;
+    uint32_t mask_w0,mask_w1,mask_cycles;
+    unsigned texture_mask;
+    uint64_t texture_slots_skipped;
+    uint64_t texture_reuses,texture_creations,texture_upload_bytes;
+    uint64_t tmem_color_exports,tmem_export_hits,tmem_depth_rejects;
+    uint64_t color_exports,color_export_ns,color_export_bytes,color_export_direct,color_export_timed;
+    unsigned fog_count;
+    uint64_t fog_overflow;
+    FogCount fog_modes[FOG_LIMIT];
     /* 20x15 16px tiles. A bit is set only if all samples are known far. */
     uint32_t far_mask[MAX_IMAGES][15];
+    /* At most 300 tiles per target. Only tiles sampled by the CPU become
+     * valid; a writer clears affected row bits without scanning cache slots. */
+    uint32_t depth_tile_valid[MAX_IMAGES][15];
+    uint64_t depth_tile_generation[MAX_IMAGES][15][20];
     uint32_t copy_source;
     int copy_pending;
     struct {uint32_t address;int x,y;uint32_t word;uint64_t generation;} depth_cache[64];
@@ -216,7 +247,10 @@ static int init_depth(Img *d){
     d->initialized=1;d->generation=++a.generation;
     /* Imported nonuniform depth cannot inherit a known-far mask or cached
      * generation from a prior GPU image. Probe actual samples as needed. */
-    if(a.live)for(unsigned y=0;y<15;y++)a.far_mask[d-a.depth][y]=imported?0:0xfffffu;
+    if(a.live)for(unsigned y=0;y<15;y++){
+        a.far_mask[d-a.depth][y]=imported?0:0xfffffu;
+        a.depth_tile_valid[d-a.depth][y]=0;
+    }
     return 1;
 }
 static int target(int use_depth){
@@ -271,6 +305,9 @@ static void depth_tiles(int index,int x0,int y0,int x1,int y1,int far_clear){
     if(x0>=x1||y0>=y1)return;
     unsigned first=(unsigned)x0/16,last=((unsigned)x1-1)/16;
     uint32_t affected=((2u<<last)-1u)&~((1u<<first)-1u);
+    if(a.depth_tile_cache)
+        for(unsigned y=(unsigned)y0/16;y<=((unsigned)y1-1)/16;y++)
+            a.depth_tile_valid[index][y]&=~affected;
     if(!far_clear){
         for(unsigned y=(unsigned)y0/16;y<=((unsigned)y1-1)/16;y++)a.far_mask[index][y]&=~affected;
         return;
@@ -307,13 +344,28 @@ static uint32_t texture(const GxTex *t){
         }
         if(!e->id||(slot->id&&e->age<slot->age))slot=e;
     }
-    if(slot->id){
-        if(!rg64_texture_delete(a.r,slot->id)){fail("texture eviction");return 0;}
+    uint32_t id=0;
+    /* The donor key includes decoded texture content. Retain the exact
+     * existing LRU identity policy; only recycle same-sized GPU storage.
+     * Upload observes the renderer's pending texture dependencies. */
+    if(slot->id&&a.texture_reuse&&slot->w==t->w&&slot->h==t->h){
+        id=slot->id;
+        if(!rg64_texture_upload(a.r,id,t->w,t->h,t->px)){fail("texture reuse upload");return 0;}
+        a.texture_reuses++;
         if(a.profile)a.texture_evictions++;
+    }else{
+        /* Allocate before replacing a valid victim. */
+        id=rg64_texture_create(a.r,t->w,t->h,t->px);
+        if(!id){fail("texture upload");return 0;}
+        if(slot->id){
+            if(!rg64_texture_delete(a.r,slot->id)){
+                rg64_texture_delete(a.r,id);fail("texture eviction");return 0;
+            }
+            if(a.profile)a.texture_evictions++;
+        }
+        a.texture_creations++;
     }
-    slot->id=0;
-    uint32_t id=rg64_texture_create(a.r,t->w,t->h,t->px);
-    if(!id){fail("texture upload");return 0;}
+    a.texture_upload_bytes+=(uint64_t)t->w*t->h*4u;
     *slot=(Tex){t->key,++resources.age,t->w,t->h,id};a.uploads++;
     return id;
 }
@@ -405,6 +457,45 @@ static int donor_opaque_blend(uint32_t l,unsigned cyc){
         ((l&mask0)==pass0||(l&mask0)==fog0);
     return 0;
 }
+/* Exact selector subset of the pinned donor's blend_cycle/gx_pipe_px.
+ * All accepted non-memory operations are representable as a pass or one
+ * fog mix. Do not advertise arbitrary RDP blending/coverage equivalence. */
+static int selector_blend(uint32_t l,unsigned cyc,rg64_state *s,rg64_material *m){
+    const unsigned force=!!(l&GX_RM_FORCE_BL);
+    const unsigned full_alpha=(l&GX_RM_ALPHA_CVG_SEL)&&!(l&GX_RM_CVG_X_ALPHA);
+    unsigned p0=(l>>30)&3u,a0=(l>>26)&3u,m0=(l>>22)&3u,b0=(l>>18)&3u;
+    unsigned p1=(l>>28)&3u,a1=(l>>24)&3u,m1=(l>>20)&3u,b1=(l>>16)&3u;
+    unsigned fog=RG64_FOG_OFF,blend=0;
+    if(cyc==GX_CYC_1&&!force){
+        if(p0==3)fog=RG64_FOG_FULL;
+        else if(p0!=0)return 0;
+    }else{
+        /* With P=M=IN, the donor's normalized blend is exactly IN,
+         * including its zero-weight fallback. */
+        if(p0==0&&m0==0){}
+        else if(p0==3&&m0==0&&b0==0){
+            fog=a0==0?(full_alpha?RG64_FOG_FULL:RG64_FOG_COMBINER_ALPHA):
+                a0==1?RG64_FOG_COLOR_ALPHA:a0==2?RG64_FOG_SHADE_ALPHA:RG64_FOG_OFF;
+        }else if(cyc==GX_CYC_1&&force&&p0==0&&a0==0&&m0==1&&b0==0)blend=1;
+        else return 0;
+        if(cyc==GX_CYC_2){
+            if(!force){
+                if(p1==3)fog=RG64_FOG_FULL;
+                else if(p1!=0)return 0;
+            }else if(p1==0&&m1==0){}
+            else if(p1==0&&a1==0&&m1==1&&b1==0)blend=1;
+            else return 0;
+        }
+    }
+    s->blend=blend;
+    m->fog_blend=(uint8_t)fog;
+    if(fog)memcpy(m->fog_color,gx.fogc,4);
+    /* Alpha rejection still sees the combiner result. Full alpha applies
+     * only afterward, as in the donor. GL memory blending remains a
+     * quantized approximation to the donor's RGBA16 destination. */
+    m->opaque_after_alpha_test=!blend||full_alpha;
+    return 1;
+}
 static int material(rg64_state *s,rg64_material *m,int kind,int copy){
     int is_rect=kind!=0;
     unsigned cyc=(gx.omH>>GX_CYC_SHIFT)&3u;
@@ -419,7 +510,6 @@ static int material(rg64_state *s,rg64_material *m,int kind,int copy){
     if(s->blend&&a.opaque_blender&&!a.legacy_blender&&donor_opaque_blend(gx.omL,cyc)){
         s->blend=0;m->opaque_after_alpha_test=1;a.opaque_blend_draws++;
     }
-    if(s->blend)a.approx_blend++;
     if((gx.omL&GX_RM_ZMODE_MASK)==GX_RM_ZMODE_DEC)a.approx_depth++;
     m->combine_w0=gx.combW0;m->combine_w1=gx.combW1;m->cycles=cyc==GX_CYC_2?2:1;
     memcpy(m->primitive,gx.prim,4);memcpy(m->environment,gx.env,4);
@@ -435,6 +525,13 @@ static int material(rg64_state *s,rg64_material *m,int kind,int copy){
        (!s->blend||(((gx.omL>>24)&3u)==0u&&((gx.omL>>20)&3u)==1u&&((gx.omL>>16)&3u)==0u))){
         m->fog_blend=1;memcpy(m->fog_color,gx.fogc,4);
     }
+    int selector_exact=0;
+    if(a.selector_blender&&!a.legacy_blender&&!copy){
+        selector_exact=selector_blend(gx.omL,cyc,s,m);
+        if(selector_exact)a.selector_supported++;
+        else a.selector_unsupported++;
+    }
+    if(s->blend)a.approx_blend++;
     if(!is_rect&&(gx.geom&GX_G_FOG)&&!m->fog_blend)a.approx_fog++;
     if(copy){
         /* D=TEXEL0 in cycle 1. COPY uses point sampling, opaque surviving pixels
@@ -445,6 +542,25 @@ static int material(rg64_state *s,rg64_material *m,int kind,int copy){
         m->coverage_times_alpha=0;
     }
     if(!target(s->depth_test||s->depth_write))return 0;
+    if(a.color_quantize||a.memory_blend){
+        unsigned mode=RG64_COLOR_RGBA8;
+        int memory=a.memory_blend&&selector_exact&&s->blend&&!copy&&gx.cimg.siz==2;
+        /* Both setters flush old work before changing policy. Disable
+         * memory mode before submitting unsupported/ordinary materials. */
+        if(!rg64_set_material_memory_blend(a.r,memory))return fail("material memory blend");
+        if(memory||(a.color_quantize&&selector_exact&&!s->blend&&!copy&&gx.cimg.siz==2)){
+            unsigned cd=(gx.omH>>6)&3u;
+            mode=RG64_COLOR_RGBA5551;
+            /* Donor option 1 suppresses dithering on memory-dependent
+             * FORCE_BL draws. Option 2 uses the requested pattern. */
+            if(gx_pontilhado&&cd!=3&&(!memory||gx_pontilhado==2))
+                mode=(gx_pontilhado==1||cd==1)?RG64_COLOR_DITHER_BAYER:RG64_COLOR_DITHER_MAGIC;
+            a.quantized_draws++;
+            if(memory)a.memory_blend_draws++;
+            if(mode>=RG64_COLOR_DITHER_MAGIC)a.dithered_draws++;
+        }
+        if(!rg64_set_material_quantization(a.r,mode))return fail("material color quantization");
+    }
     /* Preserve target selection and all normal material preparation in A/B
      * modes; change only the explicitly selected test, never depth writes. */
     count_mode((unsigned)kind,s);
@@ -460,12 +576,64 @@ static int material(rg64_state *s,rg64_material *m,int kind,int copy){
     gx_tex_resolve();
     if(a.profile){a.resolve_ms+=oot_gpu_now_ms()-started;a.texture_resolves++;}
     int filter=!copy&&((gx.omH>>12)&3)!=0;
-    s->texture=texture(gx.rtex[0]);m->texture1=texture(gx.rtex[1]);
+    unsigned mask=3;
+    if(a.texture_mask_enabled){
+        if(a.mask_w0!=m->combine_w0||a.mask_w1!=m->combine_w1||a.mask_cycles!=m->cycles){
+            a.mask_w0=m->combine_w0;a.mask_w1=m->combine_w1;a.mask_cycles=m->cycles;
+            a.texture_mask=rg64_material_texture_mask(m);
+        }
+        mask=a.texture_mask;
+    }
+    /* Keep donor TMEM resolution intact. Skip GPU uploads/cache lookup
+     * only for slots the generated shader cannot sample. */
+    if(mask&1u)s->texture=texture(gx.rtex[0]);else if(gx.rtex[0])a.texture_slots_skipped++;
+    if(mask&2u)m->texture1=texture(gx.rtex[1]);else if(gx.rtex[1])a.texture_slots_skipped++;
     tile(&m->tile[0],&gx.tile[gx.texTile&7],gx.rtex[0],filter);
     tile(&m->tile[1],&gx.tile[(gx.texTile+1)&7],gx.rtex[1],filter);
     return !a.failed;
 }
 static uint8_t byte(float f){return (uint8_t)(f<=0?0:f>=255?255:f+0.5f);}
+/* Count only fog-relevant draws: geometry fog or a fog color/alpha
+ * selector in an active blender cycle. A configured selector does not
+ * prove it contributes to the final pixel. Record the actual mapping. */
+static void count_fog(const rg64_state *s,const rg64_material *m,const rg64_vertex v[3]){
+    if(!a.fog_trace)return;
+    unsigned l=gx.omL,cycles=m->cycles,geom=!!(gx.geom&GX_G_FOG);
+    unsigned fog_select=((l>>30)&3u)==3u||((l>>22)&3u)==3u||((l>>26)&3u)==1u;
+    if(cycles==2)fog_select|=((l>>28)&3u)==3u||((l>>20)&3u)==3u||((l>>24)&3u)==1u;
+    if(!geom&&!fog_select)return;
+    FogCount *p=NULL;
+    for(unsigned i=0;i<a.fog_count;i++){
+        FogCount *f=&a.fog_modes[i];
+        if(f->other_l==l&&f->cycles==cycles&&f->geom_fog==geom&&
+           f->fog_applied==m->fog_blend&&f->blend==s->blend&&
+           f->opaque==m->opaque_after_alpha_test&&f->affine==s->affine_shade){p=f;break;}
+    }
+    if(!p){
+        if(a.fog_count==FOG_LIMIT){a.fog_overflow++;return;}
+        p=&a.fog_modes[a.fog_count++];
+        *p=(FogCount){.other_l=l,.cycles=cycles,.geom_fog=geom,.fog_applied=m->fog_blend,
+            .blend=s->blend,.opaque=m->opaque_after_alpha_test,.affine=s->affine_shade,
+            .alpha_min=255,.mul_min=gx.fogMul,.mul_max=gx.fogMul,.off_min=gx.fogOff,
+            .off_max=gx.fogOff,.first_task=a.live_epoch};
+        memcpy(p->color_min,gx.fogc,4);memcpy(p->color_max,gx.fogc,4);
+    }
+    for(unsigned i=0;i<3;i++){
+        unsigned alpha=v[i].rgba[3];
+        if(alpha<p->alpha_min)p->alpha_min=alpha;
+        if(alpha>p->alpha_max)p->alpha_max=alpha;
+    }
+    for(unsigned i=0;i<4;i++){
+        if(gx.fogc[i]<p->color_min[i])p->color_min[i]=gx.fogc[i];
+        if(gx.fogc[i]>p->color_max[i])p->color_max[i]=gx.fogc[i];
+    }
+    if(gx.fogMul<p->mul_min)p->mul_min=gx.fogMul;
+    if(gx.fogMul>p->mul_max)p->mul_max=gx.fogMul;
+    if(gx.fogOff<p->off_min)p->off_min=gx.fogOff;
+    if(gx.fogOff>p->off_max)p->off_max=gx.fogOff;
+    if(!gx.fogMul&&!gx.fogOff)p->zero_range++;
+    p->triangles++;p->last_task=a.live_epoch;
+}
 static rg64_vertex vertex(float x,float y,float z,float w,float s,float t,const uint8_t rgba[4]){
     const int tw=a.bound_w?a.bound_w:W,th=a.bound_h?a.bound_h:H;
     rg64_vertex v={.position={(x*(2.f/tw)-1.f)*w,(1.f-y*(2.f/th))*w,(2.f*z-1.f)*w,w},.uv={s,t}};
@@ -525,7 +693,13 @@ void oot_gpu_tri(const GxVtx *p,const GxVtx *q,const GxVtx *r){
         float sy=a.legacy_raster?x->sy:floorf(x->sy*4.f+0.5f)*0.25f;
         v[i]=vertex(sx,sy,z,w,x->s,x->t,col);
     }
-    if(a.experiment==OOT_DIAG_DECAL_TOLERANCE&&s.depth_test&&!s.depth_write&&
+    /* Separate hardware-semantics experiment, not a change to Normal/Next.
+     * Stochastic modes and non-RGBA16 targets retain the normal path. */
+    int use_rdp=a.rdp_raster&&a.live&&!a.preview.phase&&!a.legacy_raster&&
+        gx.cimg.siz==2&&gx.cimg.fmt==0&&((gx.omH>>6)&3u)!=2&&
+        ((gx.omH>>4)&3u)!=2&&(gx.omL&3u)<2;
+    if(a.rdp_raster&&!use_rdp)a.rdp_fallback++;
+    if(!use_rdp&&a.experiment==OOT_DIAG_DECAL_TOLERANCE&&s.depth_test&&!s.depth_write&&
        (gx.omL&GX_RM_ZMODE_MASK)==GX_RM_ZMODE_DEC){
         float bias=decal_tolerance(p,q,r);
         if(bias>0.f){
@@ -545,13 +719,20 @@ void oot_gpu_tri(const GxVtx *p,const GxVtx *q,const GxVtx *r){
         zmin=fminf(p->sz,fminf(q->sz,r->sz));zmax=fmaxf(p->sz,fmaxf(q->sz,r->sz));
         if(!probe_begin(&probe,x0,y0,x1,y1))return;
     }
-    const int resident_decal=a.experiment==OOT_DIAG_DECAL_RESIDENT&&s.depth_test&&!s.depth_write&&
+    const int resident_decal=!use_rdp&&a.experiment==OOT_DIAG_DECAL_RESIDENT&&s.depth_test&&!s.depth_write&&
                              (gx.omL&GX_RM_ZMODE_MASK)==GX_RM_ZMODE_DEC;
-    if(!(resident_decal?rg64_submit_resident_decal(a.r,&s,&m,v,3):
+    if(use_rdp){
+        memcpy(m.fog_color,gx.fogc,4);
+        if(!rg64_draw_rdp_triangle(a.r,&s,&m,v,gx.omH,gx.omL,gx.blendc)){
+            fail("projected RDP triangle");return;
+        }
+        a.rdp_triangles++;
+    }else if(!(resident_decal?rg64_submit_resident_decal(a.r,&s,&m,v,3):
                          rg64_submit_material(a.r,&s,&m,v,3))){
         fail(resident_decal?"resident decal submission":"triangle submission");return;
     }
     if(resident_decal)a.experiment_changes++;
+    count_fog(&s,&m,v);
     mark_color_write();if(s.depth_write)depth_triangle(p,q,r);
     if(!probe_end(&probe,"triangle",&s,zmin,zmax))return;
     a.triangles++;
@@ -807,7 +988,15 @@ static int export_color(Img *c){
     if(!c->initialized||!valid_range(c->addr,W*H*2u))return fail("invalid color export");
     uint32_t old_c=a.bound_c,old_d=a.bound_d;
     int old_sc[4];memcpy(old_sc,a.sc,sizeof old_sc);
-    if(!bind(c->id,0)||!rg64_read_rgba(a.r,a.pixels,sizeof a.pixels))return fail("bridge RGBA16 readback");
+    /* A/B arms must pay identical opt-in timing overhead. */
+    double start=a.export_metrics||a.profile?oot_gpu_now_ms():0;
+    /* Read the resident color through READ_FRAMEBUFFER. This preserves
+     * the existing target/depth/scissor without two target transitions.
+     * The required synchronous CPU export itself is NOT eliminated. */
+    if(a.export_direct){
+        if(!rg64_read_color_rgba(a.r,c->id,a.pixels,sizeof a.pixels))return fail("direct bridge RGBA16 readback");
+        a.color_export_direct++;
+    }else if(!bind(c->id,0)||!rg64_read_rgba(a.r,a.pixels,sizeof a.pixels))return fail("bridge RGBA16 readback");
     uint8_t *dst=(uint8_t*)c->addr;
     for(int y=0;y<H;y++)for(int x=0;x<W;x++){
         const uint8_t *p=a.pixels+4*((H-1-y)*W+x);
@@ -815,32 +1004,95 @@ static int export_color(Img *c){
         dst[2*(y*W+x)]=(uint8_t)(v>>8);dst[2*(y*W+x)+1]=(uint8_t)v;
     }
     c->dirty=0;
-    if(!bind(old_c,old_d))return 0;
-    if(old_c&&old_sc[0]>=0&&!scissor(old_sc[0],old_sc[1],old_sc[2],old_sc[3]))return 0;
+    if(!a.export_direct){
+        if(!bind(old_c,old_d))return 0;
+        if(old_c&&old_sc[0]>=0&&!scissor(old_sc[0],old_sc[1],old_sc[2],old_sc[3]))return 0;
+    }
+    a.color_exports++;a.color_export_bytes+=W*H*2u;
+    if(start){double elapsed=oot_gpu_now_ms()-start;if(elapsed>=0){
+        a.color_export_ns+=(uint64_t)(elapsed*1e6);a.color_export_timed++;
+    }}
     return 1;
 }
-void oot_gpu_reading(const void *p){
-    uintptr_t addr=(uintptr_t)p;
-    for(unsigned i=0;i<a.nc;++i)if(a.color[i].initialized&&addr>=a.color[i].addr&&addr-a.color[i].addr<W*H*2u){
-        if(a.live){
-            /* Internal TMEM readback writes into the mirror; the ARM32
-               private-static refresh may overwrite it later. Keep dirty
-               until an explicit parent synchronization confirms ownership. */
-            Img *im=&a.color[i];
-            if(im->dirty&&(im->export_epoch!=a.live_epoch||im->export_generation!=im->generation)){
-                if(export_color(im)){im->dirty=1;im->export_epoch=a.live_epoch;im->export_generation=im->generation;}
-            }
-            return;
+static int range_overlap(uintptr_t a0,size_t n,uintptr_t b0,size_t m);
+/* The donor stores gx_zcomp(Z18)<<2. Keep the GPU authoritative even
+ * after exporting: the bridge may replace its RAM mirror next task.
+ * This is donor-visible depth, not reconstructed RDP hidden/DZ bits. */
+static int export_depth_tmem(Img *d,unsigned index){
+    if(d->export_epoch==a.live_epoch&&d->export_generation==d->generation){
+        a.tmem_depth_hits++;return 1;
+    }
+    if(!valid_range(d->addr,W*H*2u)||a.fi_pass)return fail("depth feedback bounds");
+    int far=1;
+    for(unsigned y=0;y<H/16;y++)if(a.far_mask[index][y]!=0xfffffu){far=0;break;}
+    uint8_t *dst=(uint8_t *)d->addr;
+    if(far){
+        /* The far mask is conservatively invalidated by every writer. */
+        for(size_t i=0;i<W*H;i++){dst[2*i]=0xff;dst[2*i+1]=0xfc;}
+        a.tmem_depth_far_exports++;
+    }else{
+        uint32_t *samples=malloc((size_t)W*H*sizeof *samples);
+        if(!samples)return fail("depth feedback allocation");
+        int ok=rg64_read_depth18_region(a.r,d->id,0,0,W,H,samples,W*H);
+        if(ok)for(unsigned y=0;y<H;y++)for(unsigned x=0;x<W;x++){
+            uint32_t v=gx_zcomp(samples[(H-1-y)*W+x])<<2;
+            dst[2*(y*W+x)]=(uint8_t)(v>>8);dst[2*(y*W+x)+1]=(uint8_t)v;
         }
-        fail("framebuffer-to-TMEM read not implemented");return;
+        free(samples);if(!ok)return fail("depth feedback readback");
+        a.tmem_depth_exports++;
     }
-    for(unsigned i=0;i<a.nd;++i)if(a.depth[i].initialized&&addr>=a.depth[i].addr&&addr-a.depth[i].addr<W*H*2u){
-        fail("depth-to-TMEM read not implemented");return;
-    }
+    d->export_epoch=a.live_epoch;d->export_generation=d->generation;return 1;
 }
+int oot_gpu_reading_range(const void *p,size_t bytes){
+    if(a.failed)return 0;
+    if(!a.r||!p||!bytes)return 1;
+    uintptr_t addr=(uintptr_t)p;
+    if(bytes-1>UINTPTR_MAX-addr)return fail("TMEM source range overflow");
+    /* Never silently sample stale depth or partially export a mixed
+     * unsupported range. Color/depth ownership is checked independently. */
+    for(unsigned i=0;i<a.nd;++i)
+        if(a.depth[i].initialized&&range_overlap(addr,bytes,a.depth[i].addr,W*H*2u)){
+            if(!a.depth_tmem||!a.live){a.tmem_depth_rejects++;return fail("depth-to-TMEM read not enabled");}
+            if(!export_depth_tmem(&a.depth[i],i))return 0;
+        }
+    for(unsigned i=0;i<a.nc;++i){
+        Img *im=&a.color[i];
+        if(!im->initialized||!range_overlap(addr,bytes,im->addr,W*H*2u))continue;
+        if(!a.live)return fail("framebuffer-to-TMEM replay read not implemented");
+        /* The bridge may refresh its mirror between tasks. Retain dirty
+         * ownership until an explicit parent sync, but avoid rereading
+         * an unchanged generation repeatedly within one task. */
+        if(!im->dirty)continue;
+        if(im->export_epoch==a.live_epoch&&im->export_generation==im->generation){
+            a.tmem_export_hits++;continue;
+        }
+        if(!export_color(im))return 0;
+        im->dirty=1;im->export_epoch=a.live_epoch;im->export_generation=im->generation;
+        a.tmem_color_exports++;
+    }
+    return 1;
+}
+void oot_gpu_reading(const void *p){(void)oot_gpu_reading_range(p,1);}
 int oot_gpu_start(rg64 *r){
     if(!r||(a.r&&a.r!=r))return 0;
-    memset(&a,0,sizeof a);a.r=r;a.sc[0]=-1;a.probe_x=-1;a.bound_w=W;a.bound_h=H;return 1;
+    memset(&a,0,sizeof a);a.r=r;a.sc[0]=-1;a.probe_x=-1;a.bound_w=W;a.bound_h=H;
+    const char *selectors=getenv("RG64_OOT_BLEND_SELECTORS");
+    a.selector_blender=selectors&&!strcmp(selectors,"1");
+    const char *memory=getenv("RG64_OOT_MEMORY_BLEND");
+    a.memory_blend=memory&&!strcmp(memory,"1");
+    const char *metrics=getenv("RG64_RENDERER_METRICS");
+    a.export_metrics=metrics&&!strcmp(metrics,"1");
+    const char *direct_export=getenv("RG64_OOT_EXPORT_DIRECT");
+    a.export_direct=direct_export&&!strcmp(direct_export,"1");
+    const char *quantize=getenv("RG64_OOT_COLOR_QUANTIZE");
+    a.color_quantize=quantize&&!strcmp(quantize,"1");
+    if(a.memory_blend&&!a.selector_blender)
+        fprintf(stderr,"[oot-memory-blend] requires RG64_OOT_BLEND_SELECTORS=1\n");
+    if(a.color_quantize&&!a.selector_blender)
+        fprintf(stderr,"[oot-color-quantize] requires RG64_OOT_BLEND_SELECTORS=1 for supported draws\n");
+    const char *mask=getenv("RG64_OOT_TEXTURE_MASK");
+    a.texture_mask_enabled=mask&&!strcmp(mask,"1");
+    return 1;
 }
 int oot_gpu_replay_depth(uint32_t address,int keep){
     if(!a.r||a.live||a.fi_pass||a.nd||!valid_range(address,W*H*2u)||
@@ -850,6 +1102,17 @@ int oot_gpu_replay_depth(uint32_t address,int keep){
 int oot_gpu_live_start(rg64 *r){
     if(!r||a.r||!rg64_enable_sampled_depth(r)||!oot_gpu_start(r))return 0;
     a.live=1;const char *trace=getenv("RG64_ZC_TRACE");a.trace=trace&&strcmp(trace,"0");
+    const char *depth_tmem=getenv("RG64_OOT_DEPTH_TMEM");a.depth_tmem=depth_tmem&&!strcmp(depth_tmem,"1");
+    const char *rdp=getenv("RG64_OOT_RDP_RASTER"),*coverage=getenv("RG64_RDP_COVERAGE");
+    a.rdp_raster=rdp&&!strcmp(rdp,"1")&&coverage&&!strcmp(coverage,"1");
+    if(rdp&&!strcmp(rdp,"1")&&!a.rdp_raster)
+        fprintf(stderr,"[oot-rdp-raster] requires RG64_RDP_COVERAGE=1 before renderer creation\n");
+    const char *tiles=getenv("RG64_OOT_DEPTH_TILE_CACHE");
+    a.depth_tile_cache=tiles&&!strcmp(tiles,"1");
+    const char *reuse=getenv("RG64_OOT_TEXTURE_REUSE");
+    a.texture_reuse=reuse&&!strcmp(reuse,"1");
+    const char *fog=getenv("RG64_OOT_FOG_TRACE");
+    a.fog_trace=fog&&!strcmp(fog,"1");
     const char *opaque=getenv("RG64_OOT_OPAQUE_BLEND");
     a.opaque_blender=opaque&&!strcmp(opaque,"1");
     if(a.opaque_blender)fprintf(stderr,"[oot-opaque-blend] exact donor pass-through enabled\n");
@@ -1029,28 +1292,53 @@ int oot_gpu_live_depth_many(uint32_t address,const int xy[][2],unsigned count,ui
     for(unsigned j=0;j<count;j++)if(xy[j][0]<0||xy[j][0]>=W||xy[j][1]<0||xy[j][1]>=H)return 0;
     for(unsigned i=0;i<a.nd;i++)if(a.depth[i].addr==address&&a.depth[i].initialized){
         int miss[RG64_DEPTH_BATCH_MAX][2];unsigned index[RG64_DEPTH_BATCH_MAX],n=0;
+        unsigned duplicate[RG64_DEPTH_BATCH_MAX],duplicates=0;
+        unsigned duplicate_source[RG64_DEPTH_BATCH_MAX];
+        uint64_t generation[RG64_DEPTH_BATCH_MAX];
         uint32_t values[RG64_DEPTH_BATCH_MAX];
         for(unsigned j=0;j<count;j++){
             int x=xy[j][0],y=xy[j][1];
             if(a.far_mask[i][(unsigned)y/16]&(1u<<((unsigned)x/16))){
                 words[j]=0xfffcu;a.depth_far_hits++;continue;
             }
+            uint64_t gen=a.depth[i].generation;
+            if(a.depth_tile_cache){
+                unsigned tx=(unsigned)x/16,ty=(unsigned)y/16;
+                uint32_t bit=1u<<tx;
+                if(!(a.depth_tile_valid[i][ty]&bit)){
+                    a.depth_tile_generation[i][ty][tx]=gen;
+                    a.depth_tile_valid[i][ty]|=bit;
+                }
+                gen=a.depth_tile_generation[i][ty][tx];
+            }
             unsigned slot=((address>>4)^(unsigned)(x*131+y*17))&63u;
             if(a.depth_cache[slot].address==address&&a.depth_cache[slot].x==x&&
-               a.depth_cache[slot].y==y&&a.depth_cache[slot].generation==a.depth[i].generation){
-                words[j]=a.depth_cache[slot].word;a.depth_cache_hits++;continue;
+               a.depth_cache[slot].y==y&&a.depth_cache[slot].generation==gen){
+                words[j]=a.depth_cache[slot].word;a.depth_cache_hits++;
+                if(a.depth_tile_cache&&gen!=a.depth[i].generation)a.depth_tile_hits++;
+                continue;
             }
-            index[n]=j;miss[n][0]=x;miss[n][1]=y;n++;
+            unsigned k=0;
+            for(;k<n;k++)if(miss[k][0]==x&&miss[k][1]==y)break;
+            if(k<n){
+                duplicate[duplicates]=j;duplicate_source[duplicates++]=k;
+                a.depth_duplicate_hits++;continue;
+            }
+            index[n]=j;miss[n][0]=x;miss[n][1]=y;generation[n]=gen;n++;
         }
-        if(n&&!rg64_read_depth18_many(a.r,a.depth[i].id,(const int (*)[2])miss,n,values))
-            return fail("live depth batch");
+        if(n){
+            if(!rg64_read_depth18_many(a.r,a.depth[i].id,(const int (*)[2])miss,n,values))
+                return fail("live depth batch");
+            a.depth_probe_calls++;a.depth_probe_samples+=n;
+        }
         for(unsigned k=0;k<n;k++){
             unsigned j=index[k];int x=xy[j][0],y=xy[j][1];
             words[j]=gx_zcomp(values[k])<<2;
             unsigned slot=((address>>4)^(unsigned)(x*131+y*17))&63u;
             a.depth_cache[slot].address=address;a.depth_cache[slot].x=x;a.depth_cache[slot].y=y;
-            a.depth_cache[slot].generation=a.depth[i].generation;a.depth_cache[slot].word=words[j];
+            a.depth_cache[slot].generation=generation[k];a.depth_cache[slot].word=words[j];
         }
+        for(unsigned k=0;k<duplicates;k++)words[duplicate[k]]=words[index[duplicate_source[k]]];
         return 1;
     }
     for(unsigned j=0;j<count;j++)
@@ -1234,6 +1522,7 @@ int oot_gpu_live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr){
     /* Preview commands are explicitly rejected; never alias preview IDs. */
     memset(&a.preview,0,sizeof a.preview);
     memset(a.depth_cache,0,sizeof a.depth_cache);
+    memset(a.depth_tile_valid,0,sizeof a.depth_tile_valid);
     int ok=1;
     for(unsigned i=0;i<a.nc&&ok;i++){
         if(!resources.color[i])resources.color[i]=rg64_color_create(a.r,W,H);
@@ -1272,6 +1561,46 @@ int oot_gpu_live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr){
     return ok?1:0;
 }
 void oot_gpu_stop(void){
+    if(a.depth_tmem)fprintf(stderr,"[oot-depth-tmem] exports=%llu far_exports=%llu hits=%llu\n",
+        (unsigned long long)a.tmem_depth_exports,(unsigned long long)a.tmem_depth_far_exports,(unsigned long long)a.tmem_depth_hits);
+    if(a.rdp_raster)fprintf(stderr,"[oot-rdp-raster] triangles=%llu fallback=%llu (projected diagnostic)\n",
+        (unsigned long long)a.rdp_triangles,(unsigned long long)a.rdp_fallback);
+    if(a.memory_blend)fprintf(stderr,"[oot-memory-blend] draws=%llu (diagnostic per-primitive copy)\n",
+        (unsigned long long)a.memory_blend_draws);
+    if(a.color_quantize||a.memory_blend)fprintf(stderr,"[oot-color-quantize] quantized=%llu dithered=%llu\n",
+        (unsigned long long)a.quantized_draws,(unsigned long long)a.dithered_draws);
+    if(a.texture_mask_enabled)fprintf(stderr,"[oot-texture-mask] skipped_unused_slots=%llu\n",(unsigned long long)a.texture_slots_skipped);
+    if(a.selector_blender)fprintf(stderr,"[oot-blend-selectors] supported=%llu fallback=%llu (memory blend approximate)\n",
+        (unsigned long long)a.selector_supported,(unsigned long long)a.selector_unsupported);
+    if(a.live)fprintf(stderr,"[oot-color-export] count=%llu direct=%llu bytes=%llu timed=%llu wall_ns=%llu\n",
+        (unsigned long long)a.color_exports,(unsigned long long)a.color_export_direct,
+        (unsigned long long)a.color_export_bytes,(unsigned long long)a.color_export_timed,(unsigned long long)a.color_export_ns);
+    if(a.live)fprintf(stderr,"[oot-tmem-feedback] color_exports=%llu generation_hits=%llu depth_rejects=%llu\n",
+        (unsigned long long)a.tmem_color_exports,(unsigned long long)a.tmem_export_hits,
+        (unsigned long long)a.tmem_depth_rejects);
+    if(a.live)fprintf(stderr,"[oot-texture-storage] reuse=%d creates=%llu reuses=%llu bytes=%llu\n",
+        a.texture_reuse,(unsigned long long)a.texture_creations,
+        (unsigned long long)a.texture_reuses,(unsigned long long)a.texture_upload_bytes);
+    if(a.fog_trace){
+        fprintf(stderr,"[oot-fog-summary] modes=%u overflow_triangles=%llu opaque_option=%d legacy_blend=%d\n",
+            a.fog_count,(unsigned long long)a.fog_overflow,a.opaque_blender,a.legacy_blender);
+        for(unsigned i=0;i<a.fog_count;i++){
+            const FogCount *p=&a.fog_modes[i];
+            fprintf(stderr,"[oot-fog-mode] omL=%08x cycles=%u geom_fog=%u applied=%u blend=%u opaque=%u affine=%u "
+                "shade_alpha=%u..%u fog_mul=%d..%d fog_off=%d..%d zero_range=%u "
+                "fog_rgba_min=%u,%u,%u,%u fog_rgba_max=%u,%u,%u,%u triangles=%llu tasks=%llu..%llu\n",
+                p->other_l,p->cycles,p->geom_fog,p->fog_applied,p->blend,p->opaque,p->affine,
+                p->alpha_min,p->alpha_max,p->mul_min,p->mul_max,p->off_min,p->off_max,p->zero_range,
+                p->color_min[0],p->color_min[1],p->color_min[2],p->color_min[3],
+                p->color_max[0],p->color_max[1],p->color_max[2],p->color_max[3],
+                (unsigned long long)p->triangles,(unsigned long long)p->first_task,(unsigned long long)p->last_task);
+        }
+    }
+    if(a.live)fprintf(stderr,"[oot-depth-queries] tile_cache=%d cached=%llu cross_generation=%llu far=%llu duplicates=%llu probe_calls=%llu probe_samples=%llu\n",
+        a.depth_tile_cache,(unsigned long long)a.depth_cache_hits,
+        (unsigned long long)a.depth_tile_hits,(unsigned long long)a.depth_far_hits,
+        (unsigned long long)a.depth_duplicate_hits,(unsigned long long)a.depth_probe_calls,
+        (unsigned long long)a.depth_probe_samples);
     if(a.experiment==OOT_DIAG_DECAL_RESIDENT)
         fprintf(stderr,"[oot-resident-decal] submitted=%u depth_blits=%llu\n",
             a.experiment_changes,(unsigned long long)rg64_decal_depth_blits(a.r));

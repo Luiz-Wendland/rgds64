@@ -11,7 +11,7 @@ Native game runtime (prefer AArch64)
   -> platform presentation (planned)
 ```
 
-Implemented: public C API in include/rgds64.h; GLES backend and combiner in renderer/; optional OOTCAP1 interpreter adapter in adapters/oot/; synthetic tests in tests/. The first Miyoo64 packed-vertex converter is implemented; the full GfxRenderingAPI adapter and native presentation layer are still pending.
+Implemented: public C API in include/rgds64.h; GLES backend and combiner in renderer/; optional OOTCAP1 interpreter adapter in adapters/oot/; synthetic tests in tests/. The Foundation integrates the Miyoo64 packed-vertex/texture boundary and a separate PC Fast3D subset, both using the shared resident frame lifecycle. Full donor GfxRenderingAPI coverage and switching a complete game to these adapters remain pending.
 
 The core consumes clip-space triangles, decoded textures, material and target state. Adapters own game-specific display-list interpretation, native addresses, vertex conversion and RDP semantics. The platform layer will own EGL context and presentation lifecycle. No game-specific policy belongs in the core unless it expresses a reusable graphics operation.
 
@@ -42,3 +42,7 @@ The OOT adapter now separates logical N64 image mappings from physical GL storag
 The core also supports a borrowed current GLES3 EGL context and a GPU blit to its default drawable. OOT task completion exposes a resident color target without readback, and the interpreter/adapter is a reusable static library. See [native runtime integration](NATIVE-RUNTIME.md) for the ownership contract, platform flow and remaining gates. Physical SDL/KMS presentation and live VI/framebuffer ownership are not yet validated.
 
 Window presentation can use either the original GPU blit or a dedicated texture shader and sampler; the latter avoids default framebuffer blit-format restrictions. The SDL owner refreshes a replaced EGL surface if the original context remains current, and binds the default framebuffer before swapping. See [native runtime integration](NATIVE-RUNTIME.md) for the capture-free smoke and first-failure logging protocol.
+
+## Foundation P2/P3
+
+See [NEXT-P2.md](NEXT-P2.md) for physical review and depth experiments, and [NEXT-P3.md](NEXT-P3.md) for the texture/batching candidates, adapter contracts and integration gates. The existing SM64 native GLES recipe is not replaced.

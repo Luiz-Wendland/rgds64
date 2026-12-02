@@ -8,6 +8,7 @@ import statistics
 from pathlib import Path
 
 TAG = re.compile(r"\[(zc(?:-[a-z]+)*)\]\s*(.*)")
+RESOURCE_TAG = re.compile(r"\[(rg64-(?:renderer-metrics|resource-metrics|memory-blend|rdp-raster|gpu-timer)|oot-(?:memory-blend|depth-queries|texture-storage|texture-mask|blend-selectors|color-quantize|tmem-feedback|depth-tmem|rdp-raster|color-export|fog-summary|fog-mode))\]\s*(.*)")
 KV = re.compile(r"([a-zA-Z_][a-zA-Z_0-9]*)=([^\s]+)")
 COUNTERS = ("tasks", "presents", "depth_queries", "readbacks", "static_copied",
             "static_copied_kib", "static_scanned_kib", "depth_batches", "diagnostic_reads")
@@ -30,8 +31,14 @@ def integer(d, key):
 
 def parse(path):
     events, seen, samples, scenes, timings, captures, summary = [], set(), [], [], [], [], {}
+    resource_records = {}
     with path.open(errors="replace") as f:
         for line in f:
+            resource = RESOURCE_TAG.search(line)
+            if resource:
+                tag, body = resource.groups()
+                resource_records.setdefault(tag, []).append({k: val(v) for k, v in KV.findall(body)})
+                continue
             m = TAG.search(line)
             if not m:
                 if "zero-copy summary:" in line:
@@ -61,7 +68,7 @@ def parse(path):
                 summary.update(d)
     events.sort(key=lambda d: d["ns"])
     scenes.sort(key=lambda d: d["ns"])
-    return events, samples, scenes, timings, captures, summary
+    return events, samples, scenes, timings, captures, summary, resource_records
 
 
 def correlate(events, scenes):
@@ -140,7 +147,7 @@ def percentile(xs, p):
 
 
 def analyze(path):
-    events, samples, scenes, timings, captures, summary = parse(path)
+    events, samples, scenes, timings, captures, summary, resource_records = parse(path)
     swaps, findings = correlate(events, scenes)
     intervals = [s["swap_interval_ms"] for s in swaps if s["swap_interval_ms"] is not None]
     counts = {k: summary.get(k) for k in ("tasks", "presents", "readbacks", "depth_queries",
@@ -155,6 +162,10 @@ def analyze(path):
     return {"file": path.name, "trace_events": len(events), "observed_swaps": len(swaps),
             "contiguous_swap_intervals": len(intervals), "host_swap_interval_p50_ms": percentile(intervals, 50),
             "host_swap_interval_p95_ms": percentile(intervals, 95),
+            "host_swap_interval_p99_ms": percentile(intervals, 99),
+            "host_swap_interval_max_ms": max(intervals) if intervals else None,
+            "host_swap_intervals_over_50ms": sum(x > 50 for x in intervals),
+            "resource_records": resource_records,
             "counts": counts, "timings": timings, "scenes": scenes,
             "captures": [{k: v for k, v in c.items() if k not in ("source", "top")} for c in captures],
             "findings": findings, "swaps": swaps, "intervals": deltas(samples)}
@@ -170,8 +181,10 @@ def report(a, baseline=None):
            "Capture artifacts may race scanout; ordering findings are candidates, not a visual diagnosis.",
            "", f"Trace events: {a['trace_events']}; observed swaps: {a['observed_swaps']}; "
            f"contiguous intervals: {a['contiguous_swap_intervals']}.",
-           f"Host swap interval p50/p95: {show(a['host_swap_interval_p50_ms'])} / "
-           f"{show(a['host_swap_interval_p95_ms'])} ms.", "", "## Counters", "",
+           f"Host swap interval p50/p95/p99/max: {show(a['host_swap_interval_p50_ms'])} / "
+           f"{show(a['host_swap_interval_p95_ms'])} / {show(a['host_swap_interval_p99_ms'])} / "
+           f"{show(a['host_swap_interval_max_ms'])} ms; observed intervals >50 ms: "
+           f"{a['host_swap_intervals_over_50ms']}.", "", "## Counters", "",
            "| Metric | Current |" + (" Baseline | Delta |" if baseline else ""),
            "|---|---:|" + ("---:|---:|" if baseline else "")]
     for k, v in a["counts"].items():
@@ -182,7 +195,14 @@ def report(a, baseline=None):
             line += f" {show(prev)} | {show(diff)} |"
         out.append(line)
     out.extend(["", "Raw cumulative counters must be normalized to equal-length, scene-matched sessions.",
-                "", "## Stage timings (host wall time)", "",
+                "", "## Foundation resource metrics", "",
+                "One row per emitted record. Separate contexts are not summed. Depth blits are not CPU readbacks; *_ns is CPU/driver wall time, not GPU time.", "",
+                "| Tag | Record | Metric | Value |", "|---|---:|---|---:|"])
+    for tag, records in a["resource_records"].items():
+        for i, record in enumerate(records):
+            for k, v in record.items():
+                out.append(f"| {tag} | {i+1} | {k} | {show(v)} |")
+    out.extend(["", "## Stage timings (host wall time)", "",
                 "| Side/stage | Samples | Mean ms | p95 bucket upper ms |", "|---|---:|---:|---:|"])
     # Client stats print cumulative histograms repeatedly. Keep the last
     # sample for each side/stage, not the sum of cumulative snapshots.

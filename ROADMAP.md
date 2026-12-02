@@ -112,3 +112,11 @@ entry, not another capture replay score.
 - Live follow-up 2: explicit isolated 64x112 player preview, protocol v2 completed-generation VI guard and bounded trace, known-far depth tiles, consistent static snapshots. Exact fatal fill state and visible flicker cause remain to be confirmed on hardware; portrait coverage/export is exceptional and not full RDP emulation.
 
 - Live follow-up 3: affine shade/quarter-pixel correction, mixed-ABI depth batches, lower-panel telemetry, paired synchronized captures, independent presentation A/B modes, and local trace analysis. Real device glitch cause, audio quality, portrait/transition coverage and performance delta still require scene-matched validation.
+
+## Next Foundation: P0–P4 acceptance gates
+
+See [NEXT-CLOSURE.md](docs/NEXT-CLOSURE.md). P0 shader reuse is validated in native/SDK CI; P1 and P2 have separate opt-in candidates and still require scene-matched Mali evidence. P3a shared contract and P3c Fast3D subset are implemented; P3b uses one candidate callback adapter against both SM64/MK64 donor headers, not whole-game backend switches. P3d declares title-specific build/layout/test/acceptance metadata. F-Zero X is a future third workload. No phase-completion claim until its stated exit gate is met.
+
+Foundation follow-up: lifecycle rollback and EGL drawable safety, opt-in RGB5551/dither, canonical ordered batching, expanded QEMU ABI/CPU contract and isolated Mesa cache diagnostic are under validation. Physical P1/P2 gates remain independent; see [NEXT-CLOSURE.md](docs/NEXT-CLOSURE.md).
+
+Follow-up closure candidates: context-loss invalidation/recreation, actual TMEM source range synchronization, direct export, ordered donor memory blending, known-DZ integer DEC, and independent coverage/Z reference vectors. Remaining full hardware coverage and general aliases explicitly unsupported; see NEXT-CLOSURE.md.
