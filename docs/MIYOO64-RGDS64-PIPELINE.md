@@ -53,3 +53,37 @@ scissor, depth, sampler and framebuffer state alongside the missing shader
 features. Capture game-specific incompatibilities in the recipe instead
 of cloning the renderer. Only qualify a second port once it consumes
 the same backend and has passed a real workload.
+
+## Common handheld profile: SM64, MK64, F-Zero X, Star Fox 64
+
+The PC Fast3D route above and the handheld packed route are distinct adapters
+into the same RGDS64 core. Do not feed the handheld batch to the PC float
+decoder. The first four pinned handheld donors share a byte-identical
+`GfxRenderingAPI` header, 28-byte packed triangle-vertex declarations,
+byte-count submission and two converted upload formats (5551 and 8888).
+The ARM64 compile-only profile checks those declarations directly against
+the pinned donor and lists software/PSP calls outside the common interface.
+It does not compile or run any full game.
+
+```sh
+python3 tools/miyoo64-family.py /path/to/miyoo64 /path/to/aarch64-linux-gcc
+```
+
+| Port | Shared | Still per game |
+| --- | --- | --- |
+| SM64 | Packed draw and texture boundaries, shared SDK | Keep the PC GLES baseline; connect an opt-in renderer and compare actual frames |
+| MK64 | Same packed boundary and texture slots | Direct 2D/HUD, fog and texture math; private extraction; solo race before split screen |
+| F-Zero X | Same packed boundary and timing/presentation target | Runtime ROM and direct framebuffer/texture-blend behavior; preserve race logic |
+| Star Fox 64 | Same packed boundary and normalized sampler API | Local runtime image, HUD/reticle paths, texture blend and warp effects |
+
+The shared frame code clips signed scissors safely, including animated/offscreen
+rectangles. Normalized texture slots keep their sampler policy across resize;
+existing raw N64 tile sampling is unchanged. The common ROM-free GPU fixture
+checked packed draws, cut-off pixels and preserved repeat after a texture
+resize using software Mesa. Its AArch64 executable linked with BananaOS
+libraries, but has not run on the handheld.
+
+The next blocker is a thin opt-in MK64 donor integration with explicit handling
+for the bypass calls. Start with one viewport and one race; keep F-Zero's
+framebuffer access and Star Fox's HUD paths explicit rather than treating an
+identical function table as proof of renderer compatibility.
