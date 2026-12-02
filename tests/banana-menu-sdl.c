@@ -19,7 +19,7 @@ extern int rgds_sm64_fps(void);
 extern struct ControllerAPI controller_sdl;
 extern void __real_SDL_GL_SwapWindow(SDL_Window *window);
 static SDL_atomic_t phase, ticks, timer_checks, menu_visible, hud_visible, integer_border;
-static bool keyboard_start, expect_top, virtual_test, rich_test, basic_test;
+static bool keyboard_start, expect_top, virtual_test, rich_test, basic_test, single_test;
 static SDL_atomic_t status_seen, cleared_status, fast_seen, normal_seen;
 static SDL_Joystick *joystick;
 static int virtual_device = -1;
@@ -118,11 +118,15 @@ static void reset_keys(void) { keyboard_start = false; }
 void __wrap_SDL_GL_SwapWindow(SDL_Window *window)
 {
     /* Bottom center is inside the menu card; top center is the game FBO. */
-    unsigned char bottom[4], top[4], hud[4], border[4];
-    glReadPixels(512, 384, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, bottom);
-    glReadPixels(512, 1152, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, top);
-    glReadPixels(24, expect_top ? 1515 : 747, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, hud);
-    glReadPixels(2, 1152, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, border);
+    unsigned char bottom[4]={0}, top[4]={0}, hud[4]={0}, border[4]={0};
+    int w,h;SDL_GL_GetDrawableSize(window,&w,&h);
+    const int panel_h=single_test?h:h/2;
+    const int cy=h-panel_h/2;
+    assert(w>32&&panel_h>32);
+    if(!single_test)glReadPixels(w/2,panel_h/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,bottom);
+    glReadPixels(w/2,cy,1,1,GL_RGBA,GL_UNSIGNED_BYTE,top);
+    glReadPixels(24,(expect_top?h:panel_h)-21,1,1,GL_RGBA,GL_UNSIGNED_BYTE,hud);
+    glReadPixels(2,cy,1,1,GL_RGBA,GL_UNSIGNED_BYTE,border);
     assert(glGetError() == GL_NO_ERROR);
     if (basic_test) {
         assert(top[1]==255 && top[0]==0);
@@ -133,14 +137,14 @@ void __wrap_SDL_GL_SwapWindow(SDL_Window *window)
         __real_SDL_GL_SwapWindow(window);
         return;
     }
-    if (top[1] == 255 && !border[0] && !border[1] && !border[2])
+    if (top[1] == 255 && (single_test||(!border[0] && !border[1] && !border[2])))
         SDL_AtomicSet(&integer_border, 1);
     bool upper_game = top[1] == 255 && top[0] == 0;
     bool lower_black = !(bottom[0] || bottom[1] || bottom[2]);
     if (expect_top ? !upper_game : !lower_black) {
         assert(expect_top ? lower_black : upper_game);
         SDL_AtomicSet(&menu_visible, 1);
-    } else if (hud[0] || hud[1] || hud[2]) {
+    } else if (hud[0] || hud[2] || (!expect_top&&hud[1])) {
         SDL_AtomicSet(&hud_visible, 1);
     }
     __real_SDL_GL_SwapWindow(window);
@@ -527,13 +531,33 @@ static void check_at_exit(void)
     }
 }
 
+static Uint32 next_drive,next_finish,drive_interval;
+static Uint32 (*drive_fn)(Uint32,void *);
+static bool finish_enabled;
+extern int __real_SDL_PollEvent(SDL_Event *);
+int __wrap_SDL_PollEvent(SDL_Event *event)
+{
+    Uint32 now=SDL_GetTicks();
+    if(drive_fn&&SDL_TICKS_PASSED(now,next_drive)){
+        Uint32 again=drive_fn(drive_interval,NULL);
+        if(again)next_drive=now+again;
+        else drive_fn=NULL;
+    }
+    if(finish_enabled&&SDL_TICKS_PASSED(now,next_finish)){
+        Uint32 again=finish(300,NULL);
+        if(again)next_finish=now+again;
+        else finish_enabled=false;
+    }
+    return __real_SDL_PollEvent(event);
+}
 int main(void)
 {
     rich_test = getenv("RGDS_TEST_RICH") != NULL;
     basic_test = getenv("RGDS_TEST_BASICS") != NULL;
     assert(!SDL_setenv("SDL_VIDEODRIVER", "offscreen", 1));
     assert(!SDL_setenv("SDL_AUDIODRIVER", "dummy", 1));
-    assert(!SDL_setenv("SM64_RGDS_STACK", "1", 1));
+    single_test=getenv("RGDS_TEST_SINGLE")!=NULL;
+    assert(!SDL_setenv("SM64_RGDS_STACK",single_test?"0":"1",1));
     assert(!SDL_setenv("RGDS_SM64_FPS", "60", 1));
     virtual_test = SDL_getenv("RGDS_TEST_VIRTUAL_PAD") != NULL;
     if (virtual_test) {
@@ -557,14 +581,11 @@ int main(void)
     }
     gfx_sdl.set_keyboard_callbacks(key_down, key_up, reset_keys);
     assert(atexit(check_at_exit) == 0);
-    if (basic_test) {
-        assert(SDL_AddTimer(150,drive_basics,NULL));
-    } else if (virtual_test) {
-        assert(SDL_AddTimer(100, drive_pad, NULL));
-    } else {
-        assert(SDL_AddTimer(100, rich_test ? drive_rich : drive, NULL));
-        assert(SDL_AddTimer(300, finish, NULL));
-    }
+    drive_interval=basic_test?150:100;
+    drive_fn=basic_test?drive_basics:virtual_test?drive_pad:rich_test?drive_rich:drive;
+    next_drive=SDL_GetTicks()+drive_interval;
+    finish_enabled=!basic_test&&!virtual_test;
+    next_finish=SDL_GetTicks()+300;
     gfx_sdl.main_loop(tick);
     return 1;
 }

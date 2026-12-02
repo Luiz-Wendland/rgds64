@@ -8,7 +8,9 @@ enum { BYTES_PER_FRAME=4, RETRY_MS=500, STALL_MS=1500, TRACE_MS=2000 };
 
 static void later(rgds_pcm *p, Uint32 now, const char *where, const char *detail)
 {
-    fprintf(stderr, "[rgds-audio] %s: %s (retry)\n", where, detail);
+    ++p->failures;
+    fprintf(stderr, "[rgds-audio] %s: %s (retry in %u ms; attempts=%u opens=%u)\n",
+        where, detail, RETRY_MS, p->attempts, p->opens);
     if (p->id)
         SDL_CloseAudioDevice(p->id);
     p->id = 0;
@@ -27,6 +29,10 @@ static void service(rgds_pcm *p)
         if (SDL_GetAudioDeviceStatus(p->id) == SDL_AUDIO_STOPPED) {
             later(p, now, "device stopped", "SDL output disconnected");
             return;
+        }
+        if (queued < p->observed_queue && !p->drain_seen) {
+            p->drain_seen=1;
+            fputs("[rgds-audio] SDL queue draining; physical audibility not measured\n",stderr);
         }
         if (!queued || queued < p->observed_queue)
             p->progress = now;
@@ -58,6 +64,7 @@ static void service(rgds_pcm *p)
     want.samples = 512;
     /* No allowed changes to the application format: SDL converts to the
      * device format internally when needed. Counters remain at game rate. */
+    ++p->attempts;
     p->id = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
     if (!p->id) {
         later(p, now, "SDL PCM open", SDL_GetError());
@@ -67,6 +74,7 @@ static void service(rgds_pcm *p)
     p->progress = now;
     p->observed_queue = 0;
     ++p->opens;
+    p->drain_seen=0;
     SDL_PauseAudioDevice(p->id, 0);
     const char *device = SDL_getenv("AUDIODEV");
     fprintf(stderr, "[rgds-audio] open #%u driver=%s route=%s mixer=%dHz s16le stereo\n",
@@ -93,10 +101,18 @@ void rgds_pcm_pause(rgds_pcm *p, int paused)
     p->progress = SDL_GetTicks();
     p->observed_queue = 0;
     if (p->id) {
-        SDL_PauseAudioDevice(p->id, paused);
-        if (paused)
-            SDL_ClearQueuedAudio(p->id);
+        SDL_PauseAudioDevice(p->id, 1);
+        SDL_ClearQueuedAudio(p->id);
+        if (!paused) SDL_PauseAudioDevice(p->id,0);
     }
+    if (!paused && !p->id) {
+        /* Retry immediately at an explicit resume, rather than waiting for
+         * a stale deadline from before suspend. Never change the ALSA route. */
+        p->retry_pending=0;
+        service(p);
+    }
+    fprintf(stderr,"[rgds-audio] %s device=%s queue=%u\n",paused?"pause":"resume",
+        p->id?"open":"retry",p->id?SDL_GetQueuedAudioSize(p->id)/BYTES_PER_FRAME:0);
 }
 
 void rgds_pcm_close(rgds_pcm *p)
@@ -104,6 +120,9 @@ void rgds_pcm_close(rgds_pcm *p)
     if (p->id)
         SDL_CloseAudioDevice(p->id);
     p->id = 0;
+    fprintf(stderr,"[rgds-audio] close attempts=%u opens=%u failures=%u stalls=%u submitted=%llu dropped=%llu\n",
+        p->attempts,p->opens,p->failures,p->stalls,
+        (unsigned long long)p->total_submitted,(unsigned long long)p->total_dropped);
 }
 
 unsigned rgds_pcm_buffered(rgds_pcm *p)
@@ -129,11 +148,14 @@ void rgds_pcm_play(rgds_pcm *p, const uint8_t *data, size_t bytes)
     }
     if (!p->id || SDL_GetQueuedAudioSize(p->id) / BYTES_PER_FRAME >= (unsigned)p->rate / 6) {
         p->dropped += frames;
+        p->total_dropped += frames;
     } else if (SDL_QueueAudio(p->id, data, (Uint32)bytes) != 0) {
         p->dropped += frames;
+        p->total_dropped += frames;
         later(p, now, "SDL PCM write", SDL_GetError());
     } else {
         p->submitted += frames;
+        p->total_submitted += frames;
         p->observed_queue = SDL_GetQueuedAudioSize(p->id);
     }
     if (p->trace && SDL_TICKS_PASSED(now, p->next_trace)) {

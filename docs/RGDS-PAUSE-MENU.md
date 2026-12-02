@@ -335,3 +335,17 @@ L/L2 and R/R2 have separate physical latches; the rich menu aliases triggers
 to tab navigation without aliasing gameplay remaps. START and F+START remain
 reserved. The synthetic controller test covers independent shoulder/trigger
 release. Runtime flags are not persisted as if they were graphics preferences.
+
+### Stability closure gates (69bd0ba device report)
+
+A clean launch must log an actual PCM open and queue drain, followed by
+audible game audio on the RG DS speakers and after F+START pause/resume.
+A busy ALSA device is retried without changing the device route; a queue
+drain is not evidence of physical sound. The host fixture injects EBUSY
+and confirms immediate retry on explicit resume. The SDL test uses the
+owner event loop, not callbacks running during SDL/GL teardown. Test both
+stacked/top fallback and an actual single drawable. A passing host smoke
+does not explain the reported local SIGSEGV 139; reproduce with a
+backtrace if it recurs. Reopen the same isolated save and preferences on
+the actual device; compare the same scene at 30 and 60, then separately
+test CRT, fast-forward and rumble.

@@ -41,7 +41,7 @@ fi
         "$repo/tests/banana-menu-sdl.c" "$c/gfx/gfx_sdl2.c" "$c/gfx/rgds_menu.c" \
         "$c/gfx/rgds_menu_draw.c" "$c/gfx/rgds_present_clock.c" "$c/gfx/rgds_perf.c" "$c/audio/audio_sdl.c" \
         "$c/audio/rgds_pcm.c" "$c/controller/controller_sdl.c" "$c/controller/rgds_sm64_controls.c" \
-        -Wl,--wrap=SDL_GL_SwapWindow -Wl,--wrap=SDL_OpenAudioDevice \
+        -Wl,--wrap=SDL_GL_SwapWindow -Wl,--wrap=SDL_OpenAudioDevice -Wl,--wrap=SDL_PollEvent \
         -Wl,--wrap=rgds_sm64_audio_pause -Wl,--wrap=rgds_present_wait \
         -Wl,--wrap=rgds_swap_window_record "$@" -lm -o "$run/stack"
 )
@@ -57,7 +57,7 @@ done
 mkdir "$run/controller"
 (cd "$run/controller"; RGDS_SM64_OVERLAY=compact RGDS_MENU_PANEL=bottom RGDS_TEST_VIRTUAL_PAD=1 timeout 12 "$run/stack")
 "$compiler" -std=gnu11 -I"$common" "$repo/tests/banana-pcm-recovery.c" \
-    "$common/rgds_pcm.c" "$@" -o "$run/pcm"
+    "$common/rgds_pcm.c" -Wl,--wrap=SDL_OpenAudioDevice "$@" -o "$run/pcm"
 SDL_AUDIODRIVER=dummy timeout 12 "$run/pcm"
 
 for panel in bottom top; do
@@ -67,3 +67,7 @@ done
 
 mkdir "$run/basics"
 (cd "$run/basics"; RGDS_SM64_OVERLAY=miyoo RGDS_TEST_BASICS=1 RGDS_MENU_PANEL=bottom timeout 12 "$run/stack")
+
+# Actual single drawable, in addition to top overlay in the stacked drawable.
+mkdir "$run/single"
+(cd "$run/single"; RGDS_SM64_OVERLAY=miyoo RGDS_TEST_RICH=1 RGDS_TEST_SINGLE=1 RGDS_MENU_PANEL=top timeout 12 "$run/stack")

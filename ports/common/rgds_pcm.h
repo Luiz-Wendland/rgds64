@@ -11,7 +11,9 @@ typedef struct {
     SDL_AudioDeviceID id;
     Uint32 retry, progress, observed_queue, next_trace;
     int rate, retry_pending, trace, peak, paused;
-    unsigned opens, stalls, submitted, dropped;
+    unsigned opens, stalls, submitted, dropped, attempts, failures;
+    uint64_t total_submitted, total_dropped;
+    int drain_seen;
 } rgds_pcm;
 
 void rgds_pcm_start(rgds_pcm *p, int rate);
