@@ -1,6 +1,6 @@
 --- a/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
 +++ b/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
-@@ -240,4 +240,13 @@
+@@ -240,5 +240,14 @@
      if (*error)
          banana_fail("SDL GL swap");
 -    if (gameplay)
@@ -15,3 +15,4 @@
 +            w,h,flags,banana_menu.retro_mode,banana_menu.retro_strength);
          rgds_perf_present(perf_start, drawn, paced, start_swap, done_swap);
 +    }
+ }
