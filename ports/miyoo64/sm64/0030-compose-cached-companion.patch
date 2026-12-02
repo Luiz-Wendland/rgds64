@@ -25,8 +25,9 @@
      if (rich) overlay_present(w, h, menu_on_top);
 -    if (!menu_open) status_present(w,h);
      if (glGetError() != GL_NO_ERROR)
-@@ -440,2 +443,4 @@
+@@ -440,3 +443,5 @@
      const char *panel = SDL_getenv("RGDS_MENU_PANEL");
      menu_on_top = panel && !strcmp(panel, "top");
 +    const char *no_clear=SDL_getenv("RGDS_SM64_SKIP_COVERED_CLEAR");
 +    skip_covered_clear=no_clear&&!strcmp(no_clear,"1");
+     rgds_sdl_menu_input_init(&menu_input, SDL_getenv("RGDS_MENU_F_BUTTON"));
