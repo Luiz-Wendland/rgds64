@@ -55,8 +55,14 @@ typedef struct {
     int sc[4],failed,live,fi_pass,approx_blend,approx_depth,approx_fog,approx_alpha;
     uint64_t triangles,rectangles,uploads,bg_draws,bg_uploads,bg_hits,bg_resident,generation;
     uint64_t depth_cache_hits,depth_far_hits,resident_copies,live_epoch;
+    uint64_t depth_duplicate_hits,depth_tile_hits,depth_probe_calls,depth_probe_samples;
+    int depth_tile_cache;
     /* 20x15 16px tiles. A bit is set only if all samples are known far. */
     uint32_t far_mask[MAX_IMAGES][15];
+    /* At most 300 tiles per target. Only tiles sampled by the CPU become
+     * valid; a writer clears affected row bits without scanning cache slots. */
+    uint32_t depth_tile_valid[MAX_IMAGES][15];
+    uint64_t depth_tile_generation[MAX_IMAGES][15][20];
     uint32_t copy_source;
     int copy_pending;
     struct {uint32_t address;int x,y;uint32_t word;uint64_t generation;} depth_cache[64];
@@ -216,7 +222,10 @@ static int init_depth(Img *d){
     d->initialized=1;d->generation=++a.generation;
     /* Imported nonuniform depth cannot inherit a known-far mask or cached
      * generation from a prior GPU image. Probe actual samples as needed. */
-    if(a.live)for(unsigned y=0;y<15;y++)a.far_mask[d-a.depth][y]=imported?0:0xfffffu;
+    if(a.live)for(unsigned y=0;y<15;y++){
+        a.far_mask[d-a.depth][y]=imported?0:0xfffffu;
+        a.depth_tile_valid[d-a.depth][y]=0;
+    }
     return 1;
 }
 static int target(int use_depth){
@@ -271,6 +280,9 @@ static void depth_tiles(int index,int x0,int y0,int x1,int y1,int far_clear){
     if(x0>=x1||y0>=y1)return;
     unsigned first=(unsigned)x0/16,last=((unsigned)x1-1)/16;
     uint32_t affected=((2u<<last)-1u)&~((1u<<first)-1u);
+    if(a.depth_tile_cache)
+        for(unsigned y=(unsigned)y0/16;y<=((unsigned)y1-1)/16;y++)
+            a.depth_tile_valid[index][y]&=~affected;
     if(!far_clear){
         for(unsigned y=(unsigned)y0/16;y<=((unsigned)y1-1)/16;y++)a.far_mask[index][y]&=~affected;
         return;
@@ -850,6 +862,8 @@ int oot_gpu_replay_depth(uint32_t address,int keep){
 int oot_gpu_live_start(rg64 *r){
     if(!r||a.r||!rg64_enable_sampled_depth(r)||!oot_gpu_start(r))return 0;
     a.live=1;const char *trace=getenv("RG64_ZC_TRACE");a.trace=trace&&strcmp(trace,"0");
+    const char *tiles=getenv("RG64_OOT_DEPTH_TILE_CACHE");
+    a.depth_tile_cache=tiles&&!strcmp(tiles,"1");
     const char *opaque=getenv("RG64_OOT_OPAQUE_BLEND");
     a.opaque_blender=opaque&&!strcmp(opaque,"1");
     if(a.opaque_blender)fprintf(stderr,"[oot-opaque-blend] exact donor pass-through enabled\n");
@@ -1029,28 +1043,53 @@ int oot_gpu_live_depth_many(uint32_t address,const int xy[][2],unsigned count,ui
     for(unsigned j=0;j<count;j++)if(xy[j][0]<0||xy[j][0]>=W||xy[j][1]<0||xy[j][1]>=H)return 0;
     for(unsigned i=0;i<a.nd;i++)if(a.depth[i].addr==address&&a.depth[i].initialized){
         int miss[RG64_DEPTH_BATCH_MAX][2];unsigned index[RG64_DEPTH_BATCH_MAX],n=0;
+        unsigned duplicate[RG64_DEPTH_BATCH_MAX],duplicates=0;
+        unsigned duplicate_source[RG64_DEPTH_BATCH_MAX];
+        uint64_t generation[RG64_DEPTH_BATCH_MAX];
         uint32_t values[RG64_DEPTH_BATCH_MAX];
         for(unsigned j=0;j<count;j++){
             int x=xy[j][0],y=xy[j][1];
             if(a.far_mask[i][(unsigned)y/16]&(1u<<((unsigned)x/16))){
                 words[j]=0xfffcu;a.depth_far_hits++;continue;
             }
+            uint64_t gen=a.depth[i].generation;
+            if(a.depth_tile_cache){
+                unsigned tx=(unsigned)x/16,ty=(unsigned)y/16;
+                uint32_t bit=1u<<tx;
+                if(!(a.depth_tile_valid[i][ty]&bit)){
+                    a.depth_tile_generation[i][ty][tx]=gen;
+                    a.depth_tile_valid[i][ty]|=bit;
+                }
+                gen=a.depth_tile_generation[i][ty][tx];
+            }
             unsigned slot=((address>>4)^(unsigned)(x*131+y*17))&63u;
             if(a.depth_cache[slot].address==address&&a.depth_cache[slot].x==x&&
-               a.depth_cache[slot].y==y&&a.depth_cache[slot].generation==a.depth[i].generation){
-                words[j]=a.depth_cache[slot].word;a.depth_cache_hits++;continue;
+               a.depth_cache[slot].y==y&&a.depth_cache[slot].generation==gen){
+                words[j]=a.depth_cache[slot].word;a.depth_cache_hits++;
+                if(a.depth_tile_cache&&gen!=a.depth[i].generation)a.depth_tile_hits++;
+                continue;
             }
-            index[n]=j;miss[n][0]=x;miss[n][1]=y;n++;
+            unsigned k=0;
+            for(;k<n;k++)if(miss[k][0]==x&&miss[k][1]==y)break;
+            if(k<n){
+                duplicate[duplicates]=j;duplicate_source[duplicates++]=k;
+                a.depth_duplicate_hits++;continue;
+            }
+            index[n]=j;miss[n][0]=x;miss[n][1]=y;generation[n]=gen;n++;
         }
-        if(n&&!rg64_read_depth18_many(a.r,a.depth[i].id,(const int (*)[2])miss,n,values))
-            return fail("live depth batch");
+        if(n){
+            if(!rg64_read_depth18_many(a.r,a.depth[i].id,(const int (*)[2])miss,n,values))
+                return fail("live depth batch");
+            a.depth_probe_calls++;a.depth_probe_samples+=n;
+        }
         for(unsigned k=0;k<n;k++){
             unsigned j=index[k];int x=xy[j][0],y=xy[j][1];
             words[j]=gx_zcomp(values[k])<<2;
             unsigned slot=((address>>4)^(unsigned)(x*131+y*17))&63u;
             a.depth_cache[slot].address=address;a.depth_cache[slot].x=x;a.depth_cache[slot].y=y;
-            a.depth_cache[slot].generation=a.depth[i].generation;a.depth_cache[slot].word=words[j];
+            a.depth_cache[slot].generation=generation[k];a.depth_cache[slot].word=words[j];
         }
+        for(unsigned k=0;k<duplicates;k++)words[duplicate[k]]=words[index[duplicate_source[k]]];
         return 1;
     }
     for(unsigned j=0;j<count;j++)
@@ -1234,6 +1273,7 @@ int oot_gpu_live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr){
     /* Preview commands are explicitly rejected; never alias preview IDs. */
     memset(&a.preview,0,sizeof a.preview);
     memset(a.depth_cache,0,sizeof a.depth_cache);
+    memset(a.depth_tile_valid,0,sizeof a.depth_tile_valid);
     int ok=1;
     for(unsigned i=0;i<a.nc&&ok;i++){
         if(!resources.color[i])resources.color[i]=rg64_color_create(a.r,W,H);
@@ -1272,6 +1312,11 @@ int oot_gpu_live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr){
     return ok?1:0;
 }
 void oot_gpu_stop(void){
+    if(a.live)fprintf(stderr,"[oot-depth-queries] tile_cache=%d cached=%llu cross_generation=%llu far=%llu duplicates=%llu probe_calls=%llu probe_samples=%llu\n",
+        a.depth_tile_cache,(unsigned long long)a.depth_cache_hits,
+        (unsigned long long)a.depth_tile_hits,(unsigned long long)a.depth_far_hits,
+        (unsigned long long)a.depth_duplicate_hits,(unsigned long long)a.depth_probe_calls,
+        (unsigned long long)a.depth_probe_samples);
     if(a.experiment==OOT_DIAG_DECAL_RESIDENT)
         fprintf(stderr,"[oot-resident-decal] submitted=%u depth_blits=%llu\n",
             a.experiment_changes,(unsigned long long)rg64_decal_depth_blits(a.r));

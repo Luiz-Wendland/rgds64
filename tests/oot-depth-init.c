@@ -70,6 +70,7 @@ static void set_test_material(uint32_t shadow_mode,int textured){
 }
 int main(int argc,char **argv){
     int legacy=argc==2&&!strcmp(argv[1],"--legacy"),rc=1,started=0;
+    const int tilecache=argc==2&&!strcmp(argv[1],"--tile-cache");
     const int next=argc==2&&(!strcmp(argv[1],"--next-shadow")||!strcmp(argv[1],"--next-path"));
     const int textured=argc==2&&(!strcmp(argv[1],"--resident-path")||!strcmp(argv[1],"--next-path"));
     const int sloped=textured||(argc==2&&!strcmp(argv[1],"--resident-slope"));
@@ -98,6 +99,50 @@ int main(int argc,char **argv){
     v[0].sx=0;v[0].sy=0;v[1].sx=320;v[1].sy=0;
     v[2].sx=320;v[2].sy=240;v[3].sx=0;v[3].sy=240;
     for(unsigned i=0;i<4;i++){v[i].sz=.5f;v[i].w=1;v[i].r=v[i].a=255;}
+    if(tilecache){
+        memset(fb,0,320*240*2);
+        for(unsigned i=0;i<320u*240u;i++)set16(z+2*i,0xfffcu);
+        select_fb(FB);
+        CHECK(oot_gpu_live_begin_task());
+        gx.omL=GX_RM_Z_CMP|GX_RM_Z_UPD;
+        draw_quad(v);CHECK(oot_gpu_live_end_task());
+        const int probe[3][2]={{240,70},{240,70},{240,70}};
+        uint32_t words[3];rg64_stats before,after;
+        CHECK(rg64_get_stats(r,&before));
+        CHECK(oot_gpu_live_depth_many(Z,probe,3,words));
+        CHECK(words[0]==words[1]&&words[1]==words[2]&&words[0]!=0xfffcu);
+        uint32_t initial=words[0];
+        CHECK(rg64_get_stats(r,&after)&&after.readbacks==before.readbacks+1);
+        before=after;
+        /* A disjoint left-half depth writer must not invalidate the
+         * sampled right-half tile. The answer still belongs to this task. */
+        CHECK(oot_gpu_live_begin_task());
+        GxVtx left[4];memcpy(left,v,sizeof left);
+        left[1].sx=left[2].sx=128;
+        for(unsigned j=0;j<4;j++)left[j].sz=.25f;
+        draw_quad(left);CHECK(oot_gpu_live_end_task());
+        CHECK(oot_gpu_live_depth_many(Z,probe,3,words)&&words[0]==initial);
+        CHECK(rg64_get_stats(r,&after)&&after.readbacks==before.readbacks);
+        /* Updating the sampled tile must invalidate and fetch current Z. */
+        CHECK(oot_gpu_live_begin_task());
+        for(unsigned j=0;j<4;j++)v[j].sz=.125f;
+        draw_quad(v);CHECK(oot_gpu_live_end_task());
+        CHECK(oot_gpu_live_depth_many(Z,probe,3,words)&&words[0]!=initial&&words[0]==words[2]);
+        CHECK(rg64_get_stats(r,&after)&&after.readbacks==before.readbacks+1);
+        /* A whole CPU invalidation followed by RAM import must never
+         * inherit the tile stamp or an old answer. */
+        CHECK(oot_gpu_live_invalidate(Z,320*240*2));
+        for(unsigned j=0;j<320u*240u;j++)set16(z+2*j,gx_zcomp(65536u)<<2);
+        CHECK(oot_gpu_live_begin_task());
+        gx.omL=GX_RM_Z_CMP;
+        for(unsigned j=0;j<4;j++)v[j].sz=.9f;
+        draw_quad(v);CHECK(oot_gpu_live_end_task());
+        CHECK(oot_gpu_live_depth_many(Z,probe,3,words)&&words[0]==(gx_zcomp(65536u)<<2));
+        CHECK(rg64_get_stats(r,&before)&&before.readbacks==after.readbacks+1);
+        CHECK(oot_gpu_depth_cache_hits()>=3);
+        puts("tile depth cache: duplicates, disjoint draw, invalidation and RAM import passed");
+        rc=0;goto done;
+    }
     if(!resident)for(int pass=0;pass<2;pass++){
         /* CPU owns both complete ranges before writing. */
         CHECK(oot_gpu_live_invalidate(FB,320*240*2));
