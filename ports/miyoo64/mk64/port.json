@@ -14,7 +14,8 @@
     "0005-pace-native-game-loop.patch",
     "0006-issue6-render-and-fault-logging.patch",
     "0007-stability-cache-and-display-lists.patch",
-    "0008-native-course-display-list-pointers.patch"
+    "0008-native-course-display-list-pointers.patch",
+    "0009-bananaos-audio-output.patch"
   ],
   "build": {
     "kind": "rom-free-only",
