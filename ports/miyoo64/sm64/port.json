@@ -20,6 +20,33 @@
       "TARGET_WEB": "0",
       "PLAT": "",
       "BANANAOS": "1"
+    },
+    "preflight": {
+      "flags": [
+        "-std=gnu11",
+        "-mcpu=cortex-a55",
+        "-D_LANGUAGE_C",
+        "-DNON_MATCHING",
+        "-DAVOID_UB",
+        "-DVERSION_US",
+        "-DTARGET_LINUX",
+        "-DRGDS_BANANAOS",
+        "-DENABLE_OPENGL",
+        "-DUSE_SYSTEM_MALLOC",
+        "-DNO_SEGMENTED_MEMORY",
+        "-DF3DEX_GBI_2E",
+        "-I.",
+        "-Iinclude",
+        "-Isrc"
+      ],
+      "sources": [
+        "src/pc/gfx/gfx_sdl2.c",
+        "src/pc/gfx/gfx_opengl.c",
+        "src/pc/controller/controller_entry_point.c",
+        "src/pc/pc_main.c",
+        "src/pc/audio/audio_sdl.c",
+        "src/pc/gfx/gfx_pc.c"
+      ]
     }
   },
   "private_input": {

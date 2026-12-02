@@ -10,6 +10,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PORTS = ROOT / "ports" / "miyoo64"
@@ -109,15 +110,49 @@ def sdk_arguments(sdk):
     return result
 
 
-def build(cfg, identity, work, sdk, jobs):
+def checked_work(cfg, identity, work):
     state = json.loads((work / ".rgds64-port.json").read_text())
     if state != {"game": cfg["game"], "donor_commit": cfg["donor"]["commit"],
                  "recipe_sha256": identity}:
         raise ValueError("worktree recipe differs; prepare a fresh directory")
+    return work / cfg["donor"]["subdirectory"]
+
+
+def preflight(cfg, identity, work, sdk, compiler, headers):
+    source = checked_work(cfg, identity, work)
+    build = cfg["build"]
+    cwd = source / build["directory"]
+    probe = build["preflight"]
+    if sdk:
+        params = sdk_arguments(sdk)
+        compiler = Path(params["BANANA_CC"])
+        headers = Path(params["BANANA_HEADERS"])
+    elif not compiler or not headers:
+        raise ValueError("provide --sdk or both --compiler and --headers")
+    compiler, headers = compiler.resolve(strict=True), headers.resolve(strict=True)
+    if not output(compiler, "-dumpmachine").startswith("aarch64"):
+        raise ValueError("preflight compiler is not AArch64")
+    for name in ("SDL2/SDL.h", "GLES3/gl3.h"):
+        if not (headers / name).is_file():
+            raise ValueError(f"preflight headers missing {name}")
+    with tempfile.TemporaryDirectory(prefix="miyoo64-preflight-") as tmp:
+        for idx, relative in enumerate(probe["sources"]):
+            path = (cwd / relative).resolve(strict=True)
+            if not path.is_relative_to(cwd) or path.suffix != ".c":
+                raise ValueError("invalid preflight source path")
+            obj = Path(tmp) / f"{idx}.o"
+            run(compiler, *probe["flags"], "-I" + str(headers),
+                "-c", relative, "-o", obj, cwd=cwd)
+            if "AArch64" not in output("readelf", "-h", obj):
+                raise ValueError(f"unexpected object ABI: {relative}")
+    print("AArch64 compile-only preflight passed:", len(probe["sources"]), "C units. No game link.")
+
+
+def build(cfg, identity, work, sdk, jobs):
+    src = checked_work(cfg, identity, work)
     recipe = cfg["build"]
     if recipe["kind"] != "make-bananaos":
         raise ValueError("unimplemented build driver")
-    src = work / cfg["donor"]["subdirectory"]
     rom = src / cfg["private_input"]["path"]
     if not rom.is_file() or rom.stat().st_size != cfg["private_input"]["bytes"]:
         raise ValueError(f"provide your own matching ROM at {rom}")
@@ -177,6 +212,12 @@ def main():
     b.add_argument("work", type=Path)
     b.add_argument("sdk", type=Path)
     b.add_argument("--jobs", type=int, default=4)
+    probe = sub.add_parser("preflight")
+    probe.add_argument("game")
+    probe.add_argument("work", type=Path)
+    probe.add_argument("--sdk", type=Path)
+    probe.add_argument("--compiler", type=Path)
+    probe.add_argument("--headers", type=Path)
     x = sub.add_parser("stage")
     x.add_argument("game")
     x.add_argument("work", type=Path)
@@ -186,6 +227,11 @@ def main():
         recipe, cfg, identity = manifest(args.game)
         if args.command == "prepare":
             prepare(recipe, cfg, identity, args.donor.resolve(), args.work.resolve())
+        elif args.command == "preflight":
+            if args.sdk and (args.compiler or args.headers):
+                raise ValueError("use either --sdk or --compiler/--headers")
+            preflight(cfg, identity, args.work.resolve(),
+                      args.sdk.resolve() if args.sdk else None, args.compiler, args.headers)
         elif args.command == "stage":
             stage(recipe, cfg, identity, args.work.resolve(), args.output.resolve())
         else:
