@@ -72,7 +72,7 @@ struct rg64 {
     uint64_t vertex_compiles, fragment_compiles, program_links;
     uint64_t compile_failures, link_failures, vertex_ns, fragment_ns, link_ns;
     uint64_t material_evictions, depth_blits, depth_readbacks, depth_samples;
-    uint64_t depth_blit_ns, depth_readback_ns;
+    uint64_t depth_blit_ns, depth_readback_ns, receiver_dz_blits, receiver_dz_blit_ns;
 };
 static int flush_pending(rg64 *r, int reason);
 static int tile_equal(const rg64_tile *a,const rg64_tile *b);
@@ -422,7 +422,7 @@ void rg64_destroy(rg64 *r) {
     }
     free_images(r->colors,0,0);free_images(r->depths,1,0);free_images(r->textures,0,0);
     if(r->shader_metrics){
-        fprintf(stderr,"[rg64-renderer-metrics] vertex_compiles=%llu fragment_compiles=%llu program_links=%llu compile_failures=%llu link_failures=%llu vertex_ns=%llu fragment_ns=%llu link_ns=%llu cache_hits=%llu cache_misses=%llu evictions=%llu depth_blits=%llu depth_readbacks=%llu depth_samples=%llu depth_blit_ns=%llu depth_readback_ns=%llu\n",
+        fprintf(stderr,"[rg64-renderer-metrics] vertex_compiles=%llu fragment_compiles=%llu program_links=%llu compile_failures=%llu link_failures=%llu vertex_ns=%llu fragment_ns=%llu link_ns=%llu cache_hits=%llu cache_misses=%llu evictions=%llu depth_blits=%llu depth_readbacks=%llu depth_samples=%llu depth_blit_ns=%llu depth_readback_ns=%llu receiver_dz_blits=%llu receiver_dz_blit_ns=%llu\n",
             (unsigned long long)r->vertex_compiles,(unsigned long long)r->fragment_compiles,
             (unsigned long long)r->program_links,(unsigned long long)r->compile_failures,
             (unsigned long long)r->link_failures,(unsigned long long)r->vertex_ns,
@@ -430,7 +430,8 @@ void rg64_destroy(rg64 *r) {
             (unsigned long long)r->stats.shader_hits,(unsigned long long)r->stats.shader_misses,
             (unsigned long long)r->material_evictions,(unsigned long long)r->depth_blits,
             (unsigned long long)r->depth_readbacks,(unsigned long long)r->depth_samples,
-            (unsigned long long)r->depth_blit_ns,(unsigned long long)r->depth_readback_ns);
+            (unsigned long long)r->depth_blit_ns,(unsigned long long)r->depth_readback_ns,
+            (unsigned long long)r->receiver_dz_blits,(unsigned long long)r->receiver_dz_blit_ns);
     }
     free(r);
 }
@@ -538,6 +539,19 @@ int rg64_texture_delete(rg64 *r,uint32_t t){
     Image *gone=*p;*p=gone->next;
     delete_texture(r,t);free(gone);return glGetError()==GL_NO_ERROR;
 }
+/* GLES3 core color-renderable R8; one byte per pixel of auxiliary metadata.
+ * Use RGBA fragment outputs with alpha one (also when the visible draw blends). */
+static GLuint alloc_receiver_dz(rg64 *r,int w,int h){
+    GLuint id=0;glGenTextures(1,&id);if(!id)return 0;
+    bind_texture(r,0,id);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_R8,w,h,0,GL_RED,GL_UNSIGNED_BYTE,NULL);
+    if(!gl_ok("allocate receiver DZ")){delete_texture(r,id);return 0;}
+    return id;
+}
 static uint32_t add_image(rg64 *r,int w,int h,int depth){
     if(!r||r->failed||w<=0||h<=0)return 0;
     uint64_t started=profile_start(r);
@@ -561,7 +575,7 @@ static uint32_t add_image(rg64 *r,int w,int h,int depth){
     }else p->id=alloc_texture(r,w,h,NULL);
     if(!p->id){free(p);return 0;}
     if(depth&&r->sampled_depth&&r->receiver_dz){
-        p->receiver_dz=alloc_texture(r,w,h,NULL);
+        p->receiver_dz=alloc_receiver_dz(r,w,h);
         if(!p->receiver_dz||!clear_receiver_dz(r,p->receiver_dz,1)){
             if(p->receiver_dz)delete_texture(r,p->receiver_dz);
             delete_texture(r,p->id);free(p);return 0;
@@ -701,7 +715,11 @@ int rg64_copy_depth(rg64 *r,uint32_t dst,uint32_t src){
             glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,d->receiver_dz,0);
             ok=glCheckFramebufferStatus(GL_READ_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE&&
                glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
-            if(ok)glBlitFramebuffer(0,0,s->width,s->height,0,0,d->width,d->height,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+            if(ok){
+                uint64_t started=r->shader_metrics?profile_clock():0;
+                glBlitFramebuffer(0,0,s->width,s->height,0,0,d->width,d->height,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+                if(r->shader_metrics){r->receiver_dz_blits++;r->receiver_dz_blit_ns+=profile_elapsed(started);}
+            }
             glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);
             glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);
         }
