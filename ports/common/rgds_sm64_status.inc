@@ -34,6 +34,8 @@ static bool status_allocate(void)
     glGenTextures(1,&status_texture);
     glBindTexture(GL_TEXTURE_2D,status_texture);
     glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,320,240,0,GL_RGBA,GL_UNSIGNED_BYTE,NULL);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
     glBindTexture(GL_TEXTURE_2D,(GLuint)old);
     glGenFramebuffers(1,&status_fbo);
     glBindFramebuffer(GL_FRAMEBUFFER,status_fbo);
@@ -61,6 +63,13 @@ static void status_rect(void *ctx,int x,int y,int w,int h,unsigned rgb)
 }
 static void status_present(int width,int height)
 {
+    static char previous_hud[64];
+    static bool previous_show;
+    if(previous_show!=banana_menu.hud||strcmp(previous_hud,hud_label)!=0){
+        previous_show=banana_menu.hud;
+        memcpy(previous_hud,hud_label,sizeof previous_hud);
+        banana_status_dirty=true;
+    }
     if(!banana_stack||menu_on_top||!banana_status_enabled||!banana_status.valid||!status_allocate())return;
     const int panel_h=height/2;
     GLint box[4]; GLfloat clear[4]; GLboolean mask[4];
@@ -87,11 +96,11 @@ static void status_present(int width,int height)
         snprintf(stats,sizeof stats,"COINS %d  LIVES %d",s->coins,s->lives);
         snprintf(health,sizeof health,"POWER %d/8  TOTAL %d",s->power,s->stars);
         snprintf(rate,sizeof rate,"SPEED %s",banana_fast_forward?"2X TARGET":"1X");
-        const char *rows[]={place,progress,stats,health,rate};
+        const char *rows[]={place,progress,stats,health,rate,hud_label};
         glBindFramebuffer(GL_FRAMEBUFFER,status_fbo);
         glClearColor(0.06f,0.035f,0.04f,1);glClear(GL_COLOR_BUFFER_BIT);
         glEnable(GL_SCISSOR_TEST);
-        rgds_menu_draw(status_rect,NULL,320,240,"SUPER MARIO 64",rows,5,-1,"F+START   PORT MENU");
+        rgds_menu_draw(status_rect,NULL,320,240,"SUPER MARIO 64",rows,banana_menu.hud?6:5,-1,"F+START   PORT MENU");
         glDisable(GL_SCISSOR_TEST);
         banana_status_dirty=false;
     }
