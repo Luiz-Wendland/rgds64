@@ -183,6 +183,9 @@ if(RG64_OOT_SOURCE)
     add_test(NAME ootcap1-replay COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/adapters/oot/test_replay.py" $<TARGET_FILE:rgds64-oot-replay>)
     set_tests_properties(ootcap1-replay PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
+    add_executable(rgds64-fi-snapshot-test tests/fi-snapshot.c)
+    target_link_libraries(rgds64-fi-snapshot-test PRIVATE rgds64-oot-adapter)
+    add_test(NAME oot-fi-snapshot COMMAND rgds64-fi-snapshot-test)
     add_test(NAME oot-fi-replay COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fi-replay.py" $<TARGET_FILE:rgds64-oot-replay>)
     set_tests_properties(oot-fi-replay PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1" TIMEOUT 60)
     add_test(NAME oot-sequence COMMAND "${Python3_EXECUTABLE}"

@@ -68,3 +68,12 @@ latency, not a duplicated-swap counter.
 No third-party source is imported by this research note. Preserve licenses
 and provenance for any subsequent import. Prefer a narrow tested port of
 one feature to replacing the working native runtime in one commit.
+
+### Matched task capture
+
+The worker supports one private pre-task OOTCAP1 snapshot when both game-generated
+RFI1 sidecars match the selected task. A capture is opt-in, creates files only in
+a private directory, and may include ROM-derived assets and save data. Never
+attach these files to a public issue or commit them. Only full-redraw tasks are
+suitable initially: resident GPU images, depth and prior render target contents
+are not serialized by this diagnostic. It does not change live frame pacing.

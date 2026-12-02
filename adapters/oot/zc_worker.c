@@ -6,6 +6,10 @@
 #include "rg64_timing.h"
 #include "zc_capture.h"
 #include "zc_overlay.h"
+#include "capture.h"
+#include "rg64_fi_wire.h"
+#include <fcntl.h>
+#include <limits.h>
 #include <errno.h>
 #include <poll.h>
 #include <stdio.h>
@@ -46,6 +50,46 @@ static void log_sdl(void *user,int category,SDL_LogPriority priority,const char 
 static int number(const char *s,int min,int max){
     if(!s)return -1;
     char *end;long n=strtol(s,&end,10);return end!=s&&!*end&&n>=min&&n<=max?(int)n:-1;
+}
+/* Match the game recorder's two exclusive sidecars to this exact task.
+ * Read-only inspection of guest RAM; never restore or render into the live state. */
+static int fi_sidecar_matches(int dirfd,const char *name,uint32_t dl,uint32_t end,uint32_t step){
+    int fd=openat(dirfd,name,O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
+    if(fd<0)return 0;
+    struct stat st;
+    int ok=0;
+    if(fstat(fd,&st)==0&&S_ISREG(st.st_mode)&&st.st_uid==geteuid()&&
+       !(st.st_mode&077)&&st.st_size==(off_t)sizeof(rg64_fi_packet)){
+        rg64_fi_packet *p=malloc(sizeof *p);
+        if(p){
+            size_t n=0;
+            while(n<sizeof *p){
+                ssize_t k=read(fd,(uint8_t*)p+n,sizeof *p-n);
+                if(k<0&&errno==EINTR)continue;
+                if(k<=0)break;
+                n+=(size_t)k;
+            }
+            ok=n==sizeof *p&&rg64_fi_validate(p)&&p->dl==dl&&p->end==end&&p->step==step;
+            free(p);
+        }
+    }
+    close(fd);return ok;
+}
+static void fi_snapshot(Worker *w,const void *ram,uint32_t dl,uint32_t end){
+    const char *value=getenv("RGDS_ZC_FI_TASK"),*dir=getenv("RGDS_ZC_FI_DIR");
+    if(!value||!dir||number(value,1,INT_MAX)!=(int)(w->tasks+1))return;
+    int fd=open(dir,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    struct stat st;
+    int ok=0;
+    if(fd>=0&&fstat(fd,&st)==0&&st.st_uid==geteuid()&&!(st.st_mode&077)&&
+       fi_sidecar_matches(fd,"step1.fi",dl,end,1)&&fi_sidecar_matches(fd,"step2.fi",dl,end,2)){
+        GxCapState state;
+        memset(&state,0,sizeof state);
+        gx_cap_save(&state);
+        ok=oot_capture_snapshot_at(fd,ram,dl,end,&state);
+    }
+    if(fd>=0)close(fd);
+    fprintf(stderr,"[zc-fi] task=%u snapshot=%s (private guest data; no GPU target state)\n",w->tasks+1,ok?"ok":"skipped");
 }
 static int setup(Worker *w,int window){
     char error[1024]={0};
@@ -281,6 +325,7 @@ int main(int argc,char **argv){
             switch(q.op){
             case RG64_ZC_TASK:
                 if(!valid(q.address,8,c->end)||(q.address&7u))break;
+                fi_snapshot(&w,ram,q.address,c->end);
                 if(!oot_gpu_live_begin_task())break;
                 /* Preserve the actual RDP/TMEM state. The guest RAM is
                    already mapped; do not restore captures or clear it. */

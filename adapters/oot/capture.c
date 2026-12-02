@@ -4,6 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
@@ -66,4 +69,33 @@ int oot_capture_restore(void *memory,const oot_capture *c){
     for(uint32_t i=0;i<c->count;++i)
         memcpy((void *)(uintptr_t)c->pages[i].address,c->pages[i].bytes,OOT_CAPTURE_PAGE);
     return 1;
+}
+
+static int write32(FILE *f,uint32_t v){
+    uint8_t b[4]={(uint8_t)v,(uint8_t)(v>>8),(uint8_t)(v>>16),(uint8_t)(v>>24)};
+    return fwrite(b,1,4,f)==4;
+}
+/* One deliberately opt-in diagnostic snapshot; not part of the normal
+ * zero-copy render path. The caller must own the mapped guest range. */
+int oot_capture_snapshot_at(int dirfd,const void *memory,uint32_t dl,uint32_t end,const GxCapState *state){
+    if(!memory||!state||end<=OOT_CAPTURE_BASE||end>OOT_CAPTURE_BASE+OOT_CAPTURE_SPAN||
+       dl<OOT_CAPTURE_BASE||dl>end-8||(dl&7u))return 0;
+    uint32_t count=(end-OOT_CAPTURE_BASE+OOT_CAPTURE_PAGE-1u)/OOT_CAPTURE_PAGE;
+    int fd=openat(dirfd,"frame.cap",O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+    if(fd<0)return 0;
+    FILE *f=fdopen(fd,"wb");
+    if(!f){close(fd);unlinkat(dirfd,"frame.cap",0);return 0;}
+    int ok=fwrite("OOTCAP1",1,8,f)==8&&write32(f,dl)&&write32(f,end)&&
+        write32(f,sizeof *state)&&write32(f,count)&&fwrite(state,1,sizeof *state,f)==sizeof *state;
+    for(uint32_t i=0;ok&&i<count;i++){
+        size_t off=(size_t)i*OOT_CAPTURE_PAGE;
+        uint8_t page[OOT_CAPTURE_PAGE]={0};
+        size_t bytes=end-OOT_CAPTURE_BASE-off;
+        if(bytes>sizeof page)bytes=sizeof page;
+        memcpy(page,(const uint8_t*)memory+off,bytes);
+        ok=write32(f,OOT_CAPTURE_BASE+(uint32_t)off)&&fwrite(page,1,sizeof page,f)==sizeof page;
+    }
+    if(fclose(f)!=0)ok=0;
+    if(!ok)unlinkat(dirfd,"frame.cap",0);
+    return ok;
 }

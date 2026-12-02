@@ -26,4 +26,6 @@ void oot_capture_unmap(void *memory);
 /* Reset private guest RAM to zero, then install captured pages. The same
  * fixed mapping is reused; omitted pages never inherit prior task data. */
 int oot_capture_restore(void *memory,const oot_capture *capture);
+/* Writes private guest pages and serialized donor state, not resident GPU images. */
+int oot_capture_snapshot_at(int dirfd,const void *memory,uint32_t dl,uint32_t end,const GxCapState *state);
 #endif
