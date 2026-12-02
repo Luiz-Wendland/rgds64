@@ -36,21 +36,23 @@ int main(void)
     uint8_t pixel[4], scratch[4];
     rg64_vertex vertices[3];
     const float clear[4] = {0, 0, 0, 1};
-    pack(packed, 8, 8, 0.5f, 0.5f);
-    pack(packed + RG64_HH_VERTEX_BYTES, 56, 8, 0.5f, 0.5f);
-    pack(packed + 2 * RG64_HH_VERTEX_BYTES, 8, 56, 0.5f, 0.5f);
+    pack(packed, 8, 8, 1.25f, 0.5f);
+    pack(packed + RG64_HH_VERTEX_BYTES, 56, 8, 1.25f, 0.5f);
+    pack(packed + 2 * RG64_HH_VERTEX_BYTES, 8, 56, 1.25f, 0.5f);
     if (!rg64_hh_frame_open(&frame, r, 64, 64))
         goto done;
     stage = "allocate texture slot";
     bank = rg64_hh_textures_create(r, 1);
     if (!bank || !(slot = rg64_hh_texture_slot(bank)) ||
-        rg64_hh_texture_slot(bank) || rg64_hh_texture_resolve(bank, slot))
+        rg64_hh_texture_slot(bank) || rg64_hh_texture_resolve(bank, slot) ||
+        !rg64_hh_texture_sampling(bank, slot, 0, RG64_WRAP_REPEAT, RG64_WRAP_CLAMP) ||
+        rg64_hh_texture_sampling(bank, slot, 0, RG64_WRAP_MIRROR + 1, RG64_WRAP_CLAMP))
         goto done;
     for (unsigned pass = 0; pass < 3; ++pass) {
         const uint8_t green[4] = {0, 255, 0, 255};
-        const uint8_t blue[8] = {0, 0, 255, 255, 0, 0, 255, 255};
-        const uint8_t *data = pass == 0 ? texel : pass == 1 ? green : blue;
-        const size_t len = pass == 0 ? sizeof texel : pass == 1 ? sizeof green : sizeof blue;
+        const uint8_t blue_red[8] = {0, 0, 255, 255, 255, 0, 0, 255};
+        const uint8_t *data = pass == 0 ? texel : pass == 1 ? green : blue_red;
+        const size_t len = pass == 0 ? sizeof texel : pass == 1 ? sizeof green : sizeof blue_red;
         const unsigned format = pass == 0 ? RG64_HH_PSM_5551 : RG64_HH_PSM_8888;
         stage = "texture import";
         if (!rg64_hh_texture_store(bank, slot, format, data, len,
