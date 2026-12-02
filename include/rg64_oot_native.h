@@ -1,0 +1,39 @@
+#ifndef RG64_OOT_NATIVE_H
+#define RG64_OOT_NATIVE_H
+#include <stdint.h>
+#include "rgds64.h"
+
+/* Experimental canonical-only, in-process adapter. Trusted game data only.
+ * The caller already owns and maps its guest memory at 0x80000000, with all
+ * referenced display lists, textures and buffers accessible below guest_end.
+ * No allocation/remapping of guest memory, subprocess, memfd, or IPC.
+ * Every call (including close) belongs to ONE graphics-owner thread.
+ * Do not concurrently use a second donor interpreter, or access guest
+ * buffers from game threads while a graphics operation owns them.
+ * One successful session per process for now: donor state has globals.
+ * Attach uses a fresh current caller-owned GLES3 EGL context, not GLX.
+ * This boundary deliberately has no live interpolation: the worker's
+ * MAP_FIXED scratch mapping is unsafe inside the actual game's process.
+ */
+typedef struct rg64_oot_native rg64_oot_native;
+enum { RG64_NATIVE_ERROR=0, RG64_NATIVE_PRESENTED=1,
+       RG64_NATIVE_DEFERRED=2, RG64_NATIVE_UNCHANGED=3 };
+rg64_oot_native *rg64_oot_native_open(uint32_t guest_end,int width,int height,
+                                    int attach,char *error,size_t error_size);
+int rg64_oot_native_task(rg64_oot_native *n,uintptr_t dl,uint32_t *commands);
+int rg64_oot_native_sync(rg64_oot_native *n,uintptr_t addr,uint32_t bytes);
+int rg64_oot_native_invalidate(rg64_oot_native *n,uintptr_t addr,uint32_t bytes);
+int rg64_oot_native_depth(rg64_oot_native *n,uintptr_t addr,const int xy[][2],
+                          unsigned count,uint32_t *words);
+/* Select an actual completed VI generation, never infer it from the last
+ * decoded list. 0 is black. A pending unknown target is DEFERRED. A
+ * repeated generation is UNCHANGED. force redraws for a menu/drawable update.
+ * Top-left destination rectangle fits inside the current drawable.
+ * Caller owns swapping/pacing; PRESENTED means a draw was submitted.
+ */
+int rg64_oot_native_present(rg64_oot_native *n,uintptr_t addr,
+                            int x,int y,int width,int height,int force);
+int rg64_oot_native_stats(rg64_oot_native *n,rg64_stats *stats,uint64_t *tasks,
+                          uint64_t *submitted_presents);
+int rg64_oot_native_close(rg64_oot_native *n);
+#endif
