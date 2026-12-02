@@ -209,6 +209,21 @@ int main(int argc,char **argv){
         CHECK(oot_gpu_live_depth_many(Z,probe,3,words)&&words[0]==(gx_zcomp(65536u)<<2));
         CHECK(rg64_get_stats(r,&before)&&before.readbacks==after.readbacks+1+oracle);
         CHECK(oot_gpu_depth_cache_hits()>=3);
+        if(region||verify){
+            /* Import nonuniform depth with distinct rows inside one tile.
+             * The region path must preserve top-down point coordinates. */
+            CHECK(oot_gpu_live_invalidate(Z,320*240*2));
+            for(unsigned y=0;y<240;y++)for(unsigned x=0;x<320;x++)
+                set16(z+pixel((int)x,(int)y),gx_zcomp(32768u+2048u*(y%16)+128u*(x%16))<<2);
+            CHECK(oot_gpu_live_begin_task());
+            gx.omL=GX_RM_Z_CMP;
+            for(unsigned j=0;j<4;j++)v[j].sz=.9f;
+            draw_quad(v);CHECK(oot_gpu_live_end_task());
+            const int distinct[3][2]={{240,64},{244,71},{249,79}};
+            CHECK(oot_gpu_live_depth_many(Z,distinct,3,words));
+            for(unsigned j=0;j<3;j++)CHECK(words[j]==get16(z+pixel(distinct[j][0],distinct[j][1])));
+            CHECK(words[0]!=words[2]);
+        }
         puts("tile depth cache: duplicates, disjoint draw, invalidation and RAM import passed");
         rc=0;goto done;
     }

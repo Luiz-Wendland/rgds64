@@ -87,17 +87,17 @@ code = code.replace(include, include + '\n#include "oot_gpu_hooks.h"')
 anchor = "            case GX_NOOP:\n"
 if code.count(anchor) != 1:
     raise SystemExit("unsupported RSP no-op dispatch")
-code = code.replace(anchor, anchor + "                if (oot_gpu_port_command(w1,w0)) { if (oot_gpu_fi_abort_requested()) return 1; break; }\\n")
+code = code.replace(anchor, anchor + "                if (oot_gpu_port_command(w1,w0)) { if (oot_gpu_fi_abort_requested()) return 1; break; }\n")
 # Only read-only poses poll an absolute deadline, once per 128 commands.
 # The canonical list never polls the clock or aborts for an FI budget.
-anchor = "    uint32_t guard = 0;\\n"
+anchor = "    uint32_t guard = 0;\n"
 if code.count(anchor) != 1:
     raise SystemExit("unsupported RSP guard")
-code = code.replace(anchor, anchor + "    const int rgds_fi_poll = oot_gpu_readonly_intermediate();\\n")
-anchor = "        uint32_t w0, w1, op;\\n"
+code = code.replace(anchor, anchor + "    const int rgds_fi_poll = oot_gpu_readonly_intermediate();\n")
+anchor = "        uint32_t w0, w1, op;\n"
 if code.count(anchor) != 1:
     raise SystemExit("unsupported RSP dispatch")
-code = code.replace(anchor, anchor + "        if (rgds_fi_poll && !(guard & 127u) && oot_gpu_fi_abort_requested()) return 1;\\n")
+code = code.replace(anchor, anchor + "        if (rgds_fi_poll && !(guard & 127u) && oot_gpu_fi_abort_requested()) return 1;\n")
 # The S2DEX2/F3DZEX switch resets the RSP's fog range, not the
 # RDP fog color or previously transformed vertices. Without this, newly
 # loaded geometry inherits fog from before the switch (GLideN64 #640).
