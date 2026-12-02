@@ -25,6 +25,8 @@ else()
 endif()
 target_compile_options(rgds64 PRIVATE -Wall -Wextra -Wpedantic)
 enable_testing()
+add_executable(rgds64-rdp-semantics tests/rdp-semantics.c)
+add_test(NAME rdp-reference-semantics COMMAND rgds64-rdp-semantics)
 # Port-neutral menu logic and drawing, independent of SDL, GLES and game ROMs.
 add_library(rgds-native-platform STATIC ports/common/rgds_menu.c ports/common/rgds_menu_draw.c ports/common/rgds_present_clock.c ports/common/rgds_memory.c ports/common/rgds_layout.c)
 add_library(RGDS64::platform ALIAS rgds-native-platform)
