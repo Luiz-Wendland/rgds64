@@ -449,6 +449,17 @@ int rg64_texture_upload(rg64 *r,uint32_t id,int w,int h,const void *rgba){
     }
     return gl_ok("texture update");
 }
+int rg64_texture_sampling(rg64 *r,uint32_t id,int linear,unsigned wrap_s,unsigned wrap_t){
+    static const GLint wrap[]={GL_CLAMP_TO_EDGE,GL_REPEAT,GL_MIRRORED_REPEAT};
+    if(!r||!id||(linear!=0&&linear!=1)||wrap_s>RG64_WRAP_MIRROR||wrap_t>RG64_WRAP_MIRROR||
+       !find_image(r->textures,id)||!rg64_flush(r))return 0;
+    bind_texture(r,0,id);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,linear?GL_LINEAR:GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,linear?GL_LINEAR:GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,wrap[wrap_s]);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,wrap[wrap_t]);
+    return gl_ok("texture sampling");
+}
 int rg64_texture_delete(rg64 *r,uint32_t t){
     if(!r||!t||t==r->white||t==r->black||!rg64_flush(r))return 0;
     Image **p=&r->textures;

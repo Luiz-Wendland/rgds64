@@ -132,6 +132,12 @@ int rg64_scissor(rg64 *r, int x, int y, int width, int height);
 /* Returns zero on failure. Textures are owned by the renderer. Use color_delete for render targets. */
 uint32_t rg64_texture_create(rg64 *r, int width, int height, const void *rgba);
 int rg64_texture_delete(rg64 *r, uint32_t texture);
+/* Sampling policy for normalized-UV draws on an uploaded texture.
+ * Flush pending users before changing it. Raw N64 tile modes use
+ * independent software sampling rules. Default is nearest/clamp. */
+enum { RG64_WRAP_CLAMP=0, RG64_WRAP_REPEAT=1, RG64_WRAP_MIRROR=2 };
+int rg64_texture_sampling(rg64 *r, uint32_t texture, int linear,
+                          unsigned wrap_s, unsigned wrap_t);
 /* Replace an existing texture of identical dimensions. Flush queued users
  * first; useful for CPU-produced video/background images. */
 int rg64_texture_upload(rg64 *r,uint32_t texture,int width,int height,const void *rgba);

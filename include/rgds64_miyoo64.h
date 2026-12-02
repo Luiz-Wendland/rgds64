@@ -4,7 +4,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* Initial adapter boundary for the audited SM64/MK64 handheld SoftVtx:
+/* Initial adapter boundary for the audited Miyoo64-family handheld SoftVtx:
  * native little-endian IEEE float32 u,v; RGBA8; float32 x,y,z,invw.
  * x/y are top-left target pixels, z is normalized 0..1, UV normalized.
  * len is BYTES, not float count. No PSP view-space or other layouts.
@@ -62,6 +62,11 @@ rg64_hh_textures *rg64_hh_textures_create(rg64 *r, uint32_t capacity);
 void rg64_hh_textures_destroy(rg64_hh_textures *bank);
 uint32_t rg64_hh_texture_slot(rg64_hh_textures *bank);
 uint32_t rg64_hh_texture_resolve(const rg64_hh_textures *bank, uint32_t slot);
+/* Sampling travels with the donor slot when its GPU image is recreated.
+ * Only normalized UV uses this policy; the caller resolves baked mirror
+ * and other donor-specific addressing before selecting these modes. */
+int rg64_hh_texture_sampling(rg64_hh_textures *bank, uint32_t slot,
+    int linear, unsigned wrap_s, unsigned wrap_t);
 int rg64_hh_texture_store(rg64_hh_textures *bank, uint32_t slot, unsigned format,
     const void *source, size_t len, int width, int height,
     uint8_t *scratch, size_t scratch_len);

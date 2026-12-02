@@ -77,7 +77,8 @@ int rg64_hh_submit_packed(rg64 *r, const rg64_state *state,
 
 typedef struct {
     uint32_t image;
-    int width, height;
+    int width, height, linear;
+    unsigned wrap_s, wrap_t;
 } hh_image;
 
 struct rg64_hh_textures {
@@ -121,6 +122,23 @@ uint32_t rg64_hh_texture_resolve(const rg64_hh_textures *bank, uint32_t slot)
     return bank && slot && slot <= bank->used ? bank->images[slot - 1].image : 0;
 }
 
+int rg64_hh_texture_sampling(rg64_hh_textures *bank, uint32_t slot,
+    int linear, unsigned wrap_s, unsigned wrap_t)
+{
+    if (!bank || !slot || slot > bank->used || (linear != 0 && linear != 1) ||
+        wrap_s > RG64_WRAP_MIRROR || wrap_t > RG64_WRAP_MIRROR)
+        return 0;
+    hh_image *entry = &bank->images[slot - 1];
+    if (entry->linear == linear && entry->wrap_s == wrap_s && entry->wrap_t == wrap_t)
+        return 1;
+    if (entry->image && !rg64_texture_sampling(bank->renderer, entry->image, linear, wrap_s, wrap_t))
+        return 0;
+    entry->linear = linear;
+    entry->wrap_s = wrap_s;
+    entry->wrap_t = wrap_t;
+    return 1;
+}
+
 int rg64_hh_texture_store(rg64_hh_textures *bank, uint32_t slot, unsigned format,
     const void *source, size_t len, int width, int height,
     uint8_t *scratch, size_t scratch_len)
@@ -136,10 +154,18 @@ int rg64_hh_texture_store(rg64_hh_textures *bank, uint32_t slot, unsigned format
     if (!rg64_hh_upload(bank->renderer, &replacement, format, source,
             len, width, height, scratch, scratch_len))
         return 0;
+    if ((entry->linear || entry->wrap_s || entry->wrap_t) &&
+        !rg64_texture_sampling(bank->renderer, replacement,
+            entry->linear, entry->wrap_s, entry->wrap_t)) {
+        rg64_texture_delete(bank->renderer, replacement);
+        return 0;
+    }
     if (entry->image && !rg64_texture_delete(bank->renderer, entry->image)) {
         rg64_texture_delete(bank->renderer, replacement);
         return 0;
     }
-    *entry = (hh_image){replacement, width, height};
+    entry->image = replacement;
+    entry->width = width;
+    entry->height = height;
     return 1;
 }
