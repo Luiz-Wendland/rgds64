@@ -666,8 +666,8 @@ static int init_depth_probe(rg64 *r){
         "void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));"
         "gl_Position=vec4(p*2.0-1.0,0.0,1.0);}\n";
     const char *fs="#version 300 es\nprecision highp float;precision highp int;"
-        "uniform highp sampler2D depth_image;uniform ivec2 coord;out vec4 frag;"
-        "void main(){uint z=uint(clamp(texelFetch(depth_image,coord,0).r,0.0,1.0)*262143.0+0.5);"
+        "uniform highp sampler2D depth_image;uniform ivec2 coord[32];out vec4 frag;"
+        "void main(){uint z=uint(clamp(texelFetch(depth_image,coord[int(gl_FragCoord.x)],0).r,0.0,1.0)*262143.0+0.5);"
         "frag=vec4(float(z&255u),float((z>>8)&255u),float((z>>16)&255u),255.0)/255.0;}\n";
     char error[1024]={0};
     GLuint v=shader(GL_VERTEX_SHADER,vs,error,sizeof error);
@@ -679,7 +679,7 @@ static int init_depth_probe(rg64 *r){
     }
     if(v)glDeleteShader(v);if(f)glDeleteShader(f);
     if(!program){fprintf(stderr,"depth probe shader: %s\n",error);return 0;}
-    GLuint color=alloc_texture(r,1,1,NULL),fbo=0;
+    GLuint color=alloc_texture(r,RG64_DEPTH_BATCH_MAX,1,NULL),fbo=0;
     if(color){
         glGenFramebuffers(1,&fbo);glBindFramebuffer(GL_FRAMEBUFFER,fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,color,0);
@@ -689,26 +689,40 @@ static int init_depth_probe(rg64 *r){
     if(!ok){if(fbo)glDeleteFramebuffers(1,&fbo);if(color)delete_texture(r,color);glDeleteProgram(program);return 0;}
     r->depth_probe_program=program;r->depth_probe_fbo=fbo;r->depth_probe_color=color;
     use_program(r,program);uniform1(r,glGetUniformLocation(program,"depth_image"),0);
-    r->depth_probe_coord=glGetUniformLocation(program,"coord");
+    r->depth_probe_coord=glGetUniformLocation(program,"coord[0]");
     return gl_ok("depth probe initialization");
 }
-int rg64_read_depth18(rg64 *r,uint32_t depth,int x,int y,uint32_t *value){
+int rg64_read_depth18_many(rg64 *r,uint32_t depth,const int xy[][2],unsigned count,uint32_t *values){
     Image *d=r?find_image(r->depths,depth):NULL;
-    if(!r||!r->sampled_depth||!d||!value||x<0||y<0||x>=d->width||y>=d->height||
-       !rg64_flush(r)||!init_depth_probe(r))return 0;
+    if(!r||!r->sampled_depth||!d||!xy||!values||!count||count>RG64_DEPTH_BATCH_MAX)return 0;
+    GLint coords[RG64_DEPTH_BATCH_MAX][2];
+    for(unsigned i=0;i<count;i++){
+        if(xy[i][0]<0||xy[i][1]<0||xy[i][0]>=d->width||xy[i][1]>=d->height)return 0;
+        coords[i][0]=xy[i][0];coords[i][1]=d->height-1-xy[i][1];
+    }
+    if(!rg64_flush(r)||!init_depth_probe(r))return 0;
     glBindFramebuffer(GL_FRAMEBUFFER,r->depth_probe_fbo);
-    glDisable(GL_SCISSOR_TEST);glViewport(0,0,1,1);
+    glDisable(GL_SCISSOR_TEST);glViewport(0,0,(GLsizei)count,1);
     const rg64_state state={0};apply_draw_state(r,&state);
     use_program(r,r->depth_probe_program);sample_texture(r,0,depth);
-    glUniform2i(r->depth_probe_coord,x,d->height-1-y);
+    glUniform2iv(r->depth_probe_coord,(GLsizei)count,&coords[0][0]);
     glBindVertexArray(r->present_vao);glDrawArrays(GL_TRIANGLES,0,3);glBindVertexArray(r->vao);
-    uint8_t rgba[4]={0};glReadPixels(0,0,1,1,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
+    uint8_t rgba[RG64_DEPTH_BATCH_MAX][4];
+    glReadPixels(0,0,(GLsizei)count,1,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
     glBindFramebuffer(GL_FRAMEBUFFER,r->active_color?r->target_fbo:0);
     glViewport(0,0,r->width,r->height);
     if(r->scissor_enabled)glEnable(GL_SCISSOR_TEST);
-    if(!gl_ok("sample depth pixel"))return 0;
-    *value=(uint32_t)rgba[0]|((uint32_t)rgba[1]<<8)|((uint32_t)rgba[2]<<16);
-    r->stats.readbacks++;return *value<=262143u;
+    if(!gl_ok("sample depth batch"))return 0;
+    r->stats.readbacks++;
+    for(unsigned i=0;i<count;i++){
+        values[i]=(uint32_t)rgba[i][0]|((uint32_t)rgba[i][1]<<8)|((uint32_t)rgba[i][2]<<16);
+        if(values[i]>262143u)return 0;
+    }
+    return 1;
+}
+int rg64_read_depth18(rg64 *r,uint32_t depth,int x,int y,uint32_t *value){
+    const int xy[1][2]={{x,y}};
+    return rg64_read_depth18_many(r,depth,xy,1,value);
 }
 int rg64_set_present_mode(rg64 *r,int mode){
     if(!r||(mode!=RG64_PRESENT_BLIT&&mode!=RG64_PRESENT_TEXTURE)||!rg64_flush(r))return 0;

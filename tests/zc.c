@@ -81,10 +81,12 @@ int main(int argc,char **argv){
     uint32_t word=0;
     CHECK(rg64_zc_depth(z,depth,300,220,&word)&&word==0xfffcu);
     CHECK(rg64_zc_stats(z,&r,&copied)&&r.readbacks==2);
-    CHECK(rg64_zc_depth(z,depth,160,120,&word)&&word==0);
+    const int batch_xy[3][2]={{160,120},{161,121},{300,220}};
+    uint32_t words[3];
+    CHECK(rg64_zc_depth_many(z,depth,batch_xy,3,words)&&words[0]==0&&words[1]==0&&words[2]==0xfffcu);
     CHECK(rg64_zc_depth(z,depth,160,120,&word)&&word==0);
     CHECK(rg64_zc_present(z,color));
-    CHECK(rg64_zc_stats(z,&r,&copied)&&r.readbacks==3&&r.depth_queries==3&&r.tasks==4);
+    CHECK(rg64_zc_stats(z,&r,&copied)&&r.readbacks==3&&r.depth_queries==5&&r.tasks==4);
     CHECK(rg64_zc_present(z,0));
     /* Exercise S2DEX and custom resident-copy tags through the same real
        display-list interpreter and mixed-ABI protocol used by the game. */

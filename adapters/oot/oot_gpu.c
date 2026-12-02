@@ -920,25 +920,42 @@ int oot_gpu_live_invalidate(uint32_t address,uint32_t bytes){
         {a.depth[i].initialized=0;a.depth[i].generation=++a.generation;}
     return 1;
 }
-int oot_gpu_live_depth(uint32_t address,int x,int y,uint32_t *word){
-    if(!a.live||a.failed||!word||x<0||y<0||x>=W||y>=H||!valid_range(address,W*H*2u))return 0;
-    for(unsigned i=0;i<a.nd;++i)if(a.depth[i].addr==address&&a.depth[i].initialized){
-        if(a.far_mask[i][(unsigned)y/16]&(1u<<((unsigned)x/16))){
-            *word=0xfffcu;a.depth_far_hits++;return 1;
+int oot_gpu_live_depth_many(uint32_t address,const int xy[][2],unsigned count,uint32_t *words){
+    if(!a.live||a.failed||!xy||!words||!count||count>RG64_DEPTH_BATCH_MAX||!valid_range(address,W*H*2u))return 0;
+    for(unsigned j=0;j<count;j++)if(xy[j][0]<0||xy[j][0]>=W||xy[j][1]<0||xy[j][1]>=H)return 0;
+    for(unsigned i=0;i<a.nd;i++)if(a.depth[i].addr==address&&a.depth[i].initialized){
+        int miss[RG64_DEPTH_BATCH_MAX][2];unsigned index[RG64_DEPTH_BATCH_MAX],n=0;
+        uint32_t values[RG64_DEPTH_BATCH_MAX];
+        for(unsigned j=0;j<count;j++){
+            int x=xy[j][0],y=xy[j][1];
+            if(a.far_mask[i][(unsigned)y/16]&(1u<<((unsigned)x/16))){
+                words[j]=0xfffcu;a.depth_far_hits++;continue;
+            }
+            unsigned slot=((address>>4)^(unsigned)(x*131+y*17))&63u;
+            if(a.depth_cache[slot].address==address&&a.depth_cache[slot].x==x&&
+               a.depth_cache[slot].y==y&&a.depth_cache[slot].generation==a.depth[i].generation){
+                words[j]=a.depth_cache[slot].word;a.depth_cache_hits++;continue;
+            }
+            index[n]=j;miss[n][0]=x;miss[n][1]=y;n++;
         }
-        unsigned slot=((address>>4)^(unsigned)(x*131+y*17))&63u;
-        if(a.depth_cache[slot].address==address&&a.depth_cache[slot].x==x&&
-           a.depth_cache[slot].y==y&&a.depth_cache[slot].generation==a.depth[i].generation){
-            *word=a.depth_cache[slot].word;a.depth_cache_hits++;return 1;
+        if(n&&!rg64_read_depth18_many(a.r,a.depth[i].id,(const int (*)[2])miss,n,values))
+            return fail("live depth batch");
+        for(unsigned k=0;k<n;k++){
+            unsigned j=index[k];int x=xy[j][0],y=xy[j][1];
+            words[j]=gx_zcomp(values[k])<<2;
+            unsigned slot=((address>>4)^(unsigned)(x*131+y*17))&63u;
+            a.depth_cache[slot].address=address;a.depth_cache[slot].x=x;a.depth_cache[slot].y=y;
+            a.depth_cache[slot].generation=a.depth[i].generation;a.depth_cache[slot].word=words[j];
         }
-        uint32_t z;
-        if(!rg64_read_depth18(a.r,a.depth[i].id,x,y,&z))return fail("live depth sample");
-        *word=gx_zcomp(z)<<2;
-        a.depth_cache[slot].address=address;a.depth_cache[slot].x=x;a.depth_cache[slot].y=y;
-        a.depth_cache[slot].generation=a.depth[i].generation;a.depth_cache[slot].word=*word;
         return 1;
     }
-    *word=be16((const uint8_t*)(uintptr_t)address+2*(y*W+x));return 1;
+    for(unsigned j=0;j<count;j++)
+        words[j]=be16((const uint8_t*)(uintptr_t)address+2*(xy[j][1]*W+xy[j][0]));
+    return 1;
+}
+int oot_gpu_live_depth(uint32_t address,int x,int y,uint32_t *word){
+    const int xy[1][2]={{x,y}};
+    return oot_gpu_live_depth_many(address,xy,1,word);
 }
 int oot_gpu_live_color_generation(uint32_t address,uint32_t *id,uint64_t *generation){
     if(!generation||!oot_gpu_live_color(address,id))return 0;

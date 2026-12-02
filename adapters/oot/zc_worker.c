@@ -21,7 +21,7 @@ typedef struct {
     SDL_LogOutputFunction old_log;void *old_log_data;
     int logging,in_swap,swap_error;
     int width,height,region_w,region_h;
-    uint32_t tasks,presents,depth_queries,color_syncs;
+    uint32_t tasks,presents,depth_queries,color_syncs,depth_batches;
     uint64_t vi_notifications,vi_coalesced,vi_unchanged,last_generation;
     uint32_t last_address;
     uint32_t pending_addr,pending_seq,pending_task,retry_task;
@@ -276,6 +276,21 @@ int main(int argc,char **argv){
                     if(w.profile)rg64_timing_add(&w.depth_time,started);
                 }
                 break;
+            case RG64_ZC_DEPTH_MANY:
+                if(q.bytes&&q.bytes<=RG64_ZC_DEPTH_MAX&&valid(q.address,RG64_ZC_COLOR_BYTES,c->end)){
+                    int xy[RG64_ZC_DEPTH_MAX][2];uint32_t words[RG64_ZC_DEPTH_MAX];
+                    for(unsigned i=0;i<q.bytes;i++){
+                        xy[i][0]=(int)__atomic_load_n(&c->depth_xy[i][0],__ATOMIC_ACQUIRE);
+                        xy[i][1]=(int)__atomic_load_n(&c->depth_xy[i][1],__ATOMIC_ACQUIRE);
+                    }
+                    success=oot_gpu_live_depth_many(q.address,(const int (*)[2])xy,q.bytes,words);
+                    if(success){
+                        for(unsigned i=0;i<q.bytes;i++)__atomic_store_n(&c->depth_words[i],words[i],__ATOMIC_RELEASE);
+                        r.value=q.bytes;w.depth_queries+=q.bytes;w.depth_batches++;
+                    }
+                    if(w.profile)rg64_timing_add(&w.depth_time,started);
+                }
+                break;
             case RG64_ZC_PRESENT:
                 success=(!q.address||valid(q.address,RG64_ZC_COLOR_BYTES,c->end))&&present(&w,q.address,0);break;
             case RG64_ZC_STATS:success=1;break;
@@ -312,6 +327,7 @@ done:
         rg64_timing_log("worker","flush",&w.flush_time);rg64_timing_log("worker","present",&w.present_time);
         rg64_timing_log("worker","swap",&w.swap_time);rg64_timing_log("worker","depth",&w.depth_time);
         rg64_timing_log("worker","color_sync",&w.sync_time);
+        fprintf(stderr,"[zc-depth] batch_requests=%u samples=%u\n",w.depth_batches,w.depth_queries);
     }
     cleanup(&w);munmap(c,RG64_ZC_CONTROL_BYTES);munmap(ram,RG64_ZC_SPAN);close(sock);
     return ok?0:1;

@@ -248,6 +248,9 @@ int rg64_zc_task(rg64_zc *z,uint32_t dl,rg64_zc_reply *r){
     pthread_mutex_lock(&z->lock);if(!rg64_zc_failed(z))refresh_static(z);
     int ok=request(z,RG64_ZC_TASK,dl,0,0,0,r)&&r->count==0;
     if(ok)__atomic_store_n(&z->completed_tasks,r->tasks,__ATOMIC_RELEASE);
+    __atomic_store_n(&z->control->static_copied_kib,(uint32_t)(z->static_copied/1024),__ATOMIC_RELAXED);
+    __atomic_store_n(&z->control->static_scanned_kib,(uint32_t)(z->static_scanned/1024),__ATOMIC_RELAXED);
+    __atomic_store_n(&z->control->static_shared_kib,(uint32_t)(z->static_shared/1024),__ATOMIC_RELAXED);
     if(z->profile)rg64_timing_add(&z->task_time,started);
     if(!ok)fail(z,"task failed");pthread_mutex_unlock(&z->lock);return ok;
 }
@@ -289,6 +292,22 @@ int rg64_zc_depth(rg64_zc *z,uint32_t addr,int x,int y,uint32_t *word){
     pthread_mutex_lock(&z->lock);rg64_zc_reply r;
     int ok=request(z,RG64_ZC_DEPTH,addr,0,(uint32_t)x,(uint32_t)y,&r)&&r.value<=65535u;
     if(ok)*word=r.value;else fail(z,"depth query failed");
+    pthread_mutex_unlock(&z->lock);return ok;
+}
+int rg64_zc_depth_many(rg64_zc *z,uint32_t addr,const int xy[][2],unsigned count,uint32_t *words){
+    if(!z||!xy||!words||!count||count>RG64_ZC_DEPTH_MAX||!mapped(z,addr,RG64_ZC_COLOR_BYTES,0))return 0;
+    for(unsigned i=0;i<count;i++)if(xy[i][0]<0||xy[i][0]>=320||xy[i][1]<0||xy[i][1]>=240)return 0;
+    pthread_mutex_lock(&z->lock);rg64_zc_reply r;
+    for(unsigned i=0;i<count;i++){
+        __atomic_store_n(&z->control->depth_xy[i][0],(uint32_t)xy[i][0],__ATOMIC_RELEASE);
+        __atomic_store_n(&z->control->depth_xy[i][1],(uint32_t)xy[i][1],__ATOMIC_RELEASE);
+    }
+    int ok=request(z,RG64_ZC_DEPTH_MANY,addr,count,0,0,&r)&&r.value==count;
+    if(ok)for(unsigned i=0;i<count;i++){
+        words[i]=__atomic_load_n(&z->control->depth_words[i],__ATOMIC_ACQUIRE);
+        if(words[i]>65535u)ok=0;
+    }
+    if(!ok)fail(z,"depth batch failed");
     pthread_mutex_unlock(&z->lock);return ok;
 }
 void rg64_zc_vi(rg64_zc *z,uint32_t addr){

@@ -72,6 +72,9 @@ uint32_t rg64_depth_create(rg64 *r, int width, int height);
  * stays unchanged. Sampleable depth supports exceptional CPU Z queries
  * without a whole-frame color/depth readback. */
 int rg64_enable_sampled_depth(rg64 *r);
+enum { RG64_DEPTH_BATCH_MAX=32 };
+/* Coordinates are top-left pairs. One draw/readback for 1..32 samples. */
+int rg64_read_depth18_many(rg64 *r,uint32_t depth,const int xy[][2],unsigned count,uint32_t *values);
 int rg64_read_depth18(rg64 *r,uint32_t depth,int x,int y,uint32_t *value);
 int rg64_color_delete(rg64 *r, uint32_t color);
 int rg64_depth_delete(rg64 *r, uint32_t depth);

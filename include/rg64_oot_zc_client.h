@@ -19,6 +19,7 @@ int rg64_zc_task(rg64_zc *z,uint32_t dl,rg64_zc_reply *reply);
 int rg64_zc_sync_color(rg64_zc *z,uint32_t addr,uint32_t bytes);
 int rg64_zc_invalidate(rg64_zc *z,uint32_t addr,uint32_t bytes);
 int rg64_zc_depth(rg64_zc *z,uint32_t addr,int x,int y,uint32_t *word);
+int rg64_zc_depth_many(rg64_zc *z,uint32_t addr,const int xy[][2],unsigned count,uint32_t *words);
 /* Nonblocking VI notification. Zero address means black. */
 void rg64_zc_vi(rg64_zc *z,uint32_t address);
 /* Synchronous present used by tests, NOT the VI callback. */
