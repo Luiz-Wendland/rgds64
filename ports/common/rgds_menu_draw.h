@@ -26,6 +26,13 @@ void rgds_menu_draw_details(RgdsMenuRect rect, void *ctx, int width, int height,
 void rgds_menu_hud(RgdsMenuRect rect, void *ctx, int width, int height,
                    const char *label);
 
+/* Cached diagnostic/companion card, 320x240 full or 320x120 compact.
+ * History consists of completed swap intervals in chronological order. */
+void rgds_menu_dashboard(RgdsMenuRect rect,void *ctx,int full,int companion,
+    const char *const *status,unsigned status_count,
+    const char *const *metrics,unsigned metric_count,
+    const float *history,unsigned history_count,float target_ms);
+
 #ifdef __cplusplus
 }
 #endif

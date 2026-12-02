@@ -48,37 +48,64 @@ static bool status_allocate(void)
     }
     return ok;
 }
+/* Upright layout written into bottom-up RGBA rows. One bounded upload per
+ * changed status/measurement, rather than a GL clear for every glyph run. */
+static uint8_t status_pixels[320u*240u*4u];
 static void status_rect(void *ctx,int x,int y,int w,int h,unsigned rgb)
 {
     (void)ctx;
-    /* Keep the compact font renderer but use Mario's red accent. */
     if(rgb==0x244c72)rgb=0x71323b;
     if(rgb==0x76d7ff)rgb=0xf29999;
     if(rgb==0x49617a)rgb=0x754149;
     if(rgb==0x131c27)rgb=0x29191d;
     if(rgb==0x1b2939)rgb=0x382328;
-    glScissor(x,240-y-h,w,h);
-    glClearColor(((rgb>>16)&255)/255.0f,((rgb>>8)&255)/255.0f,(rgb&255)/255.0f,1);
-    glClear(GL_COLOR_BUFFER_BIT);
+    for(int row=0;row<h;row++){
+        uint8_t *out=status_pixels+((size_t)(239-y-row)*320+x)*4;
+        for(int col=0;col<w;col++,out+=4){
+            out[0]=(uint8_t)(rgb>>16);out[1]=(uint8_t)(rgb>>8);
+            out[2]=(uint8_t)rgb;out[3]=255;
+        }
+    }
+}
+static void status_upload(void)
+{
+    GLint tex,pbo,alignment,row_length,skip_rows,skip_pixels;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D,&tex);
+    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING,&pbo);
+    glGetIntegerv(GL_UNPACK_ALIGNMENT,&alignment);
+    glGetIntegerv(GL_UNPACK_ROW_LENGTH,&row_length);
+    glGetIntegerv(GL_UNPACK_SKIP_ROWS,&skip_rows);
+    glGetIntegerv(GL_UNPACK_SKIP_PIXELS,&skip_pixels);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);
+    glPixelStorei(GL_UNPACK_ALIGNMENT,4);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
+    glPixelStorei(GL_UNPACK_SKIP_ROWS,0);
+    glPixelStorei(GL_UNPACK_SKIP_PIXELS,0);
+    glBindTexture(GL_TEXTURE_2D,status_texture);
+    glTexSubImage2D(GL_TEXTURE_2D,0,0,0,320,240,GL_RGBA,GL_UNSIGNED_BYTE,status_pixels);
+    glBindTexture(GL_TEXTURE_2D,(GLuint)tex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT,alignment);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH,row_length);
+    glPixelStorei(GL_UNPACK_SKIP_ROWS,skip_rows);
+    glPixelStorei(GL_UNPACK_SKIP_PIXELS,skip_pixels);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER,(GLuint)pbo);
 }
 static void status_present(int width,int height)
 {
-    static char previous_hud[64];
-    static bool previous_show;
-    if(previous_show!=banana_menu.hud||strcmp(previous_hud,hud_label)!=0){
-        previous_show=banana_menu.hud;
-        memcpy(previous_hud,hud_label,sizeof previous_hud);
-        banana_status_dirty=true;
-    }
-    if(!banana_stack||menu_on_top||!banana_status_enabled||!banana_status.valid||!status_allocate())return;
-    const int panel_h=height/2;
-    GLint box[4]; GLfloat clear[4]; GLboolean mask[4];
-    const GLboolean scissor=glIsEnabled(GL_SCISSOR_TEST);
-    glGetIntegerv(GL_SCISSOR_BOX,box);glGetFloatv(GL_COLOR_CLEAR_VALUE,clear);
-    glGetBooleanv(GL_COLOR_WRITEMASK,mask);
-    glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
-    glDisable(GL_SCISSOR_TEST);
-    if(banana_status_dirty){
+    const bool full=banana_stack&&!menu_on_top;
+    const bool companion=full&&banana_status_enabled&&banana_status.valid;
+    const bool hud=banana_menu.hud;
+    if(!companion&&!hud){banana_status_dirty=true;return;}
+    if(width<=0||height<=0||!status_allocate())return;
+    const RgdsPerfSnapshot *sample=rgds_perf_snapshot();
+    const unsigned swap_target=banana_fast_forward?2u*banana_menu.normal_fps:banana_menu.fps;
+    const unsigned tick_target=banana_fast_forward?2u*banana_menu.normal_fps:banana_menu.normal_fps;
+    static uint64_t last_serial;
+    static unsigned last_swap_target,last_tick_target;
+    static bool last_full,last_companion,last_hud;
+    const bool changed=last_full!=full||last_companion!=companion||last_hud!=hud||
+        (hud&&(last_serial!=sample->serial||last_swap_target!=swap_target||last_tick_target!=tick_target));
+    if(changed||(companion&&banana_status_dirty)){
         static const char *const courses[]={"","BOB-OMB BATTLEFIELD","WHOMP'S FORTRESS",
             "JOLLY ROGER BAY","COOL COOL MOUNTAIN","BIG BOO'S HAUNT","HAZY MAZE CAVE",
             "LETHAL LAVA LAND","SHIFTING SAND LAND","DIRE DIRE DOCKS","SNOWMAN'S LAND",
@@ -91,27 +118,45 @@ static void status_present(int width,int height)
         if(s->course>0&&s->course<16){
             unsigned stars=0;
             for(unsigned i=0;i<7;i++)stars+=(s->course_stars>>i)&1u;
-            snprintf(progress,sizeof progress,"ACT %d  /  STARS %u/7",s->act,stars);
+            snprintf(progress,sizeof progress,"ACT %d / STARS %u/7",s->act,stars);
         }else snprintf(progress,sizeof progress,"TOTAL STARS %d/120",s->stars);
-        snprintf(stats,sizeof stats,"COINS %d  LIVES %d",s->coins,s->lives);
-        snprintf(health,sizeof health,"POWER %d/8  TOTAL %d",s->power,s->stars);
+        snprintf(stats,sizeof stats,"COINS %d   LIVES %d",s->coins,s->lives);
+        snprintf(health,sizeof health,"POWER %d/8   TOTAL %d",s->power,s->stars);
         snprintf(rate,sizeof rate,"SPEED %s",banana_fast_forward?"2X TARGET":"1X");
-        const char *rows[]={place,progress,stats,health,rate,hud_label};
-        glBindFramebuffer(GL_FRAMEBUFFER,status_fbo);
-        glClearColor(0.06f,0.035f,0.04f,1);glClear(GL_COLOR_BUFFER_BIT);
-        glEnable(GL_SCISSOR_TEST);
-        rgds_menu_draw(status_rect,NULL,320,240,"SUPER MARIO 64",rows,banana_menu.hud?6:5,-1,"F+START   PORT MENU");
-        glDisable(GL_SCISSOR_TEST);
+        const char *rows[]={place,progress,stats,health,rate};
+        char lines[RGDS_PERF_HUD_LINES][RGDS_PERF_HUD_COLS];
+        const char *metrics[RGDS_PERF_HUD_LINES]={0};
+        if(hud){
+            rgds_perf_hud_text(lines,swap_target,tick_target);
+            for(unsigned i=0;i<RGDS_PERF_HUD_LINES;i++)metrics[i]=lines[i];
+        }
+        rgds_menu_dashboard(status_rect,NULL,full,companion,rows,5,metrics,
+            hud?RGDS_PERF_HUD_LINES:0,sample->history_ms,
+            hud?sample->history_count:0,swap_target?1000.0f/(float)swap_target:0);
+        status_upload();
         banana_status_dirty=false;
+        last_full=full;last_companion=companion;last_hud=hud;last_serial=sample->serial;
+        last_swap_target=swap_target;last_tick_target=tick_target;
     }
+    const int panel_h=banana_stack?height/2:height;
+    const GLboolean scissor=glIsEnabled(GL_SCISSOR_TEST);
+    glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
     glBindFramebuffer(GL_READ_FRAMEBUFFER,status_fbo);
-    const int w=(int64_t)width*240>(int64_t)panel_h*320?panel_h*4/3:width;
-    const int h=w*3/4,x=(width-w)/2,y=(panel_h-h)/2;
-    glBlitFramebuffer(0,0,320,240,x,y,x+w,y+h,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+    if(full){
+        const int w=(int64_t)width*240>(int64_t)panel_h*320?panel_h*4/3:width;
+        const int h=w*3/4,x=(width-w)/2,y=(panel_h-h)/2;
+        if(w>0&&h>0)glBlitFramebuffer(0,0,320,240,x,y,x+w,y+h,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+    }else{
+        /* A compact cached card, limited to the upper third of the game.
+         * On a true single drawable the game remains visible underneath. */
+        int w=width>=656?640:width>=336?320:width-16;
+        const int limit=(panel_h/3)*320/120;
+        if(w>limit)w=limit;
+        const int h=w*120/320;
+        if(w>0&&h>0&&h+16<=panel_h)
+            glBlitFramebuffer(0,120,320,240,8,height-8-h,8+w,height-8,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+    }
     glBindFramebuffer(GL_FRAMEBUFFER,0);
-    glScissor(box[0],box[1],box[2],box[3]);
-    glClearColor(clear[0],clear[1],clear[2],clear[3]);
-    glColorMask(mask[0],mask[1],mask[2],mask[3]);
     if(scissor)glEnable(GL_SCISSOR_TEST);
 }

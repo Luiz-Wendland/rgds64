@@ -51,7 +51,7 @@ static const RgdsOotRow gfx_rows[] = {
      RGDS_OOT_CHOICE, &overlay_filter, overlay_filters, 1, 0},
     {"Display scale", "Fit fills the largest 4:3 area. Integer keeps output pixels uniform by using whole multiples of the fixed 320x240 game render.",
      RGDS_OOT_CHOICE, &overlay_scale, overlay_scales, 1, 0},
-    {.label="Performance HUD", .help="Displays completed swaps per second and the worst interval between swaps. It does not count unique frames.",
+    {.label="Performance HUD", .help="Shows completed swaps and game tick rate, P95/max intervals, CPU/core, RSS, available GPU counters and PCM queue. Logs once per second. Not physical flips or unique frames.",
      .kind=RGDS_OOT_SWITCH, .value=&overlay_hud, .max=1},
     {"Retro filter", "Lightweight single-pass scanlines or CRT RGB mask. Only the game image is filtered. Off uses the normal blit.",
      RGDS_OOT_CHOICE, &overlay_retro, overlay_retro_modes, RGDS_FX_COUNT-1, 0},

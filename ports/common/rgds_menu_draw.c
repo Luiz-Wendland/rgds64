@@ -209,3 +209,46 @@ void rgds_menu_hud(RgdsMenuRect rect, void *ctx, int width, int height,
     box(&p, 2 * s, 2 * s, s, 11 * s, ACCENT);
     label(&p, 4 * s, 4 * s, 6 * n * s, s, text, INK);
 }
+
+void rgds_menu_dashboard(RgdsMenuRect rect,void *ctx,int full,int companion,
+    const char *const *status,unsigned status_count,
+    const char *const *metrics,unsigned metric_count,
+    const float *history,unsigned history_count,float target_ms)
+{
+    if(!rect)return;
+    const struct Panel p={rect,ctx,320,full?240:120};
+    box(&p,0,0,p.w,p.h,PANEL);
+    box(&p,0,0,p.w,3,ACCENT);
+    box(&p,8,6,p.w-16,p.h-12,ROW);
+    label(&p,14,10,292,2,companion?"SUPER MARIO 64":"PERFORMANCE",INK);
+    if(companion){
+        for(unsigned i=0;i<status_count&&i<5;i++){
+            const int y=30+(int)i*(metric_count?15:34);
+            const int scale=metric_count||label_length(status[i],25)>24?1:2;
+            label(&p,14,y,292,scale,status[i],i==0?INK:MUTED);
+        }
+    }
+    if(metric_count){
+        const int y=companion?120:full?39:28;
+        const int pitch=companion?11:full?22:11;
+        if(companion)label(&p,14,109,292,1,"PERFORMANCE / FRAME PACING",ACCENT);
+        for(unsigned i=0;i<metric_count&&i<6;i++)
+            label(&p,14,y+(int)i*pitch,292,1,metrics[i],i==0?INK:MUTED);
+        if(history&&history_count&&target_ms>0){
+            const int gy=full?190:97,gh=full?34:16,gx=14;
+            const unsigned n=history_count>48?48:history_count;
+            box(&p,gx,gy,292,gh,SHADOW);
+            for(unsigned i=0;i<n;i++){
+                float v=history[history_count-n+i];
+                if(!(v>=0))continue;
+                float ratio=v/target_ms;
+                int bh=ratio>=2?gh:(int)(ratio*(float)gh/2.0f+0.5f);
+                if(bh<1)bh=1;
+                unsigned color=ratio>1.5f?0xf47777:ratio>1.1f?0xf5c66a:0x7ccda3;
+                box(&p,gx+(int)i*6,gy+gh-bh,4,bh,color);
+            }
+            box(&p,gx,gy+gh/2,292,1,OUTLINE);
+        }
+    }
+    if(full)label(&p,14,230,292,1,"F+START  PORT MENU",MUTED);
+}

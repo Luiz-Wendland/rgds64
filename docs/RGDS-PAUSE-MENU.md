@@ -349,3 +349,23 @@ does not explain the reported local SIGSEGV 139; reproduce with a
 backtrace if it recurs. Reopen the same isolated save and preferences on
 the actual device; compare the same scene at 30 and 60, then separately
 test CRT, fast-forward and rumble.
+
+### Measured performance dashboard
+
+Performance HUD works without RGDS_PERF=1; either option enables the same
+one-second collector and run.log samples. The display separates completed
+SDL swaps from completed game-loop iterations, with the selected targets
+(30/30, 60/30 interpolated, or 60/60 fast-forward). These are not physical
+panel flips or unique rendered poses. P95 and maximum use swap intervals;
+the 48-interval graph marks the selected presentation budget, orange for
+over 110%, red for over 150%. CPU is percent of one logical core (can exceed
+100%); RSS is resident process memory. Panfrost fragment and vertex/tiler
+counters are shown separately only when valid; missing counters say N/D.
+Work is host time between start-frame and pacing, including simulation or
+audio on the original pose; the historical log field fast3d_submit_ms
+is kept for existing parsers, not a measurement of pure Fast3D or GPU time.
+Setup, pace and swap are separate wall-clock spans. PCM frames are queue
+depth, not sound audibility. Windows reset on pause/resume and mode changes.
+No GL readback or forced GPU synchronization is added. Text/graph share a
+cached CPU-drawn RGBA surface and upload only on status/measurement changes.
+Lower screen is used when available, compact top card on fallback.

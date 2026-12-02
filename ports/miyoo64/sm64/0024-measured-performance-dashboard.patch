@@ -1,0 +1,32 @@
+--- a/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
+@@ -129,6 +129,7 @@
+ static void banana_timing_reset(void) {
+     present_clock = (RgdsPresentClock){0};
+     hud_clock = (RgdsSwapWindow){0};
+     strcpy(hud_label, "SWAPS/S --");
++    rgds_perf_set_hud(banana_menu.hud);
+     rgds_perf_reset_window();
+ }
+@@ -249,5 +250,5 @@
+     const bool rich = overlay_enabled && !overlay_failed && menu_open;
+     const enum rgds_compose_result composed = rgds_gles_compose_effect(
+         banana_fbo, SM64_W, SM64_H, w, h, banana_stack, menu_on_top,
+-        !rich && (menu_open || banana_menu.hud) ? banana_draw_menu : NULL, NULL,
++        !rich && (menu_open || (banana_menu.hud && status_failed)) ? banana_draw_menu : NULL, NULL,
+         menu_open ? "PORT MENU   F + START TO CLOSE" : NULL,
+@@ -474,4 +475,5 @@
+     rgds_menu_enable_video(&banana_menu);
+     rgds_menu_enable_retro(&banana_menu);
++    rgds_perf_set_hud(banana_menu.hud);
+     rgds_sm64_controls_load(&banana_controls,"rgds-sm64-controls.cfg");
+     const char *menu_skin = SDL_getenv("RGDS_SM64_OVERLAY");
+@@ -639,5 +641,8 @@
+         }
+ #endif
+         run_one_game_iter();
++#ifdef RGDS_BANANAOS
++        rgds_perf_tick();
++#endif
+     }
+ }

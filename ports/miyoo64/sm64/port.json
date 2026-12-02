@@ -29,7 +29,8 @@
     "0020-native-rumble-pak.patch",
     "0021-bananaos-suspend-resume.patch",
     "0022-atomic-native-eeprom.patch",
-    "0023-review-native-menu-input.patch"
+    "0023-review-native-menu-input.patch",
+    "0024-measured-performance-dashboard.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -113,7 +114,8 @@
     "original game rumble events drive SDL haptics only on a supported controller; mute rumble on menu, fast-forward and exit",
     "SIGCONT reanchors audio/pacing and blocks wake input; SIGTERM exits at a game tick boundary",
     "native EEPROM writes survive partial writes without replacing the previous valid save",
-    "left/right switches are idempotent; independent shoulder and trigger release latches; unavailable save/load tabs have no selectable slots"
+    "left/right switches are idempotent; independent shoulder and trigger release latches; unavailable save/load tabs have no selectable slots",
+    "HUD samples independent owner ticks, completed swaps, p95/max, CPU/RSS and valid GPU counters; cached card remains available without companion or on one panel"
   ],
   "distribution": "source-and-patches-only",
   "stage": {
