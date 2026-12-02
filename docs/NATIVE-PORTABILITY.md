@@ -57,6 +57,35 @@ has been linked and booted in that mode. The SM64 renderer is not replaced
 with OoT's command decoder: they use different command and guest-memory
 contracts.
 
+## BananaOS port adapter contract
+
+The SM64 recipe consumes the same source modules as the CMake targets;
+there is no game-owned copy of SDL menu input or stacked-panel composition.
+An adapter should adopt each component only when it can use the native
+BananaOS route:
+
+- `RGDS64::platform_sdl` supplies PCM, diagnostics and the Linux SDL
+  menu-input adapter. Pump on the window owner, poll before gameplay, and
+  feed that same SDL controller handle to the game mapper; do not open a
+  second pad or take another hardware sample mid-tick. Normalize F/START
+  and menu directions, and mask held gameplay buttons until release.
+- `RGDS64::panels_gles` composes the game's existing FBO onto the top
+  panel and the optional menu/HUD onto either panel, in the same current
+  context. It takes no display ownership and never swaps or opens a DRM
+  device. The game still owns its graphics API, FBO lifetime and timeline.
+- Build and stage with the [private BananaOS package contract](BANANAOS-PACKAGE.md).
+  Verify before copying. A package record documents the recipe, compiler and
+  library audit; it does not transfer saves or prove gameplay.
+
+`tools/test-banana-menu.sh <prepared-sm64>` exercises the actual SDL
+frontend with a virtual controller: harmless F, F+START, pause, 60/30
+switch, held-button suppression, full release and re-press, PCM pause/flush
+and timing-window reset. Software GLES fixtures test top/bottom placement
+and restoration of GL state. Real BTN_MODE, Panfrost, ALSA and display
+power transitions still need the RG DS Plus. The existing OoT game and the
+old worker are unchanged; the common modules are available for subsequent
+native adapters.
+
 ## Acceptance order
 
 1. Complete the private ARM64 OoT build in oot-rgds-test using its pinned

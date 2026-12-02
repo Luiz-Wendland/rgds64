@@ -38,6 +38,7 @@ python3 tools/miyoo64-romfree.py sm64 /tmp/sm64-private /path/to/banana-sdk /tmp
 # /tmp/sm64-private/super-mario-64/port/baserom.us.z64
 python3 tools/miyoo64-port.py build sm64 /tmp/sm64-private /path/to/banana-sdk
 python3 tools/miyoo64-port.py stage sm64 /tmp/sm64-private /tmp/sm64-ports-private
+python3 tools/miyoo64-port.py verify sm64 /tmp/sm64-ports-private --sdk /path/to/banana-sdk --work /tmp/sm64-private
 ```
 
 For compile-only work, preflight also accepts `--compiler` and `--headers` instead

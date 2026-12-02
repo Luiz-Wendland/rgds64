@@ -47,12 +47,12 @@
      if (!init_ok) {
          return;
      }
-@@ -57,6 +69,8 @@
+@@ -53,6 +65,8 @@
+             return;
+         }
+     }
++
++#endif
+ 
      if (SDL_GameControllerGetButton(sdl_cntrl, SDL_CONTROLLER_BUTTON_START)) pad->button |= START_BUTTON;
      if (SDL_GameControllerGetButton(sdl_cntrl, SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) pad->button |= Z_TRIG;
-     if (SDL_GameControllerGetButton(sdl_cntrl, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) pad->button |= R_TRIG;
-+#endif
-+
- #ifdef RGDS_BANANAOS
-     /* SDL face buttons are positional: east/south are physical A/B on RG DS.
-      * Feed the N64 camera's digital C buttons, not a second analog camera. */

@@ -67,6 +67,9 @@ static void probe_evdev(RgdsSdlMenuInput *in)
 
 uint16_t rgds_sdl_menu_poll(RgdsSdlMenuInput *in, bool *pad_disconnected)
 {
+    /* Apply pending SDL state exactly before sampling the menu and sharing the
+     * handle with gameplay. Neither game mapping nor menu rendering pumps it. */
+    SDL_GameControllerUpdate();
     *pad_disconnected = in->pad && !SDL_GameControllerGetAttached(in->pad);
     if (*pad_disconnected)
         rgds_sdl_menu_input_close(in);

@@ -61,6 +61,11 @@ int main(void)
     button(SDL_CONTROLLER_BUTTON_B, 0);
     button(SDL_CONTROLLER_BUTTON_A, 1);  /* physical south/B */
     assert((read_controller().button & (A_BUTTON | B_BUTTON)) == B_BUTTON);
+    button(SDL_CONTROLLER_BUTTON_START, 1);
+    button(SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 1);
+    button(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, 1);
+    assert((read_controller().button & (START_BUTTON | Z_TRIG | R_TRIG)) ==
+           (START_BUTTON | Z_TRIG | R_TRIG));
     SDL_GameControllerClose(pad_handle);
     pad_handle = NULL;
     SDL_JoystickClose(stick);
