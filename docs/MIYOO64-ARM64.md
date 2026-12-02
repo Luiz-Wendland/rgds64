@@ -100,3 +100,30 @@ data, executable output from this build, saves or raw traces.
 
 The roadmap separates source/ABI checks, correct local link, actual game
 boot and verified play on hardware. None substitutes for the next gate.
+
+## Native audio on BananaOS
+
+The SM64 recipe installs the shared queued-PCM module during `prepare`;
+no separate helper is copied at staging. The compiled game mixer still
+produces S16LE stereo at 32 kHz. SDL uses BananaOS's native ALSA
+`default` route and handles any required output format conversion.
+This follows the route used by the Zelda ARM64 audio helper without
+needing its ARM32 bridge, Miyoo MI_AO, fixed card number, or a global mixer
+change. It keeps the backend active if the device is briefly busy or if
+the queue stops draining, then retries with bounded cadence.
+
+The launcher preserves its environment. Start with the default route.
+If audio is still silent, set `RGDS_AUDIO_TRACE=1` for a short run and
+check `sm64-gles-exp/run.log` for `[rgds-audio]`: open/retry messages,
+PCM peak, queued frames, and recovery attempts. A nonzero peak with a
+draining queue does not certify audible speaker output. A zero peak in
+a scene with music can point upstream of SDL. Only override routing
+with `RGDS_AUDIO_DEVICE` after identifying the correct ALSA PCM on the
+actual device; do not assume a portable `hw:N,0`.
+
+Recovery was exercised with SDL dummy output on a PC, and the helper
+linked as AArch64 against the official SDL2 DSO. The reported silent
+speaker symptom has not been reproduced or verified fixed on the RG DS.
+The recipe changed, so make a fresh private prepared directory; keep the
+original ROM outside source control. If updating an existing experimental
+install later, preserve its `state/`.
