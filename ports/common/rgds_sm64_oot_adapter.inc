@@ -2,6 +2,9 @@
 #include "rgds_oot_skin.h"
 
 static int overlay_fps, overlay_hud, overlay_filter, overlay_scale, overlay_theme;
+static int overlay_retro, overlay_strength;
+static const char *const overlay_retro_modes[] = {"Off", "Scanlines", "CRT"};
+static const char *const overlay_strengths[] = {"Low", "Medium", "High"};
 static const char *const overlay_rates[] = {"30 FPS", "60 FPS"};
 static const char *const overlay_filters[] = {"Sharp", "Smooth"};
 static const char *const overlay_scales[] = {"Fit 4:3", "Integer"};
@@ -30,6 +33,10 @@ static const RgdsOotRow gfx_rows[] = {
      RGDS_OOT_CHOICE, &overlay_filter, overlay_filters, 1, 0},
     {"Display scale", "Fit fills the largest 4:3 area. Integer keeps output pixels uniform by using whole multiples of the fixed 320x240 game render.",
      RGDS_OOT_CHOICE, &overlay_scale, overlay_scales, 1, 0},
+    {"Retro filter", "Lightweight single-pass scanlines or CRT RGB mask. Only the game image is filtered. Off uses the normal blit.",
+     RGDS_OOT_CHOICE, &overlay_retro, overlay_retro_modes, RGDS_FX_COUNT-1, 0},
+    {"Retro strength", "Adjusts scanline and CRT mask intensity. It does not change system brightness.",
+     RGDS_OOT_CHOICE, &overlay_strength, overlay_strengths, RGDS_FX_STRENGTHS-1, 0},
     {.label="Performance HUD", .help="Displays completed swaps per second and the worst interval between swaps. It does not count unique frames.",
      .kind=RGDS_OOT_SWITCH, .value=&overlay_hud, .max=1}
 };
@@ -66,6 +73,8 @@ static void overlay_sync(void)
     overlay_hud = banana_menu.hud;
     overlay_filter = banana_menu.smooth_scale;
     overlay_scale = banana_menu.integer_scale;
+    overlay_retro = banana_menu.retro_mode;
+    overlay_strength = banana_menu.retro_strength;
     overlay_theme = banana_menu.light_menu;
     overlay.light = overlay_theme;
 }
@@ -77,6 +86,8 @@ static void overlay_apply(void)
     banana_menu.hud = overlay_hud;
     banana_menu.smooth_scale = overlay_filter;
     banana_menu.integer_scale = overlay_scale;
+    banana_menu.retro_mode = (unsigned)overlay_retro;
+    banana_menu.retro_strength = (unsigned)overlay_strength;
     banana_menu.light_menu = overlay.light = overlay_theme;
     if (!rgds_menu_store(&banana_menu))
         fputs("[rgds-menu] could not persist port settings\n", stderr);
@@ -96,7 +107,8 @@ static void overlay_input(uint16_t pressed)
         if (result == OVERLAY_EXIT) exit(0);
         if (result == OVERLAY_DEFAULTS) {
             overlay_fps = banana_menu.smooth_fps == 60;
-            overlay_hud = overlay_filter = overlay_scale = overlay_theme = 0;
+            overlay_hud = overlay_filter = overlay_scale = overlay_theme = overlay_retro = 0;
+            overlay_strength = 1;
         }
         if (result == RGDS_OOT_CHANGED || result == OVERLAY_DEFAULTS)
             overlay_apply();

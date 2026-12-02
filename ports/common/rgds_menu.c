@@ -73,6 +73,28 @@ void rgds_menu_enable_video(RgdsMenu *m)
     fclose(f);
 }
 
+void rgds_menu_enable_retro(RgdsMenu *m)
+{
+    m->retro_options = true;
+    m->retro_mode = RGDS_FX_OFF;
+    m->retro_strength = 1;
+    FILE *f = m->settings_path ? fopen(m->settings_path, "r") : NULL;
+    if (!f) return;
+    char line[64], extra;
+    unsigned mode, strength;
+    /* The extension follows the three existing records. Invalid data keeps
+       the filter off; never changes FPS, HUD or other saved preferences. */
+    bool complete = true;
+    for (unsigned i=0; i<3; ++i)
+        if (!fgets(line,sizeof line,f) || !strchr(line,'\n')) complete=false;
+    if (complete && fgets(line,sizeof line,f) && strchr(line,'\n') &&
+        sscanf(line,"RGDSCRT1 %1u %1u %c",&mode,&strength,&extra)==2 &&
+        mode<RGDS_FX_COUNT && strength<RGDS_FX_STRENGTHS) {
+        m->retro_mode=mode; m->retro_strength=strength;
+    }
+    fclose(f);
+}
+
 bool rgds_menu_store(const RgdsMenu *m)
 {
     const char *path = m->settings_path;
@@ -97,6 +119,8 @@ bool rgds_menu_store(const RgdsMenu *m)
                      (unsigned)m->integer_scale) > 0;
     if (ok && m->video_options)
         ok = fprintf(f, "RGDSUI1 %u\n", (unsigned)m->light_menu) > 0;
+    if (ok && m->retro_options)
+        ok = fprintf(f, "RGDSCRT1 %u %u\n", m->retro_mode,m->retro_strength) > 0;
     ok = ok && fflush(f) == 0 && fsync(fd) == 0;
     if (fclose(f) != 0)
         ok = false;
@@ -155,7 +179,8 @@ unsigned rgds_menu_input(RgdsMenu *m, unsigned source, uint16_t held)
     }
     if (m->page == RGDS_CONTROLS)
         return 0;
-    unsigned rows = m->page == RGDS_MAIN ? RGDS_ROWS + m->video_options : 2;
+    unsigned rows = m->page == RGDS_MAIN ? RGDS_ROWS + m->video_options :
+        m->page == RGDS_VIDEO && m->retro_options ? 4 : 2;
     if (down & RGDS_UP)
         m->selected = (m->selected + rows - 1) % rows;
     if (down & RGDS_DOWN)
@@ -175,8 +200,14 @@ unsigned rgds_menu_input(RgdsMenu *m, unsigned source, uint16_t held)
     bool adjust = select || (down & (RGDS_LEFT|RGDS_RIGHT));
     if (m->page == RGDS_VIDEO) {
         if (!adjust) return 0;
+        const bool left=(down&RGDS_LEFT)&&!select;
         if (m->selected == 0) m->smooth_scale = !m->smooth_scale;
-        else m->integer_scale = !m->integer_scale;
+        else if (m->selected == 1) m->integer_scale = !m->integer_scale;
+        else if (m->selected == 2 && m->retro_options)
+            m->retro_mode=(m->retro_mode+(left?RGDS_FX_COUNT-1:1))%RGDS_FX_COUNT;
+        else if (m->selected == 3 && m->retro_options)
+            m->retro_strength=(m->retro_strength+(left?RGDS_FX_STRENGTHS-1:1))%RGDS_FX_STRENGTHS;
+        else return 0;
         return RGDS_CHANGED;
     }
     if (m->video_options && m->selected == RGDS_QUIT) {

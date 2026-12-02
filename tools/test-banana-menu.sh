@@ -26,7 +26,7 @@ fi
 (
     # Prepared trees from before platform extraction keep these units in
     # gfx_sdl2.c. New trees compile the same adapter with separate modules.
-    for module in rgds_sdl_menu_input rgds_gles_panels; do
+    for module in rgds_sdl_menu_input rgds_gles_panels rgds_postfx; do
         if [ -f "$c/gfx/$module.c" ]; then
             set -- "$c/gfx/$module.c" "$@"
         fi

@@ -10,9 +10,10 @@ static void panel_rect(void *ctx, int x, int y, int w, int h, unsigned rgb)
     glClear(GL_COLOR_BUFFER_BIT);
 }
 
-enum rgds_compose_result rgds_gles_compose_scaled(GLuint source,
+enum rgds_compose_result rgds_gles_compose_effect(GLuint source,
     int sw, int sh, int w, int h, bool stacked, bool ui_on_top,
-    RgdsPanelDraw draw, void *user, const char *top_hint, bool smooth, bool integer)
+    RgdsPanelDraw draw, void *user, const char *top_hint, bool smooth, bool integer,
+    RgdsGamePlane effect, void *effect_ctx)
 {
     if (sw <= 0 || sh <= 0 || w <= 0 || h <= 0)
         return RGDS_COMPOSE_SKIPPED;
@@ -42,8 +43,9 @@ enum rgds_compose_result rgds_gles_compose_scaled(GLuint source,
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, source);
-    glBlitFramebuffer(0, 0, sw, sh, x, y,
-        x + viewport_w, y + viewport_h, GL_COLOR_BUFFER_BIT, smooth ? GL_LINEAR : GL_NEAREST);
+    if (!effect || !effect(effect_ctx,x,y,viewport_w,viewport_h))
+        glBlitFramebuffer(0, 0, sw, sh, x, y,
+            x + viewport_w, y + viewport_h, GL_COLOR_BUFFER_BIT, smooth ? GL_LINEAR : GL_NEAREST);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (draw) {
         glEnable(GL_SCISSOR_TEST);
@@ -62,6 +64,14 @@ enum rgds_compose_result rgds_gles_compose_scaled(GLuint source,
     return RGDS_COMPOSE_OK;
 }
 
+
+enum rgds_compose_result rgds_gles_compose_scaled(GLuint source,
+    int sw, int sh, int w, int h, bool stacked, bool ui_on_top,
+    RgdsPanelDraw draw, void *user, const char *top_hint, bool smooth, bool integer)
+{
+    return rgds_gles_compose_effect(source,sw,sh,w,h,stacked,ui_on_top,
+        draw,user,top_hint,smooth,integer,NULL,NULL);
+}
 
 enum rgds_compose_result rgds_gles_compose_panels(GLuint source,
     int sw, int sh, int w, int h, bool stacked, bool ui_on_top,

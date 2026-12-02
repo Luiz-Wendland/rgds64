@@ -1,0 +1,68 @@
+/* Synthetic GLES3 output and state regression, no game or ROM. */
+#include <assert.h>
+#include <EGL/egl.h>
+#include <GLES3/gl3.h>
+#include <stdio.h>
+#include "rgds_postfx.h"
+static void pixel(int x,int y,unsigned char rgba[4])
+{
+    glReadPixels(x,y,1,1,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
+    assert(glGetError()==GL_NO_ERROR);
+}
+int main(void)
+{
+    EGLDisplay d=eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    assert(d!=EGL_NO_DISPLAY && eglInitialize(d,NULL,NULL));
+    assert(eglBindAPI(EGL_OPENGL_ES_API));
+    const EGLint ca[]={EGL_SURFACE_TYPE,EGL_PBUFFER_BIT,EGL_RENDERABLE_TYPE,0x40,
+        EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_NONE};
+    EGLConfig cfg; EGLint count=0;
+    assert(eglChooseConfig(d,ca,&cfg,1,&count) && count==1);
+    const EGLint pa[]={EGL_WIDTH,960,EGL_HEIGHT,720,EGL_NONE};
+    const EGLint ctxa[]={EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};
+    EGLSurface surf=eglCreatePbufferSurface(d,cfg,pa);
+    EGLContext ctx=eglCreateContext(d,cfg,EGL_NO_CONTEXT,ctxa);
+    assert(surf!=EGL_NO_SURFACE && ctx!=EGL_NO_CONTEXT && eglMakeCurrent(d,surf,surf,ctx));
+    GLuint tex,sentinel,vao,sampler;
+    glGenTextures(1,&tex); glBindTexture(GL_TEXTURE_2D,tex);
+    const unsigned char white[]={255,255,255,255};
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,white);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+    glGenTextures(1,&sentinel); glBindTexture(GL_TEXTURE_2D,sentinel);
+    glGenVertexArrays(1,&vao); glBindVertexArray(vao);
+    glGenSamplers(1,&sampler); glBindSampler(0,sampler);
+    glActiveTexture(GL_TEXTURE1);
+    glViewport(7,9,23,29);
+    glEnable(GL_SCISSOR_TEST); glScissor(1,2,3,4);
+    glEnable(GL_BLEND); glEnable(GL_DEPTH_TEST); glEnable(GL_CULL_FACE);
+    glColorMask(GL_FALSE,GL_TRUE,GL_FALSE,GL_TRUE);
+    RgdsPostfx fx={0};
+    RgdsViewport v={0,0,960,720};
+    assert(!rgds_postfx_draw(&fx,tex,v,0,2,false) && !fx.attempted);
+    unsigned char a[4],b[4],c[4];
+    for (unsigned mode=1;mode<RGDS_FX_COUNT;mode++) {
+        assert(rgds_postfx_draw(&fx,tex,v,mode,2,false));
+        assert(glGetError()==GL_NO_ERROR);
+        GLint value,vp[4]; GLboolean mask[4];
+        glGetIntegerv(GL_CURRENT_PROGRAM,&value); assert(value==0);
+        glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&value); assert((GLuint)value==vao);
+        glGetIntegerv(GL_ACTIVE_TEXTURE,&value); assert(value==GL_TEXTURE1);
+        glActiveTexture(GL_TEXTURE0);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D,&value); assert((GLuint)value==sentinel);
+        glGetIntegerv(GL_SAMPLER_BINDING,&value); assert((GLuint)value==sampler);
+        glActiveTexture(GL_TEXTURE1);
+        glGetIntegerv(GL_VIEWPORT,vp); assert(vp[0]==7&&vp[1]==9&&vp[2]==23&&vp[3]==29);
+        glGetBooleanv(GL_COLOR_WRITEMASK,mask); assert(!mask[0]&&mask[1]&&!mask[2]&&mask[3]);
+        assert(glIsEnabled(GL_SCISSOR_TEST)&&glIsEnabled(GL_BLEND)&&glIsEnabled(GL_DEPTH_TEST)&&glIsEnabled(GL_CULL_FACE));
+        pixel(301,300,a); pixel(301,301,b);
+        assert(a[0]<b[0]&&a[1]<b[1]);
+        if (mode==RGDS_FX_CRT) { pixel(300,301,c); assert(c[0]>c[1]&&b[1]>b[0]); }
+    }
+    rgds_postfx_destroy(&fx); assert(!fx.attempted&&!fx.program);
+    glDeleteTextures(1,&tex); glDeleteTextures(1,&sentinel);
+    glDeleteVertexArrays(1,&vao); glDeleteSamplers(1,&sampler);
+    assert(eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT));
+    eglDestroyContext(d,ctx); eglDestroySurface(d,surf); eglTerminate(d);
+    puts("GLES3 retro filters and state restoration passed");
+    return 0;
+}

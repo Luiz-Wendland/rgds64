@@ -22,7 +22,8 @@
     "0013-use-single-sdl-controller-owner.patch",
     "0014-claim-native-play-session.patch",
     "0015-describe-sm64-overlay-options.patch",
-    "0016-reuse-oot-overlay-layout.patch"
+    "0016-reuse-oot-overlay-layout.patch",
+    "0017-lightweight-crt-scanlines.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -68,7 +69,8 @@
         "src/pc/gfx/rgds_present_clock.c",
         "src/pc/gfx/rgds_sdl_menu_input.c",
         "src/pc/gfx/rgds_gles_panels.c",
-        "src/pc/rgds_launch_guard.c"
+        "src/pc/rgds_launch_guard.c",
+        "src/pc/gfx/rgds_postfx.c"
       ]
     },
     "audit_aarch64_runtime": true
@@ -91,7 +93,8 @@
     "30/60 switch applies without relaunch",
     "settings persist across launches",
     "left analog moves; D-pad is classic camera; right analog never moves camera",
-    "experimental SM64 and OoT refuse concurrent play before device or save initialization"
+    "experimental SM64 and OoT refuse concurrent play before device or save initialization",
+    "CRT and scanlines change live in the original OOT-style overlay without affecting the lower panel or game tick rate"
   ],
   "distribution": "source-and-patches-only",
   "stage": {
@@ -183,6 +186,18 @@
     {
       "common": "rgds_sm64_oot_adapter.inc",
       "target": "port/src/pc/gfx/rgds_sm64_oot_adapter.inc"
+    },
+    {
+      "common": "rgds_video.h",
+      "target": "port/src/pc/gfx/rgds_video.h"
+    },
+    {
+      "common": "rgds_postfx.h",
+      "target": "port/src/pc/gfx/rgds_postfx.h"
+    },
+    {
+      "common": "rgds_postfx.c",
+      "target": "port/src/pc/gfx/rgds_postfx.c"
     }
   ],
   "stage_support": [

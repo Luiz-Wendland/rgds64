@@ -25,6 +25,13 @@ enum rgds_compose_result rgds_gles_compose_scaled(GLuint source,
     int source_w, int source_h, int drawable_w, int drawable_h,
     bool stacked, bool ui_on_top, RgdsPanelDraw draw, void *user,
     const char *top_hint, bool smooth, bool integer);
+/* The callback may replace only the game-image blit. False falls back.
+ * All menu drawing and state restoration remains in this compositor. */
+typedef bool (*RgdsGamePlane)(void *ctx, int x, int y, int w, int h);
+enum rgds_compose_result rgds_gles_compose_effect(GLuint source,
+    int sw, int sh, int w, int h, bool stacked, bool ui_on_top,
+    RgdsPanelDraw draw, void *user, const char *top_hint, bool smooth,
+    bool integer, RgdsGamePlane effect, void *effect_ctx);
 #ifdef __cplusplus
 }
 #endif

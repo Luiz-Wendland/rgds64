@@ -1,0 +1,83 @@
+--- a/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
+@@ -58,4 +58,13 @@
+ #include "rgds_oot_skin.inc"
+ #include "rgds_sm64_oot_adapter.inc"
+ 
++#include "rgds_postfx.h"
++static RgdsPostfx banana_postfx;
++static bool banana_retro_plane(void *unused,int x,int y,int w,int h)
++{
++    (void)unused;
++    return rgds_postfx_draw(&banana_postfx,banana_color,(RgdsViewport){x,y,w,h},
++        banana_menu.retro_mode,banana_menu.retro_strength,banana_menu.smooth_scale);
++}
++
+ /* One SDL controller instance feeds both the menu and the gameplay mapper. */
+@@ -110,10 +119,11 @@
+     } else if (banana_menu.page == RGDS_VIDEO) {
+-        const char *rows[] = {banana_menu.smooth_scale ? "FILTER: SMOOTH" : "FILTER: SHARP",
+-            banana_menu.integer_scale ? "SCALE: INTEGER" : "SCALE: FIT 4:3"};
+-        const bool scale = banana_menu.selected == 1;
+-        rgds_menu_draw_details(fill, ctx, width, panel_h, "MARIO / VIDEO", rows,
+-            2, banana_menu.selected, "A: CHANGE  B: BACK",
+-            scale ? "INTEGER KEEPS EACH PIXEL THE SAME SIZE." :
+-                    "SHARP KEEPS PIXELS CRISP. SMOOTH BLENDS.",
+-            "INTERNAL RESOLUTION STAYS AT 320X240.");
++        const char *retro[] = {"RETRO: OFF","RETRO: SCANLINES","RETRO: CRT"};
++        const char *strength[] = {"STRENGTH: LOW","STRENGTH: MEDIUM","STRENGTH: HIGH"};
++        const char *rows[] = {banana_menu.smooth_scale ? "FILTER: SMOOTH" : "FILTER: SHARP",
++            banana_menu.integer_scale ? "SCALE: INTEGER" : "SCALE: FIT 4:3",
++            retro[banana_menu.retro_mode],strength[banana_menu.retro_strength]};
++        rgds_menu_draw_details(fill, ctx, width, panel_h, "MARIO / VIDEO", rows,
++            4, banana_menu.selected, "A: CHANGE  B: BACK",
++            "RETRO FILTER ONLY AFFECTS THE GAME IMAGE.",
++            "INTERNAL RESOLUTION STAYS AT 320X240.");
+     } else if (banana_menu.page == RGDS_CONFIRM_EXIT) {
+@@ -153,4 +163,5 @@
+     rgds_sdl_menu_input_close(&menu_input);
+     if (banana_context) {
+         overlay_release_gl();
++        rgds_postfx_destroy(&banana_postfx);
+         glDeleteFramebuffers(1, &banana_fbo);
+@@ -196,8 +207,9 @@
+     const bool menu_open = banana_menu.page != RGDS_CLOSED;
+     const bool rich = overlay_enabled && !overlay_failed && menu_open;
+-    const enum rgds_compose_result composed = rgds_gles_compose_scaled(
+-        banana_fbo, SM64_W, SM64_H, w, h, banana_stack, menu_on_top,
+-        !rich && (menu_open || banana_menu.hud) ? banana_draw_menu : NULL, NULL,
+-        menu_open ? "PORT MENU   F + START TO CLOSE" : NULL,
+-        banana_menu.smooth_scale, banana_menu.integer_scale);
++    const enum rgds_compose_result composed = rgds_gles_compose_effect(
++        banana_fbo, SM64_W, SM64_H, w, h, banana_stack, menu_on_top,
++        !rich && (menu_open || banana_menu.hud) ? banana_draw_menu : NULL, NULL,
++        menu_open ? "PORT MENU   F + START TO CLOSE" : NULL,
++        banana_menu.smooth_scale, banana_menu.integer_scale,
++        banana_menu.retro_mode ? banana_retro_plane : NULL,NULL);
+     if (composed == RGDS_COMPOSE_BAD_STACK)
+@@ -422,2 +434,3 @@
+     rgds_menu_enable_video(&banana_menu);
++    rgds_menu_enable_retro(&banana_menu);
+     const char *menu_skin = SDL_getenv("RGDS_SM64_OVERLAY");
+@@ -519,11 +533,13 @@
+-        gfx_sdl_poll_events();
+-        banana_poll_pad();
+-        if (banana_menu.page != RGDS_CLOSED) {
+-            if (overlay_enabled && !overlay_failed) overlay_repeat();
+-            if (page != banana_menu.page || selected != banana_menu.selected ||
+-                fps != banana_menu.fps || hud != banana_menu.hud ||
+-                smooth != banana_menu.smooth_scale || integer != banana_menu.integer_scale ||
+-                (overlay_enabled && !overlay_failed && rgds_oot_skin_dirty(&overlay, overlay_now())))
++        const unsigned retro_mode=banana_menu.retro_mode, retro_strength=banana_menu.retro_strength;
++        gfx_sdl_poll_events();
++        banana_poll_pad();
++        if (banana_menu.page != RGDS_CLOSED) {
++            if (overlay_enabled && !overlay_failed) overlay_repeat();
++            if (page != banana_menu.page || selected != banana_menu.selected ||
++                fps != banana_menu.fps || hud != banana_menu.hud ||
++                smooth != banana_menu.smooth_scale || integer != banana_menu.integer_scale ||
++                retro_mode != banana_menu.retro_mode || retro_strength != banana_menu.retro_strength ||
++                (overlay_enabled && !overlay_failed && rgds_oot_skin_dirty(&overlay, overlay_now())))
+                 banana_present(0, 0, false);
+             SDL_Delay(12);
+             continue;

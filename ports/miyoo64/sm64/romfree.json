@@ -39,7 +39,8 @@
       "src/pc/gfx/rgds_present_clock.c",
       "src/pc/gfx/rgds_sdl_menu_input.c",
       "src/pc/gfx/rgds_gles_panels.c",
-      "src/pc/rgds_launch_guard.c"
+      "src/pc/rgds_launch_guard.c",
+      "src/pc/gfx/rgds_postfx.c"
     ]
   }
 }

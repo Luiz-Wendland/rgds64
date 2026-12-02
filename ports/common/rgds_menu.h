@@ -2,6 +2,7 @@
 #define RGDS_MENU_H
 #include <stdbool.h>
 #include <stdint.h>
+#include "rgds_video.h"
 
 enum rgds_menu_button {
     RGDS_F=1u<<0, RGDS_START=1u<<1, RGDS_UP=1u<<2, RGDS_DOWN=1u<<3,
@@ -16,7 +17,8 @@ typedef struct {
     unsigned fps, preferred_fps, normal_fps, smooth_fps;
     unsigned fps_count, fps_modes[3];
     bool hud, video_options, smooth_scale, integer_scale;
-    bool external_navigation, light_menu;
+    bool external_navigation, light_menu, retro_options;
+    unsigned retro_mode, retro_strength;
     enum rgds_menu_page page;
     unsigned selected;
     uint16_t held[RGDS_MENU_SOURCES], release[RGDS_MENU_SOURCES];
@@ -31,6 +33,8 @@ bool rgds_menu_init_modes(RgdsMenu *m,const char *path,const unsigned *modes,
                          unsigned count,unsigned default_fps,unsigned override_fps);
 /* Opt in only when the port applies both compositor options. */
 void rgds_menu_enable_video(RgdsMenu *m);
+/* Enable only in ports implementing the actual retro postprocess. */
+void rgds_menu_enable_retro(RgdsMenu *m);
 bool rgds_menu_store(const RgdsMenu *m);
 /* Feed complete snapshots for each source, including on loss of focus/disconnect.
  * An F+START chord is recognized within one source only. */
