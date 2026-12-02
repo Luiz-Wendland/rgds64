@@ -423,3 +423,69 @@ its exact option, revision, workload, outcome and reason; keep the control.
 
 This ledger is the single coordination reference. Update it on new
 evidence; do not fork separate contradictory roadmaps into each game.
+
+## 8. Consolidation checkpoint and development pause — 2026-12-02
+
+This section supersedes older branch-tip and dependency-pin snapshots above;
+historical evidence remains tied to the old revisions. Do not begin new
+architecture work until the owner explicitly resumes development.
+
+### Completed small consolidations
+
+- **MK64** [9b19474](https://github.com/Luiz-Wendland/rgds64/commit/9b194747b851e06186103513bc0ac13f7d13beee)
+  on fix/mk64-stability-baseline: both GLES fixtures now use the same
+  panel_sources list, including rgds_menu_draw.c, resolving the source-level
+  omission behind the undefined rgds_menu_hud reference. No game/runtime
+  code changed. Verified the exact published diff and both link commands.
+  Dedicated CI must still confirm the corrected link and all fixtures;
+  do not mark MK64 stable on the basis of this commit.
+- **Dobra** [8dc8194](https://github.com/Luiz-Wendland/dobra-rgds/commit/8dc8194643809ca30d0c62781a1e51421e5b89cc)
+  on main: consolidated the standalone smoke packer, its build-ID linker
+  option and validation instructions from experimental/smoke-package.
+  The packer blob is byte-identical to that branch (c128e168); the newer
+  benchmark and touch profile are preserved. No runtime API change.
+  The smoke-package branch is now a frozen reference, not a second lane.
+  [New CI](https://github.com/Luiz-Wendland/dobra-rgds/actions/runs/46941408813)
+  was queued when checked. The actual ARM64 ZIP and physical behavior
+  were not independently revalidated here.
+
+### What must be shared, what must not be forced
+
+| Component | Policy at pause |
+| --- | --- |
+| Panel/backlight script | One canonical source: ports/common/rgds-panels.sh at Foundation 463129a (identical blob across the four audited lines). Keep exact copies pinned until consumers share the source tree; do not invent new firmware handoff code. |
+| Geometry/touch | Dobra is authoritative for the tested stack profile and touch mapping. Keep existing single-panel fallback and backend compatibility wrappers. |
+| Composition | Dobra callback contract is the shared destination; retain per-renderer FBO/texture handling, filters, postfx and existing display owner. Do not merge generic GL state into Next's tracked GL state. |
+| Renderer | Foundation is the single active RGDS64 renderer line. Do not merge the older renderer copies from SM64/MK64 branches into it. Their own game backends remain valid. |
+| Menu/audio/controller | Unify reusable semantics and interfaces only after consumer tests. Identical files can share a canonical source; divergent menu state, PCM ABI and title-specific actions must not be replaced wholesale. |
+| Clock | Preserve rational cadence and game-specific policies; no forced second pacer or global fixed timestep. Foundation/MK64 clock is identical; SM64 has extra lateness handling. |
+| Metrics and build receipts | One naming/provenance contract from this ledger; keep workload-specific tools. Use immutable full SHAs and distinct swap/tick/GPU metrics. |
+| Game UI, assets, saves, interpolation, renderer-specific correctness | Remain per-title; no global renderer, HUD, game tick, raw save format or asset conversion requirement. |
+
+### Handoff pins observed
+
+| Lane | Exact revision at checkpoint | Validation |
+| --- | --- | --- |
+| Foundation | 463129a1b266c86e5459f9020904fc158ef35ff2 | CI green; physical Resident reference is older 529302f. |
+| OoT renderer integration | 8eed5235708ad9a896629ae24e6de92d8b836aae | [CI 46940364689](https://github.com/Luiz-Wendland/rgds64/actions/runs/46940364689) in progress when observed. |
+| OoT native game | 88c139bf7cfbee853e1cafdd4696d2b333838672 | [CI 46940820308](https://github.com/Luiz-Wendland/oot-rgds-test/actions/runs/46940820308) in progress when observed. |
+| OoT's pinned Dobra dependency | af65b43132775855fc19c828029c46892c656e38 | Previous Dobra CI green. The new standalone packaging change does not require re-pinning or rebuilding OoT. |
+| Dobra main | 8dc8194643809ca30d0c62781a1e51421e5b89cc | New CI queued at observation; previous main and smoke-package CI green. |
+| SM64 | 12d499020b785501f16d77f340badd93f382dc2b | CI green; matched hardware A/B still pending. |
+| MK64 | 9b194747b851e06186103513bc0ac13f7d13beee | Fixture source/link dependency corrected; dedicated CI unconfirmed at checkpoint. |
+
+The updated OoT pair already pins Dobra af65b43 and adds an interactive
+lower menu and FI startup/cadence corrections. These are candidates,
+not verified physical touch or stable 60 FPS. Preserve the independent
+Dobra/FI switches and rebuild game and renderer together for the additive
+touch ABI. The previous pair 01ffc3c/e478c2b remains a green ROM-free
+control. Do not overwrite or re-pin this concurrent work during the pause.
+
+### Resume conditions
+
+Resume only with an explicit new task and a concrete unresolved gate.
+No branch deletion, bulk merge, new repository, new renderer, extra
+performance profile, mass rebuild or automatic hardware test is required
+for this checkpoint. Existing jobs may complete normally. Preserve the
+known-good packages, logs and controls. Record fresh evidence before
+changing any of the decisions above.
