@@ -24,7 +24,11 @@ typedef struct {
     uint32_t tasks,presents,depth_queries,color_syncs;
     uint64_t vi_notifications,vi_coalesced,vi_unchanged,last_generation;
     uint32_t last_address;
-    int last_valid,profile;
+    uint32_t pending_addr,pending_seq,pending_task,retry_task;
+    uint64_t vi_deferred,vi_newer;
+    int last_valid,profile,pending,trace;
+    struct {uint64_t ns,generation,ready_task;uint32_t seq,requested_task,tasks,addr,presents;const char *kind;} history[256];
+    unsigned history_next,history_count,trace_lines;
     rg64_timing task_time,decode_time,flush_time,present_time,swap_time,depth_time,sync_time;
 } Worker;
 static void log_sdl(void *user,int category,SDL_LogPriority priority,const char *message){
@@ -82,12 +86,41 @@ static void cleanup(Worker *w){
     if(w->logging)SDL_LogSetOutputFunction(w->old_log,w->old_log_data);
     SDL_Quit();
 }
+static void trace_event(Worker *w,const char *kind,uint32_t addr,uint64_t generation,uint64_t ready_task){
+    unsigned i=w->history_next++&255u;
+    if(w->history_count<256)w->history_count++;
+    w->history[i].ns=rg64_now_ns();w->history[i].kind=kind;
+    w->history[i].seq=w->pending_seq;w->history[i].requested_task=w->pending_task;
+    w->history[i].tasks=w->tasks;w->history[i].addr=addr;w->history[i].generation=generation;
+    w->history[i].ready_task=ready_task;w->history[i].presents=w->presents;
+    if(w->trace&&w->trace_lines++<4096)
+        fprintf(stderr,"[zc-vi] ns=%llu event=%s vi_seq=%u requested_task=%u tasks=%u addr=%08x gen=%llu ready_task=%llu presents=%u\n",
+            (unsigned long long)w->history[i].ns,kind,w->pending_seq,w->pending_task,w->tasks,addr,
+            (unsigned long long)generation,(unsigned long long)ready_task,w->presents);
+}
+static void trace_history(Worker *w){
+    unsigned start=w->history_next-w->history_count;
+    for(unsigned j=0;j<w->history_count;j++){
+        unsigned i=(start+j)&255u;
+        fprintf(stderr,"[zc-history] ns=%llu event=%s vi_seq=%u requested_task=%u tasks=%u addr=%08x gen=%llu ready_task=%llu presents=%u\n",
+            (unsigned long long)w->history[i].ns,w->history[i].kind,w->history[i].seq,
+            w->history[i].requested_task,w->history[i].tasks,w->history[i].addr,
+            (unsigned long long)w->history[i].generation,(unsigned long long)w->history[i].ready_task,w->history[i].presents);
+    }
+}
+/* 1=presented/unchanged, 2=not yet rendered (mailbox only), 0=fatal. */
 static int present(Worker *w,uint32_t address,int mailbox){
-    uint64_t started=w->profile?rg64_now_ns():0,generation=0;
+    uint64_t started=w->profile?rg64_now_ns():0,generation=0,ready_task=0;
     uint32_t id=0;
-    if(address&&!oot_gpu_live_color_generation(address,&id,&generation))return 0;
+    if(address){
+        if(mailbox){
+            if(!oot_gpu_live_completed_color(address,&id,&generation,&ready_task)){
+                w->vi_deferred++;trace_event(w,"defer",address,0,0);return 2;
+            }
+        }else if(!oot_gpu_live_color_generation(address,&id,&generation))return 0;
+    }
     if(mailbox&&w->last_valid&&w->last_address==address&&w->last_generation==generation){
-        w->vi_unchanged++;return 1;
+        w->vi_unchanged++;trace_event(w,"unchanged",address,generation,ready_task);return 1;
     }
     if(w->window&&!rg64_refresh_drawable(w->r,&w->width,&w->height))return 0;
     int rw=w->region_w>0?w->region_w:w->width,rh=w->region_h>0?w->region_h:w->height;
@@ -112,6 +145,8 @@ static int present(Worker *w,uint32_t address,int mailbox){
         if(!rg64_refresh_drawable(w->r,&w->width,&w->height))return 0;
     }
     w->presents++;w->last_valid=1;w->last_address=address;w->last_generation=generation;
+    if(mailbox&&ready_task>w->pending_task)w->vi_newer++;
+    trace_event(w,mailbox?"swap":"explicit",address,generation,ready_task);
     if(w->profile)rg64_timing_add(&w->present_time,started);
     return 1;
 }
@@ -137,15 +172,28 @@ static int send_reply(int sock,Worker *w,rg64_zc_reply *r){
 }
 static int vi_pending(Worker *w,rg64_zc_control *c,uint32_t *seen){
     uint32_t seq=__atomic_load_n(&c->vi_seq,__ATOMIC_SEQ_CST);
-    if(seq==*seen||(seq&1))return 1;
-    uint32_t addr=__atomic_load_n(&c->vi_addr,__ATOMIC_SEQ_CST);
-    if(__atomic_load_n(&c->vi_seq,__ATOMIC_SEQ_CST)!=seq)return 1;
-    if(addr&&!valid(addr,RG64_ZC_COLOR_BYTES,c->end))return 0;
-    uint32_t delta=(seq-*seen)/2u;
-    w->vi_notifications+=delta;
-    if(delta>1)w->vi_coalesced+=delta-1u;
-    if(!present(w,addr,1))return 0;
-    *seen=seq;return 1;
+    if(seq!=*seen&&!(seq&1)){
+        uint32_t addr=__atomic_load_n(&c->vi_addr,__ATOMIC_SEQ_CST);
+        uint32_t task=__atomic_load_n(&c->vi_task,__ATOMIC_SEQ_CST);
+        if(__atomic_load_n(&c->vi_seq,__ATOMIC_SEQ_CST)!=seq)return 1;
+        if(addr&&!valid(addr,RG64_ZC_COLOR_BYTES,c->end))return 0;
+        uint32_t delta=(seq-*seen)/2u;
+        w->vi_notifications+=delta;
+        if(delta>1)w->vi_coalesced+=delta-1u;
+        if(w->pending)w->vi_coalesced++;
+        w->pending=1;w->pending_addr=addr;w->pending_seq=seq;w->pending_task=task;
+        w->retry_task=UINT32_MAX;*seen=seq;
+        trace_event(w,"request",addr,0,0);
+    }
+    /* No spin or RAM upload for a not-yet-rendered target. Retry at most
+       once per completed task, or when a new mailbox request replaces it. */
+    if(w->pending&&w->retry_task!=w->tasks){
+        w->retry_task=w->tasks;
+        int rc=present(w,w->pending_addr,1);
+        if(!rc)return 0;
+        if(rc==1)w->pending=0;
+    }
+    return 1;
 }
 int main(int argc,char **argv){
     if(argc!=5||strcmp(argv[1],"--serve")||(strcmp(argv[4],"--window")&&strcmp(argv[4],"--headless"))){
@@ -167,6 +215,7 @@ int main(int argc,char **argv){
     if(c==MAP_FAILED){munmap(ram,RG64_ZC_SPAN);return 1;}
     Worker w={0};int ok=0,ready=0;
     w.profile=getenv("RG64_ZC_PROFILE")&&strcmp(getenv("RG64_ZC_PROFILE"),"0");
+    w.trace=getenv("RG64_ZC_TRACE")&&strcmp(getenv("RG64_ZC_TRACE"),"0");
     if(c->magic!=RG64_ZC_MAGIC||c->version!=RG64_ZC_VERSION||!c->shared_bytes||
        c->shared_bytes>RG64_ZC_SPAN||c->end<RG64_ZC_BASE+c->shared_bytes||
        c->end>RG64_ZC_BASE+RG64_ZC_SPAN)goto done;
@@ -207,7 +256,7 @@ int main(int argc,char **argv){
                     uint64_t flush=w.profile?rg64_now_ns():0;
                     success=!rc&&!gx.nBad&&oot_gpu_live_end_task();
                     if(w.profile){rg64_timing_add(&w.flush_time,flush);rg64_timing_add(&w.task_time,started);}
-                    if(success)w.tasks++;
+                    if(success){w.tasks++;trace_event(&w,"task-complete",(uint32_t)(uintptr_t)gx.cimgRaw,0,0);}
                 }
                 break;
             case RG64_ZC_SYNC_COLOR:
@@ -218,7 +267,8 @@ int main(int argc,char **argv){
                 }
                 break;
             case RG64_ZC_INVALIDATE:
-                success=valid(q.address,q.bytes,c->end)&&oot_gpu_live_invalidate(q.address,q.bytes);break;
+                success=valid(q.address,q.bytes,c->end)&&oot_gpu_live_invalidate(q.address,q.bytes);
+                if(success)trace_event(&w,"invalidate",q.address,0,0);break;
             case RG64_ZC_DEPTH:
                 if(q.x<320&&q.y<240&&valid(q.address,RG64_ZC_COLOR_BYTES,c->end)){
                     success=oot_gpu_live_depth(q.address,(int)q.x,(int)q.y,&r.value);
@@ -246,7 +296,11 @@ done:
             w.tasks,w.presents,(unsigned long long)stats.readbacks,w.color_syncs,w.depth_queries);
     }
     if(ready){
-        uint64_t bg[4];oot_gpu_background_stats(bg);
+        uint64_t bg[4],preview[2];oot_gpu_background_stats(bg);oot_gpu_preview_stats(preview);
+        fprintf(stderr,"[zc-preview] draws=%llu exports=%llu vi_deferred_attempts=%llu vi_newer_than_request=%llu\n",
+            (unsigned long long)preview[0],(unsigned long long)preview[1],
+            (unsigned long long)w.vi_deferred,(unsigned long long)w.vi_newer);
+        if(!ok||w.trace)trace_history(&w);
         fprintf(stderr,"[zc-resident] vi_notifications=%llu vi_coalesced=%llu vi_unchanged=%llu actual_swap_or_headless_present=%u bg_draws=%llu bg_uploads=%llu bg_cache_hits=%llu bg_resident=%llu depth_cache_hits=%llu\n",
             (unsigned long long)w.vi_notifications,(unsigned long long)w.vi_coalesced,
             (unsigned long long)w.vi_unchanged,w.presents,(unsigned long long)bg[0],

@@ -105,6 +105,22 @@ int main(int argc,char **argv){
     CHECK(rg64_zc_present(z,dst)&&rg64_zc_sync_color(z,dst,RG64_ZC_COLOR_BYTES));
     CHECK(!memcmp((void*)(uintptr_t)dst,fb,RG64_ZC_COLOR_BYTES));
     CHECK(rg64_zc_stats(z,&r,&copied)&&r.readbacks==5);
+    /* Request a not-yet-rendered VI address. It must not be lazily
+       initialized from guest RAM or presented before the next task. */
+    const uint32_t future=base+0x150000;
+    uint32_t prior_presents=r.presents;
+    rg64_zc_vi(z,future);
+    for(int i=0;i<10;i++){nanosleep(&delay,NULL);CHECK(rg64_zc_stats(z,&r,&copied));}
+    CHECK(r.presents==prior_presents&&r.readbacks==5);
+    memcpy(dl,first,sizeof first);dl[1]=future;
+    CHECK(rg64_zc_task(z,base,&r)&&r.tasks==7);
+    seen=0;
+    for(int i=0;i<200;i++){
+        CHECK(rg64_zc_stats(z,&r,&copied));
+        if(r.presents==prior_presents+1){seen=1;break;}
+        nanosleep(&delay,NULL);
+    }
+    CHECK(seen&&r.readbacks==5);
     printf("zero-copy passed: tasks=%u presents=%u shared_ram_copy=0 normal_present_readbacks=0 exceptional_readbacks=%u static_copied=%llu\n",
         r.tasks,r.presents,r.readbacks,(unsigned long long)copied);
     rc=0;

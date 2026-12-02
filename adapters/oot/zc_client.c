@@ -27,7 +27,7 @@ struct rg64_zc {
     int sock;pid_t child;pthread_mutex_t lock;
     uint8_t *mirror,*baseline;
     rg64_zc_control *control;
-    uint32_t shared,end,sequence;
+    uint32_t shared,end,sequence,completed_tasks;
     uint64_t static_copied,static_scanned,static_shared;
     int profile;
     rg64_timing refresh_time,task_time,request_time;
@@ -242,6 +242,7 @@ int rg64_zc_task(rg64_zc *z,uint32_t dl,rg64_zc_reply *r){
     uint64_t started=z->profile?rg64_now_ns():0;
     pthread_mutex_lock(&z->lock);if(!rg64_zc_failed(z))refresh_static(z);
     int ok=request(z,RG64_ZC_TASK,dl,0,0,0,r)&&r->count==0;
+    if(ok)__atomic_store_n(&z->completed_tasks,r->tasks,__ATOMIC_RELEASE);
     if(z->profile)rg64_timing_add(&z->task_time,started);
     if(!ok)fail(z,"task failed");pthread_mutex_unlock(&z->lock);return ok;
 }
@@ -291,6 +292,7 @@ void rg64_zc_vi(rg64_zc *z,uint32_t addr){
        address store prevents the consumer from accepting a torn update. */
     __atomic_add_fetch(&z->control->vi_seq,1,__ATOMIC_SEQ_CST);
     __atomic_store_n(&z->control->vi_addr,addr,__ATOMIC_SEQ_CST);
+    __atomic_store_n(&z->control->vi_task,__atomic_load_n(&z->completed_tasks,__ATOMIC_ACQUIRE),__ATOMIC_SEQ_CST);
     __atomic_add_fetch(&z->control->vi_seq,1,__ATOMIC_SEQ_CST);
 }
 int rg64_zc_present(rg64_zc *z,uint32_t addr){

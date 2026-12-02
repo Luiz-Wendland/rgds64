@@ -4,7 +4,7 @@
 /* Trusted, little-endian, local parent/child only. No native pointers or
  * shared pthread layouts. One 4 KiB control page after the guest range. */
 #define RG64_ZC_MAGIC UINT32_C(0x5a433031)
-#define RG64_ZC_VERSION 1u
+#define RG64_ZC_VERSION 2u
 #define RG64_ZC_BASE UINT32_C(0x80000000)
 #define RG64_ZC_SPAN (16u*1024u*1024u)
 #define RG64_ZC_CONTROL_BYTES 4096u
@@ -20,7 +20,7 @@ enum { RG64_ZC_OK=0,RG64_ZC_BAD_REQUEST,RG64_ZC_RENDER_FAILED };
  * VI is a latest-value mailbox: one game VI writer, one renderer reader.
  * Odd vi_seq means the writer is changing vi_addr. */
 typedef struct {
-    uint32_t magic,version,shared_bytes,end,vi_seq,vi_addr,stop,failed;
+    uint32_t magic,version,shared_bytes,end,vi_seq,vi_addr,stop,failed,vi_task;
 } rg64_zc_control;
 typedef struct {
     uint32_t magic,version,sequence,op,address,bytes,x,y;
@@ -30,7 +30,7 @@ typedef struct {
     uint32_t tasks,presents,readbacks,depth_queries,color_syncs,draws;
     uint32_t colors[RG64_ZC_MAX_COLORS];
 } rg64_zc_reply;
-_Static_assert(sizeof(rg64_zc_control)==32,"zero-copy control ABI");
+_Static_assert(sizeof(rg64_zc_control)==36,"zero-copy control ABI");
 _Static_assert(sizeof(rg64_zc_request)==32,"zero-copy request ABI");
 _Static_assert(sizeof(rg64_zc_reply)==120,"zero-copy reply ABI");
 _Static_assert(__atomic_always_lock_free(4,0),"requires lock-free 32-bit atomics");

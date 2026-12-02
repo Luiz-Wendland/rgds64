@@ -19,7 +19,7 @@ typedef struct {
     uint32_t geom,omH,omL,comb0,comb1;
     unsigned kind,depth_test,depth_write,blend,count;
 } ModeCount;
-typedef struct { uintptr_t addr; uint32_t id; int initialized,dirty; uint64_t generation,export_epoch,export_generation; } Img;
+typedef struct { uintptr_t addr; uint32_t id; int initialized,dirty; uint64_t generation,export_epoch,export_generation,ready_generation,ready_task; } Img;
 typedef struct { uint64_t key,age; int w,h; uint32_t id; } Tex;
 /* Backgrounds are much larger than TMEM textures. Keep a small independent
  * cache with exact source-byte equality, including the effective TLUT. */
@@ -45,6 +45,7 @@ static struct {
     unsigned nc,nd;
     uint32_t bound_c,bound_d;
     int bound_w,bound_h;
+    unsigned trace_binds;
     struct {uint32_t color_addr,depth_addr,color,depth,scratch;int phase,color_clear,depth_clear,valid;uint64_t draws,exports;} preview;
     int sc[4],failed,live,approx_blend,approx_depth,approx_fog,approx_alpha;
     uint64_t triangles,rectangles,uploads,bg_draws,bg_uploads,bg_hits,bg_resident,generation;
@@ -134,6 +135,11 @@ static int bind(uint32_t color,uint32_t depth){
         a.bound_w=(color&&(color==a.preview.color||color==a.preview.scratch))?PW:W;
         a.bound_h=(color&&(color==a.preview.color||color==a.preview.scratch))?PH:H;
         a.sc[0]=-1;
+        if(a.live&&getenv("RG64_ZC_TRACE")&&a.trace_binds<2048){
+            fprintf(stderr,"[zc-bind] ms=%.3f task=%llu color_id=%u depth_id=%u size=%dx%d\n",
+                oot_gpu_now_ms(),(unsigned long long)a.live_epoch,color,depth,a.bound_w,a.bound_h);
+            a.trace_binds++;
+        }
     }
     return 1;
 }
@@ -204,7 +210,7 @@ static void mark_depth_write(void){
     if(a.live)for(unsigned i=0;i<a.nd;++i)if(a.depth[i].id==a.bound_d){
         Img *d=&a.depth[i];d->generation=++a.generation;
         for(unsigned j=0;j<a.nc;j++)if(a.color[j].addr==d->addr){
-            a.color[j].initialized=0;a.color[j].dirty=0;
+            a.color[j].initialized=0;a.color[j].dirty=0;a.color[j].ready_generation=0;
             a.color[j].generation=++a.generation;
         }
     }
@@ -714,8 +720,22 @@ int oot_gpu_live_begin_task(void){
     return 1;
 }
 int oot_gpu_live_end_task(void){
-    return a.live&&!a.failed&&(!a.copy_pending||fail("incomplete resident copy command"))&&
-        (!a.preview.phase||fail("incomplete preview command sequence"))&&rg64_flush(a.r);
+    if(!a.live||a.failed||a.copy_pending||a.preview.phase){
+        if(a.copy_pending)fail("incomplete resident copy command");
+        if(a.preview.phase)fail("incomplete preview command sequence");
+        return 0;
+    }
+    if(!rg64_flush(a.r))return fail("complete live task");
+    /* Publication occurs only after all commands of a successful task are
+       submitted. Same GL context orders the later presentation draw. This
+       is not a CPU wait for GPU completion or a scanout fence. */
+    for(unsigned i=0;i<a.nc;i++){
+        Img *im=&a.color[i];
+        if(im->initialized&&im->dirty&&im->ready_generation!=im->generation){
+            im->ready_generation=im->generation;im->ready_task=a.live_epoch;
+        }
+    }
+    return 1;
 }
 /* A narrow opt-in guest command for full-screen color-to-color copies.
  * Both addresses are encoded in consecutive G_NOOP words, not a native
@@ -841,7 +861,7 @@ int oot_gpu_live_invalidate(uint32_t address,uint32_t bytes){
     /* Caller synchronized a partial CPU write first, or overwrites the
        entire range. The next access uploads fresh CPU-owned color. */
     for(unsigned i=0;i<a.nc;++i)if(range_overlap(address,bytes,a.color[i].addr,W*H*2u)){
-        a.color[i].initialized=0;a.color[i].dirty=0;
+        a.color[i].initialized=0;a.color[i].dirty=0;a.color[i].ready_generation=0;
     }
     for(unsigned i=0;i<a.nd;++i)if(range_overlap(address,bytes,a.depth[i].addr,W*H*2u))
         {a.depth[i].initialized=0;a.depth[i].generation=++a.generation;}
@@ -868,6 +888,16 @@ int oot_gpu_live_color_generation(uint32_t address,uint32_t *id,uint64_t *genera
     if(!generation||!oot_gpu_live_color(address,id))return 0;
     for(unsigned i=0;i<a.nc;i++)if(a.color[i].id==*id){*generation=a.color[i].generation;return 1;}
     return 0;
+}
+int oot_gpu_live_completed_color(uint32_t address,uint32_t *id,uint64_t *generation,uint64_t *task){
+    if(!a.live||a.failed||!id||!generation||!task)return 0;
+    for(unsigned i=0;i<a.nc;i++){
+        Img *im=&a.color[i];
+        if(im->addr==address&&im->initialized&&im->ready_generation&&im->ready_generation==im->generation){
+            *id=im->id;*generation=im->generation;*task=im->ready_task;return 1;
+        }
+    }
+    return 0; /* Unknown, invalidated or not drawn: never upload stale RAM for VI. */
 }
 uint64_t oot_gpu_depth_cache_hits(void){return a.depth_cache_hits;}
 int oot_gpu_live_default_target(void){
