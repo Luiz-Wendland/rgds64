@@ -54,6 +54,17 @@ an existing installation. The launcher keeps config and saves in its own
 movement into a level, audio, and clean exit using Escape or controller
 Back (when mapped). No device install has been performed.
 
+## Verified on December 2, 2026
+
+The recipe prepared a fresh tree from the pinned Miyoo64 commit. The six
+platform/frontend C units compiled into AArch64 objects with the pinned
+Bootlin compiler, SDL 2.32.10 and Mesa headers. A separate link probe
+containing the actual SDL/GBM platform translation unit linked against
+BananaOS 0.5.3.6's SDL2 and GLES libraries with no embedded library
+search path. The probe was not executed. This verifies the front-end
+compile and platform symbol link, not the complete game. The full build
+still gates on the user's local USA ROM, with no shared binary to stage.
+
 ## Recipe for another game
 
 Add `ports/miyoo64/<game>/port.json` and recipe-local patches. Pin the exact
