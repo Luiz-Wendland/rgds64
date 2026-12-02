@@ -10,7 +10,8 @@
     "0001-bananaos-gles.patch",
     "0002-sdl-gbm-platform.patch",
     "0003-bananaos-pcm.patch",
-    "0004-native-toolchain-fixes.patch"
+    "0004-native-toolchain-fixes.patch",
+    "0005-bananaos-frame-diagnostics.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -48,7 +49,8 @@
         "src/pc/pc_main.c",
         "src/pc/audio/audio_sdl.c",
         "src/pc/gfx/gfx_pc.c",
-        "src/pc/audio/rgds_pcm.c"
+        "src/pc/audio/rgds_pcm.c",
+        "src/pc/gfx/rgds_perf.c"
       ]
     }
   },
@@ -78,6 +80,14 @@
     {
       "common": "rgds_pcm.h",
       "target": "port/src/pc/audio/rgds_pcm.h"
+    },
+    {
+      "common": "rgds_perf.c",
+      "target": "port/src/pc/gfx/rgds_perf.c"
+    },
+    {
+      "common": "rgds_perf.h",
+      "target": "port/src/pc/gfx/rgds_perf.h"
     }
   ]
 }
