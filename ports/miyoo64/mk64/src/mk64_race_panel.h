@@ -16,6 +16,12 @@ enum {
     MK64_HUD_PORTRAITS = 9,
 };
 
+enum Mk64HudLayout { MK64_LAYOUT_LEGACY, MK64_LAYOUT_CLEAN, MK64_LAYOUT_MK7,
+    MK64_LAYOUT_MKDS, MK64_LAYOUT_MKDS2, MK64_LAYOUT_CLASSIC };
+enum Mk64HudMove { MK64_HUD_MOVE_MAP=1, MK64_HUD_MOVE_STANDINGS=2,
+    MK64_HUD_MOVE_TIME=4, MK64_HUD_MOVE_LAP=8, MK64_HUD_MOVE_ITEM=16,
+    MK64_HUD_MOVE_PLACE=32, MK64_HUD_REPOS_PLACE=64, MK64_HUD_REPOS_LAP=128 };
+
 enum Mk64HudMode { MK64_HUD_GP, MK64_HUD_TIME_TRIAL, MK64_HUD_VERSUS, MK64_HUD_BATTLE };
 enum Mk64HudRacerKind { MK64_HUD_CPU, MK64_HUD_HUMAN, MK64_HUD_GHOST };
 
@@ -32,6 +38,7 @@ typedef struct {
 typedef struct {
     bool active, mirrored, time_valid, finished;
     enum Mk64HudMode mode;
+    bool allow_moves, timer_movable;
     const uint8_t *outline_i4;
     size_t outline_size;
     int width, height;  /* I4, tightly packed, high nibble first */
@@ -63,7 +70,9 @@ typedef struct {
     /* Owned decoded CI8 art; validity is per snapshot, never a donor pointer. */
     uint16_t portrait_mask;
     uint32_t portraits[MK64_HUD_PORTRAITS][MK64_HUD_PORTRAIT_PIXELS];
-    bool header_valid, item_valid;
+    bool allow_moves, timer_movable;
+    bool header_valid, item_valid, place_valid;
+    uint32_t place_art[80*40];
     uint32_t lap_art[32*8], lap_count_art[32*16], time_art[32*16];
     uint32_t digits_art[104*16], item_art[40*32];
 } Mk64RaceHud;
@@ -89,6 +98,8 @@ bool mk64_hud_set_portrait(Mk64RaceHud *, unsigned id, const uint8_t *indices,
 /* Opt-in, stock-art split HUD. False leaves destination untouched; caller
  * can fall back to the established dashboard. No game simulation changes. */
 bool mk64_hud_draw_native(const Mk64RaceHud *, uint32_t *pixels, size_t stride, size_t capacity);
+bool mk64_hud_draw_layout(const Mk64RaceHud *, enum Mk64HudLayout, uint32_t *, size_t stride, size_t capacity);
+unsigned mk64_hud_layout_moves(const Mk64RaceHud *, enum Mk64HudLayout);
 
 /* Adapter built only against the pinned Miyoo64 donor with its ARM64 pointer fix. */
 bool mk64_hud_read_donor(Mk64RaceHud *out);

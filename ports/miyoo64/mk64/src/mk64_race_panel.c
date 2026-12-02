@@ -17,10 +17,13 @@ bool mk64_hud_capture(Mk64RaceHud *out, const Mk64HudInput *in)
     out->map_width = out->map_height = 0;
     out->racer_count = 0;
     out->portrait_mask = 0;
-    out->header_valid = out->item_valid = false;
+    out->header_valid = out->item_valid = out->place_valid = false;
+    out->allow_moves = out->timer_movable = false;
     if (!in || !in->active || in->mode < MK64_HUD_GP || in->mode > MK64_HUD_BATTLE)
         return false;
     out->active = true;
+    out->allow_moves = in->allow_moves;
+    out->timer_movable = in->timer_movable;
     out->mode = in->mode;
     out->mirrored = in->mirrored;
     out->time_valid = in->time_valid && in->mode != MK64_HUD_BATTLE;
@@ -329,7 +332,17 @@ static void sprite(Surface s,const uint32_t *art,int sw,int sh,int sx,int sy,
         rw>sw-sx || rh>sh-sy || w<=0 || h<=0) return;
     for (int j=0;j<h;++j) for (int i=0;i<w;++i) {
         const uint32_t p=art[(sy+j*rh/h)*sw+sx+i*rw/w];
-        if (p>>24) fill(s,x+i,y+j,1,1,p);
+        const unsigned a=p>>24;
+        if (!a || x+i<0 || x+i>=MK64_HUD_W || y+j<0 || y+j>=MK64_HUD_H) continue;
+        uint32_t *dst=s.pixels+(size_t)(y+j)*s.stride+x+i;
+        if (a==255) *dst=p;
+        else {
+            const uint32_t old=*dst;
+            const unsigned r=(((p>>16)&255)*a+((old>>16)&255)*(255-a)+127)/255;
+            const unsigned g=(((p>>8)&255)*a+((old>>8)&255)*(255-a)+127)/255;
+            const unsigned b=((p&255)*a+(old&255)*(255-a)+127)/255;
+            *dst=0xff000000u|(r<<16)|(g<<8)|b;
+        }
     }
 }
 
@@ -369,29 +382,57 @@ static void native_timer(Surface s,const Mk64RaceHud *hud)
         sprite(s,hud->digits_art,104,16,(int)glyphs[i]*8,0,8,16,231+(int)i*8,13,8,16);
 }
 
-bool mk64_hud_draw_native(const Mk64RaceHud *hud, uint32_t *pixels, size_t stride, size_t capacity)
+static bool native_ready(const Mk64RaceHud *hud)
 {
-    if (!hud || !hud->active || !pixels || stride < MK64_HUD_W ||
-        stride > capacity/MK64_HUD_H || hud->mode < MK64_HUD_GP ||
+    if (!hud || !hud->active || hud->mode < MK64_HUD_GP ||
         hud->mode >= MK64_HUD_BATTLE || !hud->map_width || !hud->map_height ||
         hud->map_width > MK64_HUD_MAP_MAX || hud->map_height > MK64_HUD_MAP_MAX ||
         (hud->map_width & 1)) return false;
-    const bool ranked=hud->mode != MK64_HUD_TIME_TRIAL;
-    const Mk64HudRacer *slots[4]={0};
-    if (ranked) {
+    if (hud->mode != MK64_HUD_TIME_TRIAL) {
         if (!hud->portrait_mask) return false;
-        for (unsigned i=0; i<4; ++i) {
-            slots[i]=by_rank(hud,i+1);
-            if (!slots[i]) continue;
-            const unsigned id=slots[i]->hidden ? MK64_HUD_QUESTION : slots[i]->character;
-            if (id >= MK64_HUD_PORTRAITS || !(hud->portrait_mask & (1u<<id)))
-                return false;
+        for (unsigned i=1;i<=4;++i) {
+            const Mk64HudRacer *r=by_rank(hud,i);
+            if (!r) continue;
+            const unsigned id=r->hidden?MK64_HUD_QUESTION:r->character;
+            if (id>=MK64_HUD_PORTRAITS || !(hud->portrait_mask&(1u<<id))) return false;
         }
     }
+    return true;
+}
+
+unsigned mk64_hud_layout_moves(const Mk64RaceHud *hud,enum Mk64HudLayout layout)
+{
+    if (layout<=MK64_LAYOUT_LEGACY || layout>=MK64_LAYOUT_CLASSIC ||
+        !native_ready(hud) || !hud->allow_moves || hud->finished) return 0;
+    unsigned bits=MK64_HUD_MOVE_MAP;
+    if (hud->mode==MK64_HUD_GP) bits|=MK64_HUD_MOVE_STANDINGS;
+    if (hud->header_valid && hud->time_valid && hud->timer_movable) bits|=MK64_HUD_MOVE_TIME;
+    if (hud->header_valid && hud->lap>=1 && hud->lap<=3)
+        bits|=layout==MK64_LAYOUT_MKDS?MK64_HUD_REPOS_LAP:MK64_HUD_MOVE_LAP;
+    if (layout==MK64_LAYOUT_CLEAN) {
+        if (hud->item_valid) bits|=MK64_HUD_MOVE_ITEM;
+        if (hud->place_valid) bits|=MK64_HUD_MOVE_PLACE;
+    } else if (layout==MK64_LAYOUT_MK7 && hud->place_valid) bits|=MK64_HUD_REPOS_PLACE;
+    return bits;
+}
+
+bool mk64_hud_draw_native(const Mk64RaceHud *hud,uint32_t *pixels,size_t stride,size_t capacity)
+{
+    return mk64_hud_draw_layout(hud,MK64_LAYOUT_CLEAN,pixels,stride,capacity);
+}
+
+bool mk64_hud_draw_layout(const Mk64RaceHud *hud,enum Mk64HudLayout layout,
+                          uint32_t *pixels,size_t stride,size_t capacity)
+{
+    if (!native_ready(hud) || !pixels || stride<MK64_HUD_W || stride>capacity/MK64_HUD_H ||
+        layout<=MK64_LAYOUT_LEGACY || layout>MK64_LAYOUT_CLASSIC) return false;
+    const bool ranked=hud->mode!=MK64_HUD_TIME_TRIAL;
+    const Mk64HudRacer *slots[4]={0};
+    if (ranked) for (unsigned i=0;i<4;++i) slots[i]=by_rank(hud,i+1);
     Surface s={pixels,stride};
     fill(s,0,0,MK64_HUD_W,MK64_HUD_H,0xff181a20);
     char label[20];
-    if (hud->lap && hud->lap <= hud->max_laps && hud->max_laps <= 9) {
+    if ((layout!=MK64_LAYOUT_MKDS || hud->finished) && hud->lap && hud->lap <= hud->max_laps && hud->max_laps <= 9) {
         snprintf(label,sizeof label,"LAP %u/%u",hud->lap,hud->max_laps);
         if (hud->header_valid && hud->lap<=3) {
             sprite(s,hud->lap_art,32,8,0,0,32,8,13,17,32,8);
@@ -405,8 +446,11 @@ bool mk64_hud_draw_native(const Mk64RaceHud *hud, uint32_t *pixels, size_t strid
         if (hud->header_valid) native_timer(s,hud);
         else text(s,208,13,2,label,0xffd0f3a4);
     }
-    if (hud->item_valid && !hud->finished)
+    const bool lower_full=layout==MK64_LAYOUT_CLEAN || layout==MK64_LAYOUT_CLASSIC;
+    if (lower_full && hud->item_valid && !hud->finished)
         sprite(s,hud->item_art,40,32,0,0,40,32,140,5,40,32);
+    if (lower_full && hud->place_valid && !hud->finished)
+        sprite(s,hud->place_art,80,40,0,0,80,40,76,188,80,40);
     if (ranked) {
         for (unsigned i=0; i<4; ++i) {
             const Mk64HudRacer *r=slots[i];

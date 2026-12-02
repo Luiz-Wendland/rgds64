@@ -37,6 +37,7 @@ extern u8 common_texture_portrait_question_mark[];
 extern u16 common_tlut_portrait_bomb_kart_and_question_mark[];
 extern s32 gLapCountByPlayerId[];
 extern u16 common_texture_hud_lap[], common_texture_hud_time[], common_texture_hud_normal_digit[];
+extern const u8 *mk64_banana_place_art(unsigned rank);
 
 /* One cache for fixed ROM-resident art, no heap or per-frame conversion of
  * portraits/digits. A new process has a fresh asset image and cache. */
@@ -75,6 +76,26 @@ static void read_item(Mk64RaceHud *out)
         obj->activeTLUT!=(const u8*)gItemWindowTLUTs[frame]) return;
     out->item_valid=mk64_hud_decode_ci8(out->item_art,40*32,obj->activeTexture,1280,
                                     obj->activeTLUT,512);
+}
+
+static void read_place(Mk64RaceHud *out)
+{
+    if (out->mode==MK64_HUD_TIME_TRIAL || out->mode==MK64_HUD_BATTLE || !playerHUD[0].unk_81) return;
+    const int rank=D_8018CF98[0];
+    if (rank<0 || rank>=8) return;
+    const u8 *art=mk64_banana_place_art((unsigned)rank);
+    if (!art) return;
+    bool visible=false;
+    /* Stock I4 place texture, 128x64; downsample to the final 80x40 box.
+     * Alpha blending keeps the original silhouette rather than a text label. */
+    for (unsigned y=0;y<40;++y) for (unsigned x=0;x<80;++x) {
+        const unsigned sx=x*128/80,sy=y*64/40;
+        const unsigned pair=art[sy*64+sx/2];
+        const unsigned a=(sx&1?pair&15:pair>>4)*17;
+        out->place_art[y*80+x]=(a<<24)|0x00ffb000u;
+        visible|=a!=0;
+    }
+    out->place_valid=visible;
 }
 
 static void reset_motion(void)
@@ -132,7 +153,10 @@ bool mk64_hud_read_donor(Mk64RaceHud *out)
     Mk64HudInput in = {.active=true, .mirrored=gIsMirrorMode != 0,
         .width=D_8018D2B0, .height=D_8018D2B8,
         .map_x=gMiniMapX, .map_y=gMiniMapY,
-        .marker_scale=gMiniMapMarkerScale};
+        .marker_scale=gMiniMapMarkerScale,
+        .allow_moves=gPlayerCountSelection1==1 && !gIsGamePaused && !gHUDDisable &&
+            gIsHUDVisible && !D_801657D8 && gRaceState==RACE_IN_PROGRESS,
+        .timer_movable=playerHUD[0].blinkTimer==0};
     switch (gModeSelection) {
     case GRAND_PRIX: in.mode = MK64_HUD_GP; break;
     case TIME_TRIALS: in.mode = MK64_HUD_TIME_TRIAL; break;
@@ -194,6 +218,7 @@ bool mk64_hud_read_donor(Mk64RaceHud *out)
     if (in.mode != MK64_HUD_BATTLE) {
         read_header(out);
         read_item(out);
+        read_place(out);
     }
     if (in.mode == MK64_HUD_GP || in.mode == MK64_HUD_VERSUS)
         for (unsigned i=0;i<out->racer_count;++i) {

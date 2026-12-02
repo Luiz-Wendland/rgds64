@@ -24,7 +24,11 @@ f32 gCourseTimer;
 f32 gMiniMapMarkerScale;
 s32 gGamestate, gModeSelection, gIsMirrorMode, D_8018D320;
 u16 gRaceState, gDemoMode, gIsGamePaused;
-s32 gGlobalTimer;
+s32 gGlobalTimer,gPlayerCountSelection1=1,gIsHUDVisible=1;
+s8 gHUDDisable,D_801657D8;
+s16 D_8018CF98[4];
+static u8 place_i4[4096];
+const u8 *mk64_banana_place_art(unsigned rank) { return rank<8?place_i4:NULL; }
 Object gObjectList[OBJECT_LIST_SIZE];
 s32 gItemWindowObjectByPlayerId[4];
 static u8 item_indices[1280];
@@ -70,6 +74,8 @@ int main(void)
     players[1].type = PLAYER_EXISTS | PLAYER_CPU;
     players[1].characterId = LUIGI;
     playerHUD[0].lapCount = 1;
+    playerHUD[0].unk_81=1;
+    place_i4[0]=0xf0;
     pixels_i4[0] = 0x7F;
     ((u8*)common_texture_hud_lap)[1]=1;
     ((u8*)common_texture_hud_time)[1]=1;
@@ -91,6 +97,12 @@ int main(void)
     assert(snap.finish_y == 24 && snap.time_cs == 2250 && snap.lap == 2 && snap.max_laps == 3);
     assert(snap.outline_i4[0] == 0x7F);
     assert(snap.header_valid && snap.item_valid && snap.item_art[0]==0xffff0000u);
+    assert(snap.place_valid && snap.place_art[0]==0xffffb000u && snap.allow_moves);
+    assert(mk64_hud_layout_moves(&snap,MK64_LAYOUT_CLEAN)&MK64_HUD_MOVE_PLACE);
+    assert(mk64_hud_layout_moves(&snap,MK64_LAYOUT_MK7)&MK64_HUD_REPOS_PLACE);
+    assert(mk64_hud_layout_moves(&snap,MK64_LAYOUT_MKDS)&MK64_HUD_REPOS_LAP);
+    assert(!(mk64_hud_layout_moves(&snap,MK64_LAYOUT_MKDS2)&MK64_HUD_REPOS_LAP));
+    assert(!mk64_hud_layout_moves(&snap,MK64_LAYOUT_CLASSIC));
     gObjectList[0].textureListIndex=16;
     players[0].effects=BANANA_SPINOUT_EFFECT;
     ++gGlobalTimer;

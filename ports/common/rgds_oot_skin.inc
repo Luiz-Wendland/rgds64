@@ -585,6 +585,34 @@ int rgds_oot_skin_key(RgdsOotMenu *m, enum RgdsOotKey key, double now)
     return 0;
 }
 
+int rgds_oot_skin_touch(RgdsOotMenu *m,int x,int y,double now)
+{
+    if (!m || !m->tabs || !m->tab_count || m->tab_count>RGDS_OOT_TABS || m->tab>=m->tab_count ||
+        x<0 || x>=W || y<0 || y>=H) return 0;
+    if (y>=TAB_Y && y<TAB_Y+TAB_H) {
+        int left=30;
+        const int start=m->tab_scroll>=0 && m->tab_scroll<(int)m->tab_count?m->tab_scroll:0;
+        for (int i=start;i<(int)m->tab_count;++i) {
+            const int width=big_width(m->tabs[i].label)+28;
+            if (left+width>W-30) break;
+            if (x>=left && x<left+width) {
+                m->tab=(unsigned)i; m->armed=false; m->dirty=true; m->selected_at=now;
+                return 0;
+            }
+            left+=width+6;
+        }
+        return 0;
+    }
+    if (x<18 || x>=W-30 || y<LIST_Y+5 || y>=LIST_Y+5+LIST_ROWS*ROW_H) return 0;
+    const RgdsOotTab *t=&m->tabs[m->tab];
+    if (is_slots(t)) return 0;
+    const int row=m->top[m->tab]+(y-LIST_Y-5)/ROW_H;
+    if (row<0 || row>=(int)t->count || t->rows[row].kind==RGDS_OOT_HEADER) return 0;
+    if (m->selected[m->tab]!=row) m->armed=false;
+    m->selected[m->tab]=row;
+    return rgds_oot_skin_key(m,RGDS_OOT_OK,now);
+}
+
 bool rgds_oot_skin_dirty(const RgdsOotMenu *m, double now)
 {
     return m->dirty || m->animate || (m->wake_at > 0 && now >= m->wake_at);

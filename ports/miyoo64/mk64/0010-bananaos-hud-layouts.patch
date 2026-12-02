@@ -1,0 +1,88 @@
+--- a/mario-kart-64/base-psp/src/code_80057C60.c
++++ b/mario-kart-64/base-psp/src/code_80057C60.c
+@@ -1002,14 +1002,21 @@
+     }
+ }
+ 
++#ifdef RGDS_BANANAOS
++#include "mk64_race_panel.h"
++extern int mk64_banana_hud_replaces(unsigned mask);
++#define RGDS_HUD_MOVED(bit) mk64_banana_hud_replaces(bit)
++#else
++#define RGDS_HUD_MOVED(bit) 0
++#endif
+ void func_80058F78(void) {
+     if (gHUDDisable == 0) {
+         set_matrix_hud_screen();
+         if ((!gDemoMode) && (gIsHUDVisible != 0) && (D_801657D8 == 0)) {
+-            draw_item_window(PLAYER_ONE);
+-            if (D_801657E4 != 2) {
+-                render_hud_timer(PLAYER_ONE);
+-                draw_simplified_lap_count(PLAYER_ONE);
++            if (!RGDS_HUD_MOVED(MK64_HUD_MOVE_ITEM)) draw_item_window(PLAYER_ONE);
++            if (D_801657E4 != 2) {
++                if (!RGDS_HUD_MOVED(MK64_HUD_MOVE_TIME)) render_hud_timer(PLAYER_ONE);
++                if (!RGDS_HUD_MOVED(MK64_HUD_MOVE_LAP)) draw_simplified_lap_count(PLAYER_ONE);
+                 func_8004EB38(0);
+                 if (D_801657E6 != false) {
+                     func_8004ED40(0);
+@@ -1109,7 +1116,8 @@
+                     }
+                 }
+             }
+-            if ((D_801657E4 != 2) && (gModeSelection == GRAND_PRIX) && (D_8018D2BC != 0)) {
++            if ((D_801657E4 != 2) && (gModeSelection == GRAND_PRIX) && (D_8018D2BC != 0)
++                && !RGDS_HUD_MOVED(MK64_HUD_MOVE_STANDINGS)) {
+                 func_80050320();
+             }
+             func_800590D4();
+--- a/mario-kart-64/base-psp/src/render_objects.c
++++ b/mario-kart-64/base-psp/src/render_objects.c
+@@ -2343,26 +2343,40 @@
+     }
+ }
+ 
++#ifdef RGDS_BANANAOS
++#include "mk64_race_panel.h"
++extern int mk64_banana_hud_replaces(unsigned mask);
++const u8 *mk64_banana_place_art(unsigned rank) {
++    return rank<8 ? common_texture_hud_place[rank] : NULL;
++}
++#endif
+ void draw_simplified_lap_count(s32 playerId) {
+     PORT_HUD_KEEP_BEGIN(); /* the lap counter keeps the squeeze (MK64_HUD) */
+-    draw_hud_2d_texture_32x8((s32) playerHUD[playerId].lapX, playerHUD[playerId].lapY + 3,
+-                             (u8*) common_texture_hud_lap);
+-    draw_hud_2d_texture_32x16(playerHUD[playerId].lapX + 0x1C, (s32) playerHUD[playerId].lapY,
++    s32 x=playerHUD[playerId].lapX, y=playerHUD[playerId].lapY;
++#ifdef RGDS_BANANAOS
++    if (playerId==0 && mk64_banana_hud_replaces(MK64_HUD_REPOS_LAP)) { x=250; y=17; }
++#endif
++    draw_hud_2d_texture_32x8(x, y + 3, (u8*) common_texture_hud_lap);
++    draw_hud_2d_texture_32x16(x + 0x1C, y,
+                               (u8*) gHudLapTextures[playerHUD[playerId].alsoLapCount]);
+     PORT_HUD_KEEP_END();
+ }
+ 
+ void func_8004E800(s32 playerId) {
++    s32 x=playerHUD[playerId].rankX + playerHUD[playerId].slideRankX;
++    s32 y=playerHUD[playerId].rankY + playerHUD[playerId].slideRankY;
++#ifdef RGDS_BANANAOS
++    if (playerId==0 && mk64_banana_hud_replaces(MK64_HUD_MOVE_PLACE)) return;
++    if (playerId==0 && mk64_banana_hud_replaces(MK64_HUD_REPOS_PLACE)) { x=272; y=28; }
++#endif
+     if (playerHUD[playerId].unk_81 != 0) {
+         if (playerHUD[playerId].lapCount != 3) {
+-            func_8004A384(playerHUD[playerId].rankX + playerHUD[playerId].slideRankX,
+-                          playerHUD[playerId].rankY + playerHUD[playerId].slideRankY, 0U,
++            func_8004A384(x, y, 0U,
+                           playerHUD[playerId].rankScaling, 0x000000FF, D_800E55F8[D_8018CF98[playerId]], 0, 0x000000FF,
+                           common_texture_hud_place[D_8018CF98[playerId]], D_0D0068F0, 0x00000080, 0x00000040,
+                           0x00000080, 0x00000040);
+         } else {
+-            func_8004A384(playerHUD[playerId].rankX + playerHUD[playerId].slideRankX,
+-                          playerHUD[playerId].rankY + playerHUD[playerId].slideRankY, 0U,
++            func_8004A384(x, y, 0U,
+                           playerHUD[playerId].rankScaling, 0x000000FF, D_800E55F8[D_80165594], 0, 0x000000FF,
+                           common_texture_hud_place[gGPCurrentRaceRankByPlayerId[playerId]], D_0D0068F0, 0x00000080,
+                           0x00000040, 0x00000080, 0x00000040);

@@ -59,6 +59,9 @@ int main(void)
         assert(mk64_hud_set_portrait(&hud,id,indexes,sizeof indexes,palette,sizeof palette));
     assert(mk64_hud_draw_native(&hud,fb+1,STRIDE,STRIDE*MK64_HUD_H));
     assert(count_color(0xffff0000)>0);
+    for (int layout=MK64_LAYOUT_CLEAN;layout<=MK64_LAYOUT_CLASSIC;++layout)
+        assert(mk64_hud_draw_layout(&hud,(enum Mk64HudLayout)layout,fb+1,STRIDE,STRIDE*MK64_HUD_H));
+    assert(!mk64_hud_draw_layout(&hud,MK64_LAYOUT_LEGACY,fb+1,STRIDE,STRIDE*MK64_HUD_H));
     hud.racers[0].spin_phase=2;
     assert(mk64_hud_draw_native(&hud,fb+1,STRIDE,STRIDE*MK64_HUD_H));
     assert(count_color(0xffff0000)>0);

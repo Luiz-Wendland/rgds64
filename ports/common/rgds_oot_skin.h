@@ -41,6 +41,8 @@ typedef struct {
 
 void rgds_oot_skin_open(RgdsOotMenu *, double ms);
 int rgds_oot_skin_key(RgdsOotMenu *, enum RgdsOotKey, double ms);
+/* Coordinates in the already drawn 640x480 logical menu. */
+int rgds_oot_skin_touch(RgdsOotMenu *, int x, int y, double ms);
 bool rgds_oot_skin_dirty(const RgdsOotMenu *, double ms);
 void rgds_oot_skin_draw(RgdsOotMenu *, uint32_t *page, double ms);
 
