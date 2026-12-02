@@ -70,7 +70,9 @@ static void set_test_material(uint32_t shadow_mode,int textured){
 }
 int main(int argc,char **argv){
     int legacy=argc==2&&!strcmp(argv[1],"--legacy"),rc=1,started=0;
-    const int tilecache=argc==2&&!strcmp(argv[1],"--tile-cache");
+    const int region=argc==2&&!strcmp(argv[1],"--region-cache");
+    const int verify=argc==2&&!strcmp(argv[1],"--depth-verify");
+    const int tilecache=region||verify||(argc==2&&!strcmp(argv[1],"--tile-cache"));
     const int texture_mask=argc==2&&!strcmp(argv[1],"--texture-mask");
     const int texture_reuse=argc==2&&!strcmp(argv[1],"--texture-reuse");
     const int texture_cache=texture_reuse||(argc==2&&!strcmp(argv[1],"--texture-cache"));
@@ -170,7 +172,15 @@ int main(int argc,char **argv){
         CHECK(oot_gpu_live_depth_many(Z,probe,3,words));
         CHECK(words[0]==words[1]&&words[1]==words[2]&&words[0]!=0xfffcu);
         uint32_t initial=words[0];
-        CHECK(rg64_get_stats(r,&after)&&after.readbacks==before.readbacks+1);
+        const unsigned oracle=verify?1u:0u;
+        CHECK(rg64_get_stats(r,&after)&&after.readbacks==before.readbacks+1+oracle);
+        if(region){
+            /* Same stamp, new point in the same tile. No new readback. */
+            const int nearby[2][2]={{241,71},{242,78}};
+            before=after;
+            CHECK(oot_gpu_live_depth_many(Z,nearby,2,words)&&words[0]==initial&&words[1]==initial);
+            CHECK(rg64_get_stats(r,&after)&&after.readbacks==before.readbacks);
+        }
         before=after;
         /* A disjoint left-half depth writer must not invalidate the
          * sampled right-half tile. The answer still belongs to this task. */
@@ -180,13 +190,14 @@ int main(int argc,char **argv){
         for(unsigned j=0;j<4;j++)left[j].sz=.25f;
         draw_quad(left);CHECK(oot_gpu_live_end_task());
         CHECK(oot_gpu_live_depth_many(Z,probe,3,words)&&words[0]==initial);
-        CHECK(rg64_get_stats(r,&after)&&after.readbacks==before.readbacks);
+        CHECK(rg64_get_stats(r,&after)&&after.readbacks==before.readbacks+oracle);
         /* Updating the sampled tile must invalidate and fetch current Z. */
         CHECK(oot_gpu_live_begin_task());
         for(unsigned j=0;j<4;j++)v[j].sz=.125f;
         draw_quad(v);CHECK(oot_gpu_live_end_task());
+        CHECK(rg64_get_stats(r,&before));
         CHECK(oot_gpu_live_depth_many(Z,probe,3,words)&&words[0]!=initial&&words[0]==words[2]);
-        CHECK(rg64_get_stats(r,&after)&&after.readbacks==before.readbacks+1);
+        CHECK(rg64_get_stats(r,&after)&&after.readbacks==before.readbacks+1+oracle);
         /* A whole CPU invalidation followed by RAM import must never
          * inherit the tile stamp or an old answer. */
         CHECK(oot_gpu_live_invalidate(Z,320*240*2));
@@ -196,7 +207,7 @@ int main(int argc,char **argv){
         for(unsigned j=0;j<4;j++)v[j].sz=.9f;
         draw_quad(v);CHECK(oot_gpu_live_end_task());
         CHECK(oot_gpu_live_depth_many(Z,probe,3,words)&&words[0]==(gx_zcomp(65536u)<<2));
-        CHECK(rg64_get_stats(r,&before)&&before.readbacks==after.readbacks+1);
+        CHECK(rg64_get_stats(r,&before)&&before.readbacks==after.readbacks+1+oracle);
         CHECK(oot_gpu_depth_cache_hits()>=3);
         puts("tile depth cache: duplicates, disjoint draw, invalidation and RAM import passed");
         rc=0;goto done;

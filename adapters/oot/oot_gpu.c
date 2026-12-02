@@ -75,7 +75,10 @@ typedef struct {
     uint64_t triangles,rectangles,uploads,bg_draws,bg_uploads,bg_hits,bg_resident,generation;
     uint64_t depth_cache_hits,depth_far_hits,resident_copies,live_epoch;
     uint64_t depth_duplicate_hits,depth_tile_hits,depth_probe_calls,depth_probe_samples;
-    int depth_tile_cache,fog_trace,texture_reuse,texture_mask_enabled;
+    int depth_tile_cache,depth_region_cache,depth_verify,fog_trace,texture_reuse,texture_mask_enabled;
+    uint64_t depth_region_reads,depth_region_hits,depth_region_samples,depth_verify_calls,depth_probe_ns;
+    unsigned depth_region_next;
+    struct {uint32_t address;unsigned tx,ty;uint64_t generation;uint16_t words[256];} depth_regions[16];
     uint32_t mask_w0,mask_w1,mask_cycles;
     unsigned texture_mask;
     uint64_t texture_slots_skipped;
@@ -344,6 +347,8 @@ static void color_written(Img *c){
     c->initialized=1;c->dirty=1;c->generation=++a.generation;
     for(unsigned i=0;i<a.nd;i++)if(a.depth[i].addr==c->addr){
         a.depth[i].initialized=0;a.depth[i].generation=++a.generation;
+        memset(a.depth_tile_valid[i],0,sizeof a.depth_tile_valid[i]);
+        memset(a.far_mask[i],0,sizeof a.far_mask[i]);
     }
 }
 static void mark_color_write(void){
@@ -385,6 +390,9 @@ static void depth_tiles(int index,int x0,int y0,int x1,int y1,int far_clear){
 }
 static void depth_triangle(const GxVtx *p,const GxVtx *q,const GxVtx *r){
     int index=mark_depth_write();if(index<0)return;
+    if(!isfinite(p->sx)||!isfinite(p->sy)||!isfinite(q->sx)||!isfinite(q->sy)||!isfinite(r->sx)||!isfinite(r->sy)){
+        depth_tiles(index,0,0,W,H,0);return;
+    }
     float x0=fminf(p->sx,fminf(q->sx,r->sx)),x1=fmaxf(p->sx,fmaxf(q->sx,r->sx));
     float y0=fminf(p->sy,fminf(q->sy,r->sy)),y1=fmaxf(p->sy,fmaxf(q->sy,r->sy));
     /* Clamp before float-to-int conversion. Extra pixel on all sides is
@@ -1187,6 +1195,10 @@ int oot_gpu_live_start(rg64 *r){
         fprintf(stderr,"[oot-rdp-raster] requires RG64_RDP_COVERAGE=1 before renderer creation\n");
     const char *tiles=getenv("RG64_OOT_DEPTH_TILE_CACHE");
     a.depth_tile_cache=tiles&&!strcmp(tiles,"1");
+    const char *regions=getenv("RG64_OOT_DEPTH_REGION_CACHE");
+    a.depth_region_cache=a.depth_tile_cache&&regions&&!strcmp(regions,"1");
+    const char *verify=getenv("RG64_OOT_DEPTH_VERIFY");
+    a.depth_verify=verify&&!strcmp(verify,"1");
     const char *reuse=getenv("RG64_OOT_TEXTURE_REUSE");
     a.texture_reuse=reuse&&!strcmp(reuse,"1");
     const char *fog=getenv("RG64_OOT_FOG_TRACE");
@@ -1363,7 +1375,9 @@ int oot_gpu_live_invalidate(uint32_t address,uint32_t bytes){
         a.color[i].initialized=0;a.color[i].dirty=0;a.color[i].ready_generation=0;
     }
     for(unsigned i=0;i<a.nd;++i)if(range_overlap(address,bytes,a.depth[i].addr,W*H*2u))
-        {a.depth[i].initialized=0;a.depth[i].generation=++a.generation;}
+        {a.depth[i].initialized=0;a.depth[i].generation=++a.generation;
+         memset(a.depth_tile_valid[i],0,sizeof a.depth_tile_valid[i]);
+         memset(a.far_mask[i],0,sizeof a.far_mask[i]);}
     return 1;
 }
 int oot_gpu_live_depth_many(uint32_t address,const int xy[][2],unsigned count,uint32_t *words){
@@ -1390,6 +1404,20 @@ int oot_gpu_live_depth_many(uint32_t address,const int xy[][2],unsigned count,ui
                 }
                 gen=a.depth_tile_generation[i][ty][tx];
             }
+            if(a.depth_region_cache){
+                unsigned tx=(unsigned)x/16,ty=(unsigned)y/16;
+                int found=0;
+                for(unsigned k=0;k<16;k++){
+                    if(a.depth_regions[k].address==address&&a.depth_regions[k].tx==tx&&
+                       a.depth_regions[k].ty==ty&&a.depth_regions[k].generation==gen){
+                        words[j]=a.depth_regions[k].words[(y%16)*16+x%16];
+                        a.depth_region_hits++;a.depth_cache_hits++;
+                        if(gen!=a.depth[i].generation)a.depth_tile_hits++;
+                        found=1;break;
+                    }
+                }
+                if(found)continue;
+            }
             unsigned slot=((address>>4)^(unsigned)(x*131+y*17))&63u;
             if(a.depth_cache[slot].address==address&&a.depth_cache[slot].x==x&&
                a.depth_cache[slot].y==y&&a.depth_cache[slot].generation==gen){
@@ -1406,8 +1434,31 @@ int oot_gpu_live_depth_many(uint32_t address,const int xy[][2],unsigned count,ui
             index[n]=j;miss[n][0]=x;miss[n][1]=y;generation[n]=gen;n++;
         }
         if(n){
-            if(!rg64_read_depth18_many(a.r,a.depth[i].id,(const int (*)[2])miss,n,values))
+            /* Use a rectangular fetch only when every miss is in one tile:
+             * one synchronization, exactly as the original point batch.
+             * Mixed tiles keep the original sparse batched probe. */
+            int region=a.depth_region_cache;
+            unsigned tx=(unsigned)miss[0][0]/16,ty=(unsigned)miss[0][1]/16;
+            for(unsigned k=1;k<n;k++)if((unsigned)miss[k][0]/16!=tx||
+                (unsigned)miss[k][1]/16!=ty||generation[k]!=generation[0])region=0;
+            double started=oot_gpu_now_ms();
+            if(region){
+                uint32_t tile[256];
+                if(!rg64_read_depth18_region(a.r,a.depth[i].id,(int)tx*16,(int)ty*16,16,16,tile,256))
+                    return fail("live depth region");
+                unsigned slot=a.depth_region_next++%16;
+                a.depth_regions[slot].address=address;a.depth_regions[slot].tx=tx;
+                a.depth_regions[slot].ty=ty;a.depth_regions[slot].generation=generation[0];
+                /* GL readback rows are bottom-up; cache uses N64 top-down. */
+                for(unsigned y=0;y<16;y++)for(unsigned x=0;x<16;x++)
+                    a.depth_regions[slot].words[y*16+x]=(uint16_t)(gx_zcomp(tile[(15-y)*16+x])<<2);
+                for(unsigned k=0;k<n;k++)
+                    values[k]=tile[(15-miss[k][1]%16)*16+miss[k][0]%16];
+                a.depth_region_reads++;a.depth_region_samples+=256;
+            }else if(!rg64_read_depth18_many(a.r,a.depth[i].id,(const int (*)[2])miss,n,values))
                 return fail("live depth batch");
+            double elapsed=oot_gpu_now_ms()-started;
+            if(elapsed>=0)a.depth_probe_ns+=(uint64_t)(elapsed*1000000.0);
             a.depth_probe_calls++;a.depth_probe_samples+=n;
         }
         for(unsigned k=0;k<n;k++){
@@ -1418,6 +1469,18 @@ int oot_gpu_live_depth_many(uint32_t address,const int xy[][2],unsigned count,ui
             a.depth_cache[slot].generation=generation[k];a.depth_cache[slot].word=words[j];
         }
         for(unsigned k=0;k<duplicates;k++)words[duplicate[k]]=words[index[duplicate_source[k]]];
+        if(a.depth_verify){
+            /* Diagnostic oracle only: independently sample the actual GL
+             * depth image even for far/tile/cache hits. Never hide mismatch. */
+            uint32_t exact[RG64_DEPTH_BATCH_MAX];
+            if(!rg64_read_depth18_many(a.r,a.depth[i].id,xy,count,exact))return fail("depth verification probe");
+            a.depth_verify_calls++;
+            for(unsigned k=0;k<count;k++)if(words[k]!=(gx_zcomp(exact[k])<<2)){
+                fprintf(stderr,"[oot-depth-mismatch] addr=%08x xy=%d,%d cached=%04x exact=%04x task=%llu\n",
+                    address,xy[k][0],xy[k][1],words[k],gx_zcomp(exact[k])<<2,(unsigned long long)a.live_epoch);
+                return fail("depth cache oracle mismatch");
+            }
+        }
         return 1;
     }
     for(unsigned j=0;j<count;j++)
@@ -1615,6 +1678,7 @@ static int live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr,int
     memset(&a.preview,0,sizeof a.preview);
     memset(a.depth_cache,0,sizeof a.depth_cache);
     memset(a.depth_tile_valid,0,sizeof a.depth_tile_valid);
+    memset(a.depth_regions,0,sizeof a.depth_regions);a.depth_region_next=0;
     int ok=1;
     for(unsigned i=0;i<a.nc&&ok;i++){
         if(!resources.color[i])resources.color[i]=rg64_color_create(a.r,W,H);
@@ -1727,6 +1791,9 @@ void oot_gpu_stop(void){
         (unsigned long long)a.depth_tile_hits,(unsigned long long)a.depth_far_hits,
         (unsigned long long)a.depth_duplicate_hits,(unsigned long long)a.depth_probe_calls,
         (unsigned long long)a.depth_probe_samples);
+    if(a.live)fprintf(stderr,"[oot-depth-cost] region_cache=%d region_reads=%llu region_hits=%llu region_samples=%llu verify_calls=%llu probe_wall_ms=%.3f\n",
+        a.depth_region_cache,(unsigned long long)a.depth_region_reads,(unsigned long long)a.depth_region_hits,
+        (unsigned long long)a.depth_region_samples,(unsigned long long)a.depth_verify_calls,a.depth_probe_ns/1e6);
     if(a.experiment==OOT_DIAG_DECAL_RESIDENT)
         fprintf(stderr,"[oot-resident-decal] submitted=%u depth_blits=%llu\n",
             a.experiment_changes,(unsigned long long)rg64_decal_depth_blits(a.r));

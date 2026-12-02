@@ -29,3 +29,7 @@ A completed VI generation is still required to admit a FI batch. Admission no lo
 Sensor samples older than three seconds are displayed as unavailable. The profiling lease is restored on normal shutdown; abrupt process termination may require the firmware to reset profiling manually.
 
 Standalone host QA: the exact committed clock and telemetry/HUD source files were compiled with GCC C11 -O2 -Wall -Wextra -Wpedantic -Werror. The cadence fixture and telemetry fixture (CPU deltas, Panfrost fdinfo units, RAM, clipped bitmap geometry and sampler lifecycle) passed, including five repeat telemetry runs. This was x86-64 host testing with synthetic Panfrost counters, not a full renderer or Mali test.
+
+### Depth query candidate
+
+Tile generations retain exact compressed Z samples across disjoint writes. Optional RG64_OOT_DEPTH_REGION_CACHE=1 stores a bounded 16-entry cache of real GPU 16x16 tiles, only fetching a tile when all misses fit it; multi-tile queries use the existing sparse batch. It never increases the number of readbacks for a single query. CPU writes, color/depth alias transitions and overlapping draws invalidate affected generations. RG64_OOT_DEPTH_VERIFY=1 independently samples every answer, including far/cache hits, and fails on a mismatch (diagnostic only, deliberately costly). The depth-cost log separates region reads/hits/samples and actual probe wall time. Compare tiles off/on and region off/on on the same gameplay; a full Z clear can limit cache benefit. No Z tolerance or halo comparison changes.
