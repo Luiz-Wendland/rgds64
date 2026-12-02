@@ -72,5 +72,8 @@ void oot_gpu_bg(uint32_t w1,int copy);
 void oot_gpu_background_stats(uint64_t out[4]);
 /* Generated unmodified donor background pixel loop, test reference only. */
 void gx_bg_rect_reference(uint32_t w1,int copy);
+/* Synchronize precisely the readable bytes of a TMEM source span. No
+ * synchronization for SETTIMG alone; reject unsupported depth aliases. */
+int oot_gpu_reading_range(const void *p,size_t bytes);
 void oot_gpu_reading(const void *p);
 #endif

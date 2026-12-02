@@ -30,6 +30,21 @@ for name, replacements in hooks.items():
             raise SystemExit(f"unsupported donor revision: {name}: {anchor}")
         code = code.replace(anchor, anchor + "\n    " + body)
     if name == "gfx_rdp.c":
+        # SETTIMG selects a base address; it does not read texture bytes.
+        # Synchronize only the actual safe source span immediately before
+        # LOADBLOCK/LOADTILE/LOADTLUT accesses it, including row offsets.
+        anchor = "            gx_hr_reading(gx.timg.addr); /* textura tirada da tela: a tela do N64 tem que estar em dia */"
+        if code.count(anchor) != 1:
+            raise SystemExit("unsupported donor SETTIMG hook")
+        code = code.replace(anchor, "            /* source synchronization deferred to src_safe */")
+        anchor = "    ok = src_ok(p, n);"
+        if code.count(anchor) != 1:
+            raise SystemExit("unsupported donor texture source hook")
+        code = code.replace(anchor, anchor + """
+    if (!oot_gpu_reading_range(p, ok)) {
+        memset(g_bounce, 0, n);
+        return g_bounce; /* adapter is failed; never consume stale GPU data */
+    }""")
         anchor = "void gx_bg_rect(uint32_t w1, int copy) {"
         if code.count(anchor) != 1:
             raise SystemExit("unsupported donor background")

@@ -73,6 +73,7 @@ typedef struct {
     unsigned texture_mask;
     uint64_t texture_slots_skipped;
     uint64_t texture_reuses,texture_creations,texture_upload_bytes;
+    uint64_t tmem_color_exports,tmem_export_hits,tmem_depth_rejects;
     unsigned fog_count;
     uint64_t fog_overflow;
     FogCount fog_modes[FOG_LIMIT];
@@ -977,25 +978,36 @@ static int export_color(Img *c){
     if(old_c&&old_sc[0]>=0&&!scissor(old_sc[0],old_sc[1],old_sc[2],old_sc[3]))return 0;
     return 1;
 }
-void oot_gpu_reading(const void *p){
+static int range_overlap(uintptr_t a0,size_t n,uintptr_t b0,size_t m);
+int oot_gpu_reading_range(const void *p,size_t bytes){
+    if(a.failed)return 0;
+    if(!a.r||!p||!bytes)return 1;
     uintptr_t addr=(uintptr_t)p;
-    for(unsigned i=0;i<a.nc;++i)if(a.color[i].initialized&&addr>=a.color[i].addr&&addr-a.color[i].addr<W*H*2u){
-        if(a.live){
-            /* Internal TMEM readback writes into the mirror; the ARM32
-               private-static refresh may overwrite it later. Keep dirty
-               until an explicit parent synchronization confirms ownership. */
-            Img *im=&a.color[i];
-            if(im->dirty&&(im->export_epoch!=a.live_epoch||im->export_generation!=im->generation)){
-                if(export_color(im)){im->dirty=1;im->export_epoch=a.live_epoch;im->export_generation=im->generation;}
-            }
-            return;
+    if(bytes-1>UINTPTR_MAX-addr)return fail("TMEM source range overflow");
+    /* Never silently sample stale depth or partially export a mixed
+     * unsupported range. Color/depth ownership is checked independently. */
+    for(unsigned i=0;i<a.nd;++i)
+        if(a.depth[i].initialized&&range_overlap(addr,bytes,a.depth[i].addr,W*H*2u)){
+            a.tmem_depth_rejects++;return fail("depth-to-TMEM read not implemented");
         }
-        fail("framebuffer-to-TMEM read not implemented");return;
+    for(unsigned i=0;i<a.nc;++i){
+        Img *im=&a.color[i];
+        if(!im->initialized||!range_overlap(addr,bytes,im->addr,W*H*2u))continue;
+        if(!a.live)return fail("framebuffer-to-TMEM replay read not implemented");
+        /* The bridge may refresh its mirror between tasks. Retain dirty
+         * ownership until an explicit parent sync, but avoid rereading
+         * an unchanged generation repeatedly within one task. */
+        if(!im->dirty)continue;
+        if(im->export_epoch==a.live_epoch&&im->export_generation==im->generation){
+            a.tmem_export_hits++;continue;
+        }
+        if(!export_color(im))return 0;
+        im->dirty=1;im->export_epoch=a.live_epoch;im->export_generation=im->generation;
+        a.tmem_color_exports++;
     }
-    for(unsigned i=0;i<a.nd;++i)if(a.depth[i].initialized&&addr>=a.depth[i].addr&&addr-a.depth[i].addr<W*H*2u){
-        fail("depth-to-TMEM read not implemented");return;
-    }
+    return 1;
 }
+void oot_gpu_reading(const void *p){(void)oot_gpu_reading_range(p,1);}
 int oot_gpu_start(rg64 *r){
     if(!r||(a.r&&a.r!=r))return 0;
     memset(&a,0,sizeof a);a.r=r;a.sc[0]=-1;a.probe_x=-1;a.bound_w=W;a.bound_h=H;
@@ -1476,6 +1488,9 @@ void oot_gpu_stop(void){
     if(a.texture_mask_enabled)fprintf(stderr,"[oot-texture-mask] skipped_unused_slots=%llu\n",(unsigned long long)a.texture_slots_skipped);
     if(a.selector_blender)fprintf(stderr,"[oot-blend-selectors] supported=%llu fallback=%llu (memory blend approximate)\n",
         (unsigned long long)a.selector_supported,(unsigned long long)a.selector_unsupported);
+    if(a.live)fprintf(stderr,"[oot-tmem-feedback] color_exports=%llu generation_hits=%llu depth_rejects=%llu\n",
+        (unsigned long long)a.tmem_color_exports,(unsigned long long)a.tmem_export_hits,
+        (unsigned long long)a.tmem_depth_rejects);
     if(a.live)fprintf(stderr,"[oot-texture-storage] reuse=%d creates=%llu reuses=%llu bytes=%llu\n",
         a.texture_reuse,(unsigned long long)a.texture_creations,
         (unsigned long long)a.texture_reuses,(unsigned long long)a.texture_upload_bytes);
