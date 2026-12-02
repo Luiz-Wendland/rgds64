@@ -89,6 +89,24 @@ int main(void){
     CHECK(rg64_read_color_rgba(r,same,pixels,320*240*4));
     CHECK(matches(pixels,320)&&dump(pixels,3));
     CHECK(*(const unsigned char*)(uintptr_t)FB==0x5a);
+    CHECK(!mprotect(ram,BYTES,PROT_READ|PROT_WRITE));
+    uint32_t marker_dl[]={0xff10013fu,FB,0xef300000u,0,0xf7000000u,0xf801f801u,
+        0xf6000000u|(1276u<<12)|956u,0,0,0x54585434u,0xdf000000u,0};
+    memcpy(ram,marker_dl,sizeof marker_dl);p->commands=0;
+    CHECK(!mprotect(ram,BYTES,PROT_READ));
+    CHECK(oot_fi_bind(p,BASE,BASE+BYTES));
+    int marker=oot_gpu_live_intermediate_readonly(BASE,&extra,&addr);oot_fi_replay_close();
+    CHECK(marker==1&&rg64_read_color_rgba(r,extra,pixels,320*240*4)&&matches(pixels,320));
+    CHECK(!mprotect(ram,BYTES,PROT_READ|PROT_WRITE));
+    marker_dl[9]=0x5a434007u;memcpy(ram,marker_dl,sizeof marker_dl);
+    CHECK(!mprotect(ram,BYTES,PROT_READ));
+    CHECK(oot_fi_bind(p,BASE,BASE+BYTES));
+    marker=oot_gpu_live_intermediate_readonly(BASE,&extra,&addr);oot_fi_replay_close();
+    CHECK(marker==0&&!strcmp(oot_gpu_fi_last_reason(),"portrait_export"));
+    CHECK(oot_fi_bind(p,BASE,BASE+BYTES));oot_gpu_fi_set_deadline(oot_gpu_now_ms()-1);
+    marker=oot_gpu_live_intermediate_readonly(BASE,&extra,&addr);oot_gpu_fi_set_deadline(0);oot_fi_replay_close();
+    CHECK(marker==0&&!strcmp(oot_gpu_fi_last_reason(),"pose_deadline"));
+    CHECK(oot_gpu_live_completed_color(FB,&canonical,&g,&t)&&t==2);
     puts("FI isolated: full RGBA at four known positions, canonical generation unchanged, protected guest RAM");
     rc=0;
 done:

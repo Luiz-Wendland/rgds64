@@ -111,6 +111,8 @@ static AdapterState a,fi_saved;
 static uint32_t fi_color_pending,fi_depth_pending;
 static int fi_lazy;
 static const char *fi_last_reason;
+static double fi_deadline_ms;
+static uint64_t fi_inert_markers;
 static struct {
     uint64_t passes,color_copies,depth_copies,color_avoided,depth_avoided;
     uint64_t full_color,full_depth,texture_hits,texture_misses,texture_upload_bytes;
@@ -149,6 +151,13 @@ static int fail(const char *why){
             (unsigned)gx.scissorX1,(unsigned)gx.scissorY1,a.preview.phase);
     }
     a.failed=1;return 0;
+}
+void oot_gpu_fi_set_deadline(double deadline_ms){fi_deadline_ms=deadline_ms;}
+int oot_gpu_fi_abort_requested(void){
+    if(!a.fi_read_only)return 0;
+    if(a.failed)return 1;
+    if(fi_deadline_ms>0&&oot_gpu_now_ms()>=fi_deadline_ms){fail("pose_deadline");return 1;}
+    return 0;
 }
 static int valid_range(uintptr_t addr,size_t bytes){
     return addr>=0x80000000u&&addr<gx_ram_end&&bytes<=(size_t)(gx_ram_end-addr);
@@ -1320,9 +1329,37 @@ static int preview_command(uint32_t tag,uint32_t word){
 }
 void oot_gpu_preview_stats(uint64_t out[2]){out[0]=a.preview.draws;out[1]=a.preview.exports;}
 int oot_gpu_port_command(uint32_t tag,uint32_t word){
+    /* The canonical live path already consumes these donor software
+     * markers as inert NOOPs. Allow exactly that subset in readonly FI.
+     * All actual resident copies/preview exports and other menu/HD markers
+     * remain excluded; report exact tags rather than a single bucket. */
+    if(a.fi_read_only&&tag>=0x54585434u&&tag<=0x54585439u){
+        fi_inert_markers++;return 1;
+    }
     if(a.fi_pass&&((tag>=0x5a434001u&&tag<=0x5a434007u)||
                   (tag>=0x54585434u&&tag<=0x54585444u))){
-        fail("intermediate special framebuffer/menu operation");return 1;
+        const char *why="other_special_marker";
+        switch(tag){
+        case 0x5a434001u:why="resident_copy_source";break;
+        case 0x5a434002u:why="resident_copy_dest";break;
+        case 0x5a434003u:why="resident_copy_opaque";break;
+        case 0x5a434004u:why="portrait_begin";break;
+        case 0x5a434005u:why="portrait_color";break;
+        case 0x5a434006u:why="portrait_end";break;
+        case 0x5a434007u:why="portrait_export";break;
+        case 0x5458543au:why="pause_alpha_begin";break;
+        case 0x5458543bu:why="pause_alpha_end";break;
+        case 0x5458543cu:why="title_alpha_begin";break;
+        case 0x5458543du:why="title_alpha_end";break;
+        case 0x5458543eu:why="hd_font_begin";break;
+        case 0x5458543fu:why="hd_font_end";break;
+        case 0x54585440u:why="file_select_marker";break;
+        case 0x54585441u:why="hd_bg_begin";break;
+        case 0x54585442u:why="hd_bg_end";break;
+        case 0x54585443u:why="hd_title_begin";break;
+        case 0x54585444u:why="hd_title_end";break;
+        }
+        fail(why);return 1;
     }
     /* Donor software high-resolution pause/preview helpers may memcpy stale
        RAM into the active framebuffer. They do not own pixels in live mode.
@@ -1750,6 +1787,8 @@ void oot_gpu_stop(void){
     for(unsigned i=0;i<fi_reason_count;i++)fprintf(stderr,"[native-fi-reject] reason=%s count=%llu first_cmd=%08x\n",
         fi_reasons[i].name,(unsigned long long)fi_reasons[i].count,fi_reasons[i].cmd);
     if(fi_reason_overflow)fprintf(stderr,"[native-fi-reject] reason=other count=%llu\n",(unsigned long long)fi_reason_overflow);
+    if(fi_inert_markers)fprintf(stderr,"[native-fi-markers] inert=%llu\n",(unsigned long long)fi_inert_markers);
+    fi_inert_markers=0;fi_deadline_ms=0;
     memset(&fi_metrics,0,sizeof fi_metrics);fi_reason_count=0;fi_reason_overflow=0;fi_last_reason=NULL;
     if(a.depth_tmem)fprintf(stderr,"[oot-depth-tmem] exports=%llu far_exports=%llu hits=%llu\n",
         (unsigned long long)a.tmem_depth_exports,(unsigned long long)a.tmem_depth_far_exports,(unsigned long long)a.tmem_depth_hits);

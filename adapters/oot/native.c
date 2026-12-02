@@ -4,6 +4,7 @@
 #include "rgds_memory.h"
 #include "zc_capture.h"
 #include "fi_replay.h"
+#include "rgds_fi_budget.h"
 #include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -27,6 +28,9 @@ struct rg64_oot_native {
     int probe_x,probe_y;
     ZcCapture capture;
     double canonical_ms,fi_step_ms[2];
+    RgdsFiCost canonical_cost,pose_cost[2];
+    uint64_t fi_backoff,fi_cooldown_skip,fi_canonical_skip,fi_pose_skip,fi_deadline_skip;
+    double canonical_sum,pose_sum[2];uint64_t canonical_count,pose_count[2];
     unsigned cooldown;
     uint64_t fi_requests,fi_attempts,fi_batches,fi_budget_skips,fi_rejected,fi_presents,fi_partial;
     uint64_t fi_invalid_packet,fi_replay_reject,fi_color_mismatch,fi_generation_reject,fi_late_reject;
@@ -132,7 +136,9 @@ int rg64_oot_native_task(rg64_oot_native *n,uintptr_t dl,uint32_t *commands){
         n->probe_task=0;
     }
     if(rc||gx.nBad||!oot_gpu_live_end_task())return fail(n);
-    *commands=gx.nCmd;n->tasks++;n->canonical_ms=oot_gpu_now_ms()-t0;return 1;
+    *commands=gx.nCmd;n->tasks++;n->canonical_ms=oot_gpu_now_ms()-t0;
+    n->canonical_sum+=n->canonical_ms;n->canonical_count++;
+    rgds_fi_cost_observe(&n->canonical_cost,n->canonical_ms,1);return 1;
 }
 int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
                             unsigned mode,const void *p1,const void *p2,size_t bytes,Rg64NativeFiBatch *b){
@@ -155,16 +161,15 @@ int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
      * request may admit one real intermediate if only that fits. */
     /* Back off repeated unsupported replay, but periodically probe to
      * recover after scene transitions. Do not skip the canonical task. */
-    if(valid&&n->attach&&n->fi_retry){n->fi_retry--;n->fi_budget_skips++;valid=0;}
-    /* Actual host presentation cost includes Dobra composition and SDL
-     * submission. Reserve it instead of assuming every scene costs 6 ms. */
-    double margin=n->presentation_ms*(mode==60?3:2);
-    if(margin<6.0)margin=6.0;
-    if(margin>20.0)margin=20.0;
-    const double budget=50.0-margin;
-    if(valid&&n->attach&&(n->cooldown||n->canonical_ms>budget)){
-        if(n->cooldown)n->cooldown--;
-        n->fi_budget_skips++;valid=0;
+    if(valid&&n->attach&&n->fi_retry){n->fi_retry--;n->fi_backoff++;valid=0;}
+    const double budget=rgds_fi_budget_limit(n->presentation_ms,mode);
+    double canonical=n->canonical_cost.estimate;
+    if(n->canonical_ms>canonical)canonical=n->canonical_ms;
+    if(valid&&n->attach&&n->cooldown){
+        n->cooldown--;n->fi_cooldown_skip++;n->fi_budget_skips++;valid=0;
+    }
+    if(valid&&n->attach&&canonical>budget-2){
+        n->fi_canonical_skip++;n->fi_budget_skips++;valid=0;
     }
     double t0=oot_gpu_now_ms();
     int budget_stop=0,invalid_pose=0;
@@ -172,19 +177,25 @@ int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
         n->fi_attempts++;
         for(unsigned i=0;i<2;i++)if(want&(1u<<i)){
             double elapsed=oot_gpu_now_ms()-t0;
-            if(n->attach&&((n->fi_step_ms[i]>0&&elapsed+n->canonical_ms+n->fi_step_ms[i]>budget)||
-                          elapsed+n->canonical_ms>budget)){
-                budget_stop=1;break;
+            if(n->attach&&!rgds_fi_cost_allow(&n->pose_cost[i],budget-elapsed-canonical)){
+                n->fi_pose_skip++;budget_stop=1;break;
             }
             const rg64_fi_packet *p=packets[i];uint32_t addr=0;
             if(p->step!=i+1||!oot_fi_bind(p,(uint32_t)dl,n->end)){n->fi_invalid_packet++;invalid_pose=1;break;}
             double start=oot_gpu_now_ms();
+            oot_gpu_fi_set_deadline(n->attach?t0+budget-canonical:0);
             int rc=oot_gpu_live_intermediate_readonly((uint32_t)dl,&b->ids[i],&addr);
+            oot_gpu_fi_set_deadline(0);
             oot_fi_replay_close();
             n->fi_step_ms[i]=oot_gpu_now_ms()-start;
+            n->pose_sum[i]+=n->fi_step_ms[i];n->pose_count[i]++;
             if(rc<0)return fail(n);
             if(!rc){
                 const char *why=oot_gpu_fi_last_reason();
+                if(!strcmp(why,"pose_deadline")){
+                    rgds_fi_cost_observe(&n->pose_cost[i],n->fi_step_ms[i],0);
+                    n->fi_deadline_skip++;budget_stop=1;break;
+                }
                 n->fi_replay_reject++;
                 if(n->fi_previous_reason&&!strcmp(n->fi_previous_reason,why))n->fi_reject_streak++;
                 else n->fi_reject_streak=1;
@@ -193,13 +204,10 @@ int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
                 invalid_pose=1;break;
             }
             if(!addr||(common&&common!=addr)){n->fi_color_mismatch++;invalid_pose=1;break;}
+            rgds_fi_cost_observe(&n->pose_cost[i],n->fi_step_ms[i],1);
             common=addr;good|=1u<<i;n->fi_reject_streak=0;n->fi_previous_reason=NULL;
         }
-        if(budget_stop){
-            n->fi_budget_skips++;
-            /* Forget a stale cost after a skip so cheaper scenes can recover. */
-            for(unsigned i=0;i<2;i++)if(!(good&(1u<<i)))n->fi_step_ms[i]=0;
-        }
+        if(budget_stop)n->fi_budget_skips++;
         if(invalid_pose)n->fi_rejected++;
     }
     if(!rg64_oot_native_task(n,dl,commands))return 0;
@@ -381,6 +389,12 @@ int rg64_oot_native_close(rg64_oot_native *n){
     if(n->fi_requests)fprintf(stderr,"[native-fi-admission] invalid_packet=%llu replay_reject=%llu color_mismatch=%llu generation_reject=%llu late_reject=%llu\n",
         (unsigned long long)n->fi_invalid_packet,(unsigned long long)n->fi_replay_reject,(unsigned long long)n->fi_color_mismatch,
         (unsigned long long)n->fi_generation_reject,(unsigned long long)n->fi_late_reject);
+    if(n->fi_requests)fprintf(stderr,"[native-fi-budget] backoff=%llu cooldown=%llu canonical=%llu predicted_pose=%llu aborted_pose=%llu late=%llu present_ms=%.3f canonical_avg_ms=%.3f pose1_avg_ms=%.3f pose2_avg_ms=%.3f canonical_est_ms=%.3f pose1_est_ms=%.3f pose2_est_ms=%.3f\n",
+        (unsigned long long)n->fi_backoff,(unsigned long long)n->fi_cooldown_skip,
+        (unsigned long long)n->fi_canonical_skip,(unsigned long long)n->fi_pose_skip,
+        (unsigned long long)n->fi_deadline_skip,(unsigned long long)n->fi_late_reject,n->presentation_ms,
+        n->canonical_count?n->canonical_sum/n->canonical_count:0,n->pose_count[0]?n->pose_sum[0]/n->pose_count[0]:0,
+        n->pose_count[1]?n->pose_sum[1]/n->pose_count[1]:0,n->canonical_cost.estimate,n->pose_cost[0].estimate,n->pose_cost[1].estimate);
     zc_capture_close(&n->capture);
     gx_tex_flush();oot_gpu_stop();free(n);
     return 1;
