@@ -83,7 +83,40 @@ checked packed draws, cut-off pixels and preserved repeat after a texture
 resize using software Mesa. Its AArch64 executable linked with BananaOS
 libraries, but has not run on the handheld.
 
-The next blocker is a thin opt-in MK64 donor integration with explicit handling
-for the bypass calls. Start with one viewport and one race; keep F-Zero's
-framebuffer access and Star Fox's HUD paths explicit rather than treating an
-identical function table as proof of renderer compatibility.
+## MK64 native code gate (ROM-free)
+
+The pinned Mario Kart 64 donor now has a compile-only `PLAT=bananaos` recipe.
+It uses the actual handheld makefile's game code and software-renderer flags,
+targets AArch64 Cortex-A55, uses the donor SDL2 window path, and does not
+select the Mini's SDL1, worker, clock or GPIO platform code. The patch aligns
+the PI/DMA declarations with the port shim, keeps the minimap texture pointer
+at native width, and leaves the ARMv7-only scalar `usat` path on ARM32.
+
+```sh
+python3 tools/miyoo64-port.py prepare mk64 /path/to/miyoo64 /tmp/mk64-private
+python3 tools/miyoo64-romfree.py mk64 /tmp/mk64-private /path/to/banana-sdk /tmp/mk64-romfree.json
+```
+
+The sweep generated the 20 course link-only address headers from source, then
+compiled 137 of 177 listed C units with the release-derived BananaOS SDK.
+The other 40 stopped at missing generated asset includes; no unrelated
+compile errors were detected in the ROM-free sweep. It includes the CPU
+Fast3D frontend, software rasterizer, SDL2 video and audio. The platform
+probe linked the real Kart window source to BananaOS SDL2 as ELF64 AArch64
+with no RPATH/RUNPATH. Stubbed game callbacks keep this link probe private
+and ROM-free. The probe was not executed; no complete game was linked.
+
+The compile gate intentionally refuses the regular `all` target: the donor's
+`tools/psp/make_assets.py` reads ELF32 sections and ABS32 relocations, and
+`tools/psp/emit_recipes.py` and `src/port/sdl/assets_handheld.c` work with
+32-bit relocation words. Link-time addresses below 4 GiB do not make a
+four-byte write equivalent to reconstructing an eight-byte pointer. Prove
+an ELF64/ABS64 private round trip and audit remaining packed-field versus
+host-pointer casts before porting the extraction path or testing on hardware.
+
+For RGDS64 integration, keep the SDL2 CPU path as the comparison baseline.
+Exercise a single race viewport with HUD/2D, fog, texadd/texlerp and edge
+rules explicitly mapped before enabling GPU playback; multi-viewport split
+screen remains a separate gate. Keep F-Zero's framebuffer access and Star
+Fox's HUD paths explicit rather than treating identical function tables as
+proof of renderer compatibility.
