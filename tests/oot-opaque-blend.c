@@ -23,14 +23,16 @@ static void select_fb(uint32_t addr){
 }
 int main(int argc,char **argv){
     const int legacy=argc==2&&!strcmp(argv[1],"--legacy");
+    const int selectors=argc==2&&!strcmp(argv[1],"--selectors");
     int rc=1,started=0;
     rg64 *r=NULL;
     void *mem=mmap((void*)(uintptr_t)BASE,SPAN,PROT_READ|PROT_WRITE,
                    MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0);
     CHECK(mem==(void*)(uintptr_t)BASE);
     CHECK(!unsetenv("RG64_ZC_LEGACY_BLEND"));
-    if(legacy)CHECK(!unsetenv("RG64_OOT_OPAQUE_BLEND"));
+    if(legacy||selectors)CHECK(!unsetenv("RG64_OOT_OPAQUE_BLEND"));
     else CHECK(!setenv("RG64_OOT_OPAQUE_BLEND","1",1));
+    CHECK(!setenv("RG64_OOT_BLEND_SELECTORS",selectors?"1":"0",1));
     uint8_t *fb=(void*)(uintptr_t)FB,*ref=(void*)(uintptr_t)REF;
     gx_ram_end=BASE+SPAN;gx_rdp_init();
     gx_fast=0;gx_hr_max=gx_hr_max_opt=320;gx_hr_fixo=1;gx_pontilhado=0;
@@ -44,24 +46,33 @@ int main(int argc,char **argv){
     CHECK(oot_gpu_live_start(r));started=1;
     const uint32_t pass=(3u<<26)|(2u<<18),fogshade=(3u<<30)|(2u<<26);
     const uint32_t xlu=(1u<<22);
-    const struct {uint32_t cyc,mode;int reject,corrected;} cases[]={
+    const struct {uint32_t cyc,mode;int reject,corrected,no_force;} cases[]={
         {GX_CYC_1,pass,0,1},                 /* G_RM_OPA_SURF */
         {GX_CYC_2,pass|(pass>>2),0,1},       /* G_RM_PASS + OPA_SURF2 */
         {GX_CYC_2,fogshade|(pass>>2),0,1},   /* FOG_SHADE_A + OPA_SURF2 */
         {GX_CYC_1,pass,1,0},                 /* reject before forcing alpha */
         {GX_CYC_1,xlu,0,0},                  /* true SRC_ALPHA over memory */
-        {GX_CYC_1,pass|GX_RM_CVG_X_ALPHA,1,0},/* coverage rejects low alpha */
+        {GX_CYC_1,pass|GX_RM_CVG_X_ALPHA,1,0,0},/* coverage rejects low alpha */
+        {GX_CYC_2,(3u<<30)|(1u<<26)|(pass>>2),0,1,0}, /* fog color alpha */
+        {GX_CYC_1,fogshade,0,1,0}, /* single-cycle fog blend */
+        {GX_CYC_2,fogshade|(pass>>2),0,1,1}, /* no FORCE_BL */
+        {GX_CYC_2,(3u<<30)|(pass>>2),0,1,0}, /* combiner alpha fog */
+        {GX_CYC_2,(3u<<30)|(pass>>2)|GX_RM_ALPHA_CVG_SEL,0,1,0},
+        {GX_CYC_1,3u<<30,0,1,1}, /* select fog directly */
+        {GX_CYC_1,xlu|GX_RM_ALPHA_CVG_SEL,0,1,0},
+        {GX_CYC_2,fogshade|(pass>>2),1,0,0}, /* reject before fog/opacity */
     };
     const int shade[4]={255,255,255,128};
     GxVtx v[3]={{0}};
     v[0].sx=0;v[0].sy=0;v[1].sx=320;v[1].sy=0;v[2].sx=160;v[2].sy=240;
     for(unsigned i=0;i<3;i++){v[i].sz=.5f;v[i].w=1;v[i].r=v[i].g=v[i].b=255;v[i].a=128;}
     const unsigned p=2u*(120u*320u+160u);
-    for(unsigned i=0;i<sizeof cases/sizeof cases[0];i++){
+    for(unsigned i=0;i<(selectors?sizeof cases/sizeof cases[0]:6u);i++){
         CHECK(oot_gpu_live_invalidate(FB,320*240*2));
         for(unsigned k=0;k<320u*240u;k++){set16(fb+2*k,0x003f);set16(ref+2*k,0x003f);}
         gx.omH=cases[i].cyc<<GX_CYC_SHIFT;
-        gx.omL=GX_RM_FORCE_BL|cases[i].mode;
+        gx.omL=(cases[i].no_force?0:GX_RM_FORCE_BL)|cases[i].mode;
+        gx.fogc[3]=192;
         gx.prim[3]=i==5?16:64;
         if(cases[i].reject&&i!=5)gx.omL|=1u;
         gx.blendc[3]=128;

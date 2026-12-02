@@ -57,6 +57,8 @@ typedef struct {
     int bound_w,bound_h;
     unsigned trace_binds;int trace,legacy_raster,legacy_blender,restore_depth,opaque_blender;
     uint64_t opaque_blend_draws;
+    int selector_blender;
+    uint64_t selector_supported,selector_unsupported;
     uint64_t depth_imports,depth_import_skipped;
     uint32_t captured_depth_addr;
     int captured_depth_keep;
@@ -445,6 +447,45 @@ static int donor_opaque_blend(uint32_t l,unsigned cyc){
         ((l&mask0)==pass0||(l&mask0)==fog0);
     return 0;
 }
+/* Exact selector subset of the pinned donor's blend_cycle/gx_pipe_px.
+ * All accepted non-memory operations are representable as a pass or one
+ * fog mix. Do not advertise arbitrary RDP blending/coverage equivalence. */
+static int selector_blend(uint32_t l,unsigned cyc,rg64_state *s,rg64_material *m){
+    const unsigned force=!!(l&GX_RM_FORCE_BL);
+    const unsigned full_alpha=(l&GX_RM_ALPHA_CVG_SEL)&&!(l&GX_RM_CVG_X_ALPHA);
+    unsigned p0=(l>>30)&3u,a0=(l>>26)&3u,m0=(l>>22)&3u,b0=(l>>18)&3u;
+    unsigned p1=(l>>28)&3u,a1=(l>>24)&3u,m1=(l>>20)&3u,b1=(l>>16)&3u;
+    unsigned fog=RG64_FOG_OFF,blend=0;
+    if(cyc==GX_CYC_1&&!force){
+        if(p0==3)fog=RG64_FOG_FULL;
+        else if(p0!=0)return 0;
+    }else{
+        /* With P=M=IN, the donor's normalized blend is exactly IN,
+         * including its zero-weight fallback. */
+        if(p0==0&&m0==0){}
+        else if(p0==3&&m0==0&&b0==0){
+            fog=a0==0?(full_alpha?RG64_FOG_FULL:RG64_FOG_COMBINER_ALPHA):
+                a0==1?RG64_FOG_COLOR_ALPHA:a0==2?RG64_FOG_SHADE_ALPHA:RG64_FOG_OFF;
+        }else if(cyc==GX_CYC_1&&force&&p0==0&&a0==0&&m0==1&&b0==0)blend=1;
+        else return 0;
+        if(cyc==GX_CYC_2){
+            if(!force){
+                if(p1==3)fog=RG64_FOG_FULL;
+                else if(p1!=0)return 0;
+            }else if(p1==0&&m1==0){}
+            else if(p1==0&&a1==0&&m1==1&&b1==0)blend=1;
+            else return 0;
+        }
+    }
+    s->blend=blend;
+    m->fog_blend=(uint8_t)fog;
+    if(fog)memcpy(m->fog_color,gx.fogc,4);
+    /* Alpha rejection still sees the combiner result. Full alpha applies
+     * only afterward, as in the donor. GL memory blending remains a
+     * quantized approximation to the donor's RGBA16 destination. */
+    m->opaque_after_alpha_test=!blend||full_alpha;
+    return 1;
+}
 static int material(rg64_state *s,rg64_material *m,int kind,int copy){
     int is_rect=kind!=0;
     unsigned cyc=(gx.omH>>GX_CYC_SHIFT)&3u;
@@ -474,6 +515,10 @@ static int material(rg64_state *s,rg64_material *m,int kind,int copy){
        ((gx.omL>>18)&3u)==0u&&((gx.omL>>28)&3u)==0u&&
        (!s->blend||(((gx.omL>>24)&3u)==0u&&((gx.omL>>20)&3u)==1u&&((gx.omL>>16)&3u)==0u))){
         m->fog_blend=1;memcpy(m->fog_color,gx.fogc,4);
+    }
+    if(a.selector_blender&&!a.legacy_blender&&!copy){
+        if(selector_blend(gx.omL,cyc,s,m))a.selector_supported++;
+        else a.selector_unsupported++;
     }
     if(!is_rect&&(gx.geom&GX_G_FOG)&&!m->fog_blend)a.approx_fog++;
     if(copy){
@@ -922,7 +967,10 @@ void oot_gpu_reading(const void *p){
 }
 int oot_gpu_start(rg64 *r){
     if(!r||(a.r&&a.r!=r))return 0;
-    memset(&a,0,sizeof a);a.r=r;a.sc[0]=-1;a.probe_x=-1;a.bound_w=W;a.bound_h=H;return 1;
+    memset(&a,0,sizeof a);a.r=r;a.sc[0]=-1;a.probe_x=-1;a.bound_w=W;a.bound_h=H;
+    const char *selectors=getenv("RG64_OOT_BLEND_SELECTORS");
+    a.selector_blender=selectors&&!strcmp(selectors,"1");
+    return 1;
 }
 int oot_gpu_replay_depth(uint32_t address,int keep){
     if(!a.r||a.live||a.fi_pass||a.nd||!valid_range(address,W*H*2u)||
@@ -1386,6 +1434,8 @@ int oot_gpu_live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr){
     return ok?1:0;
 }
 void oot_gpu_stop(void){
+    if(a.selector_blender)fprintf(stderr,"[oot-blend-selectors] supported=%llu fallback=%llu (memory blend approximate)\n",
+        (unsigned long long)a.selector_supported,(unsigned long long)a.selector_unsupported);
     if(a.live)fprintf(stderr,"[oot-texture-storage] reuse=%d creates=%llu reuses=%llu bytes=%llu\n",
         a.texture_reuse,(unsigned long long)a.texture_creations,
         (unsigned long long)a.texture_reuses,(unsigned long long)a.texture_upload_bytes);

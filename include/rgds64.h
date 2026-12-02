@@ -36,13 +36,15 @@ typedef struct {
  * Alpha compare: 0 off, 1 threshold, 3 donor Bayer dither.
  * coverage_times_alpha implements
  * the reference's low-alpha rejection, not full RDP coverage. */
+enum { RG64_FOG_OFF=0, RG64_FOG_SHADE_ALPHA=1, RG64_FOG_COLOR_ALPHA=2,
+       RG64_FOG_COMBINER_ALPHA=3, RG64_FOG_FULL=4 };
 typedef struct {
     uint32_t combine_w0, combine_w1, cycles, texture1;
     uint8_t primitive[4], environment[4];
     uint8_t lod_fraction, primitive_lod_fraction;
     uint8_t alpha_compare, alpha_threshold, coverage_times_alpha;
     rg64_tile tile[2];
-    /* Supported first blender cycle: FOG*SHADE_A + IN*(1-SHADE_A).
+    /* Fog interpolation policy: RG64_FOG_* values. RGB = FOG*A+IN*(1-A).
      * This is not a general framebuffer-dependent RDP blender. */
     uint8_t fog_blend, fog_color[4];
     /* Donor opaque output, AFTER alpha/coverage rejection. */

@@ -178,8 +178,12 @@ int rg64_combiner_eval(const rg64_material *m, const uint8_t t0[4],
         for(int i=0;i<4;++i){v[V_COMB+i]=result[i];v[V_T0+i]=v[V_T1+i];}
     }
     evaluate_cycle(&c.cy[1],v,result);
-    if(m->fog_blend)for(int i=0;i<3;i++)
-        result[i]=(m->fog_color[i]*shade[3]+result[i]*(255-shade[3]))/255;
+    if(m->fog_blend){
+        int fog_a=m->fog_blend==RG64_FOG_COLOR_ALPHA?m->fog_color[3]:
+            m->fog_blend==RG64_FOG_COMBINER_ALPHA?result[3]:
+            m->fog_blend==RG64_FOG_FULL?255:shade[3];
+        for(int i=0;i<3;i++)result[i]=(m->fog_color[i]*fog_a+result[i]*(255-fog_a))/255;
+    }
     if(m->opaque_after_alpha_test)result[3]=255;
     for(int i=0;i<4;++i)out[i]=(uint8_t)result[i];
     return 1;
@@ -299,7 +303,7 @@ int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes
          "if(alpha_mode==3){const int b[16]=int[16](0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5);\n"
          "int x=int(gl_FragCoord.x)&3;int y=(target_height-1-int(gl_FragCoord.y))&3;\n"
          "if(result.a<b[4*y+x]*16+8)discard;}\n"
-         "if(fog_blend!=0)result.rgb=(fog_color.rgb*sh.a+result.rgb*(255-sh.a))/255;\n"
+         "if(fog_blend!=0){int fa=fog_blend==2?fog_color.a:fog_blend==3?result.a:fog_blend==4?255:sh.a;result.rgb=(fog_color.rgb*fa+result.rgb*(255-fa))/255;}\n"
          "if(opaque_after_alpha_test!=0)result.a=255;\n"
          "frag=vec4(result)/255.0;");
     if(resident_decal==RG64_DEPTH_RECEIVER_WRITE)

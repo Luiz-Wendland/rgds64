@@ -260,6 +260,8 @@ if(RG64_OOT_SOURCE)
     target_link_libraries(rgds64-oot-opaque-blend-test PRIVATE rgds64-oot-adapter)
     add_test(NAME oot-opaque-blend-reference COMMAND rgds64-oot-opaque-blend-test)
     add_test(NAME oot-opaque-blend-legacy COMMAND rgds64-oot-opaque-blend-test --legacy)
+    add_test(NAME oot-blend-selectors COMMAND rgds64-oot-opaque-blend-test --selectors)
+    set_tests_properties(oot-blend-selectors PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
     set_tests_properties(oot-opaque-blend-reference oot-opaque-blend-legacy PROPERTIES
         ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1" TIMEOUT 60)
     # Direct canonical adapter: independent of the socket/memfd worker and SDL.
