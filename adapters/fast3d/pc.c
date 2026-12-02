@@ -41,7 +41,6 @@ rg64_f3d_result rg64_f3d_probe(uint32_t id, rg64_f3d_layout *out)
     out->stride_floats = 4 + (out->texture_mask ? 2 : 0)
         + ((id & F3D_FOG) ? 4 : 0) + out->inputs * (3 + out->alpha);
     if (id & F3D_FOG) return RG64_F3D_FOG;
-    if (id & F3D_EDGE) return RG64_F3D_EDGE;
     if (id & F3D_NOISE) return RG64_F3D_NOISE;
     if (out->inputs > 1) return RG64_F3D_MULTIPLE_INPUTS;
 

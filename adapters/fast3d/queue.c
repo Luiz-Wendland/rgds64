@@ -24,6 +24,13 @@ rg64_f3d_result rg64_f3d_queue(rg64 *r, uint32_t id,
         .combine_w0=layout.combine_w0,.combine_w1=layout.combine_w1,.cycles=1,
         .texture1=(layout.texture_mask & 2) ? tex1 : 0,
     };
+    /* Stock PC Fast3D texture edge discards at alpha <= 0.3 and
+       makes surviving fragments opaque. This cutoff is on RGDS64's
+       quantized combiner result, not an equivalence proof at edges. */
+    if (layout.alpha && (layout.shader_id & (1u << 26))) {
+        material.alpha_compare = RG64_ALPHA_CUTOUT;
+        material.alpha_threshold = 77;
+    }
     return rg64_submit_material(r, &gl, &material, scratch, triangles * 3)
         ? RG64_F3D_OK : RG64_F3D_RENDERER;
 }

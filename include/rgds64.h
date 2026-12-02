@@ -31,9 +31,12 @@ typedef struct {
     uint16_t uls, ult, clip_width, clip_height;
 } rg64_tile;
 
+enum { RG64_ALPHA_NONE=0, RG64_ALPHA_THRESHOLD=1, RG64_ALPHA_CUTOUT=2 };
+
 /* N64 combiner state. cycles must be 1 or 2. Missing textures are transparent
  * black, matching the Miyoo reference. Each tile has its own addressing state.
- * Alpha compare implements threshold mode; coverage_times_alpha implements
+ * Alpha compare can reject below threshold or make surviving cutouts opaque;
+ * coverage_times_alpha implements
  * the reference's low-alpha rejection, not full RDP coverage. */
 typedef struct {
     uint32_t combine_w0, combine_w1, cycles, texture1;

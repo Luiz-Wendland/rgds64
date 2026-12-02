@@ -259,6 +259,7 @@ int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes
     if(cycles==2)cycle(&s,&c->cy[0],0,"comb");
     cycle(&s,&c->cy[1],cycles==2,"ivec4 result");
     emit(&s,"if((alpha_mode!=0&&result.a<alpha_ref)||(coverage_alpha!=0&&result.a<32))discard;\n"
+         "if(alpha_mode==2)result.a=255;\n"
          "frag=vec4(result)/255.0;}\n");
     return s.ok;
 }
