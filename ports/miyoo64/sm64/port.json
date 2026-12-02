@@ -33,7 +33,8 @@
     "0024-measured-performance-dashboard.patch",
     "0025-remove-redundant-menu-paths.patch",
     "0026-remove-dead-fast3d-timing.patch",
-    "0027-stable-texture-index-and-batches.patch"
+    "0027-stable-texture-index-and-batches.patch",
+    "0028-experimental-vertex-stream.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -122,7 +123,8 @@
     "SM64 rich overlay exposes only General, Controls and Graphics; no duplicate swap collector or legacy N64 button masking",
     "Fast3D draw ordering, buffer contents, texture imports and render API calls unchanged; dead donor profiling timers removed",
     "overlay retains only two CPU skin pages and preserves GL pixel store/PBO state around capture/upload; in-place conversion matches original RGBA pixels",
-    "stable per-slot texture eviction preserves other active tile, identity includes size/pitch/palette; repeated unchanged texture load does not flush batch"
+    "stable per-slot texture eviction preserves other active tile, identity includes size/pitch/palette; repeated unchanged texture load does not flush batch",
+    "optional RGDS_SM64_VERTEX_STREAM=1 appends mixed-stride batches to an orphaned 1 MiB VBO; EGL pixel parity with donor"
   ],
   "distribution": "source-and-patches-only",
   "stage": {
@@ -262,6 +264,10 @@
     {
       "common": "rgds_texture_index.h",
       "target": "port/src/pc/gfx/rgds_texture_index.h"
+    },
+    {
+      "common": "rgds_vertex_stream.h",
+      "target": "port/src/pc/gfx/rgds_vertex_stream.h"
     }
   ],
   "stage_support": [

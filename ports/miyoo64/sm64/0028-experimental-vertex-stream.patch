@@ -1,0 +1,60 @@
+--- a/super-mario-64/port/src/pc/gfx/gfx_opengl.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_opengl.c
+@@ -29,6 +29,11 @@
+ 
+ #include "gfx_cc.h"
+ #include "gfx_rendering_api.h"
++#ifdef RGDS_BANANAOS
++#include "rgds_vertex_stream.h"
++static RgdsVertexStream vertex_stream;
++static bool stream_enabled;
++#endif
+ 
+ struct ShaderProgram {
+     uint32_t shader_id;
+@@ -498,7 +503,22 @@
+ }
+ 
+ static void gfx_opengl_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t buf_vbo_num_tris) {
+-    //printf("flushing %d tris\n", buf_vbo_num_tris);
++#ifdef RGDS_BANANAOS
++    const size_t vertices=3*buf_vbo_num_tris;
++    const size_t bytes=sizeof(float)*buf_vbo_len;
++    RgdsStreamRange range;
++    if(stream_enabled&&vertices&&bytes%vertices==0&&
++       rgds_vertex_stream_plan(&vertex_stream,bytes,bytes/vertices,&range)){
++        if(range.orphan)
++            glBufferData(GL_ARRAY_BUFFER,RGDS_STREAM_BYTES,NULL,GL_STREAM_DRAW);
++        glBufferSubData(GL_ARRAY_BUFFER,(GLintptr)range.offset,(GLsizeiptr)bytes,buf_vbo);
++        glDrawArrays(GL_TRIANGLES,range.first,(GLsizei)vertices);
++        return;
++    }
++    /* A fallback redefines the same VBO, so the next stream draw must
++     * orphan it rather than assuming the previous allocation still exists. */
++    rgds_vertex_stream_begin(&vertex_stream);
++#endif
+     glBufferData(GL_ARRAY_BUFFER, sizeof(float) * buf_vbo_len, buf_vbo, GL_STREAM_DRAW);
+     glDrawArrays(GL_TRIANGLES, 0, 3 * buf_vbo_num_tris);
+ }
+@@ -508,6 +528,11 @@
+     glewInit();
+ #endif
+     
++#ifdef RGDS_BANANAOS
++    const char *stream=SDL_getenv("RGDS_SM64_VERTEX_STREAM");
++    stream_enabled=stream&&stream[0]=='1'&&!stream[1];
++    fprintf(stderr,"[rgds-fast3d] vertex_upload=%s\n",stream_enabled?"append-1mib":"donor");
++#endif
+     glGenBuffers(1, &opengl_vbo);
+     
+     glBindBuffer(GL_ARRAY_BUFFER, opengl_vbo);
+@@ -521,6 +546,9 @@
+ 
+ static void gfx_opengl_start_frame(void) {
+     frame_count++;
++#ifdef RGDS_BANANAOS
++    if(stream_enabled)rgds_vertex_stream_begin(&vertex_stream);
++#endif
+ 
+     glDisable(GL_SCISSOR_TEST);
+     glDepthMask(GL_TRUE); // Must be set to clear Z-buffer

@@ -445,3 +445,13 @@ Sampler/state changes still flush before modification. The index test drives
 thousands of evictions with a deliberately tiny cache, verifies all chains
 and ensures the protected tile survives. Device A/B and visual verification
 of palette-heavy scenes remain mandatory.
+
+### Experimental vertex streaming
+
+RGDS_SM64_VERTEX_STREAM=1 enables an append-only 1 MiB VBO per render.
+Each batch is aligned to its actual vertex stride and drawn at a matching
+first vertex. Orphan at first batch and capacity wrap, never overwrite
+in-flight ranges. Original glBufferData-per-batch remains default because
+Mali/Panfrost allocation and upload behavior needs real A/B measurements.
+A mixed-stride GLES3 fixture compares all rendered pixels against the donor
+upload strategy. No shader inputs or draw order change.
