@@ -71,6 +71,7 @@ static void set_test_material(uint32_t shadow_mode,int textured){
 int main(int argc,char **argv){
     int legacy=argc==2&&!strcmp(argv[1],"--legacy"),rc=1,started=0;
     const int tilecache=argc==2&&!strcmp(argv[1],"--tile-cache");
+    const int texture_mask=argc==2&&!strcmp(argv[1],"--texture-mask");
     const int texture_reuse=argc==2&&!strcmp(argv[1],"--texture-reuse");
     const int texture_cache=texture_reuse||(argc==2&&!strcmp(argv[1],"--texture-cache"));
     const int next=argc==2&&(!strcmp(argv[1],"--next-shadow")||!strcmp(argv[1],"--next-path"));
@@ -101,6 +102,31 @@ int main(int argc,char **argv){
     v[0].sx=0;v[0].sy=0;v[1].sx=320;v[1].sy=0;
     v[2].sx=320;v[2].sy=240;v[3].sx=0;v[3].sy=240;
     for(unsigned i=0;i<4;i++){v[i].sz=.5f;v[i].w=1;v[i].r=v[i].a=255;}
+    if(texture_mask){
+        memset(fb,0,320*240*2);select_fb(FB);
+        gx.geom=0;gx.omL=0;gx.omH=0;
+        gx.texTile=0;gx.tile[0]=gx.tile[1]=(GxTile){.cms=2,.cmt=2};
+        uint32_t red=0xff0000ffu,green=0xff00ff00u;
+        GxTex t0={.w=1,.h=1,.clipw=1,.cliph=1,.px=&red,.key=1},
+              t1={.w=1,.h=1,.clipw=1,.cliph=1,.px=&green,.key=2};
+        CHECK(rg64_profile_begin(r)&&oot_gpu_live_begin_task());
+        gx.texDirty=0;gx.rtex[0]=&t0;gx.rtex[1]=&t1;
+        /* SHADE samples neither texture. */
+        draw_quad(v);
+        rg64_profile profile;
+        CHECK(rg64_flush(r)&&rg64_get_profile(r,&profile)&&profile.texture_creates==0);
+        /* In two-cycle mode the final TEXEL0 samples physical slot 1.
+         * First cycle selects shade; both RGB and alpha select TEXEL0 in second. */
+        gx.omH=GX_CYC_2<<GX_CYC_SHIFT;
+        gx.combW0=(15u<<20)|(31u<<15)|(7u<<12)|(7u<<9)|(15u<<5)|31u;
+        gx.combW1=(15u<<28)|(15u<<24)|(7u<<21)|(7u<<18)|(4u<<15)|(7u<<12)|(4u<<9)|(1u<<6)|(7u<<3)|1u;
+        draw_quad(v);
+        CHECK(oot_gpu_live_end_task()&&rg64_get_profile(r,&profile)&&profile.texture_creates==1&&profile.texture_bytes==4);
+        uint32_t addresses[16];unsigned count=0;
+        CHECK(oot_gpu_live_sync(FB,320*240*2,addresses,16,&count)&&count==1);
+        CHECK(get16(fb+pixel(160,120))==0x07c1u);
+        puts("unused texture slots skipped; two-cycle TEXEL0 remap retained");rc=0;goto done;
+    }
     if(texture_cache){
         memset(fb,0,320*240*2);
         select_fb(FB);

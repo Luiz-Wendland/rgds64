@@ -69,7 +69,7 @@ struct rg64 {
     rg64_stats stats;
     rg64_profile profile;
     int profiling, failed;
-    int shader_metrics, receiver_dz, decal_direct, texture_batch_safe;
+    int shader_metrics, receiver_dz, decal_direct, texture_batch_safe, canonical_shaders;
     uint64_t vertex_compiles, fragment_compiles, program_links;
     uint64_t compile_failures, link_failures, vertex_ns, fragment_ns, link_ns;
     uint64_t material_evictions, depth_blits, depth_readbacks, depth_samples;
@@ -196,13 +196,17 @@ static GLuint link_program(rg64 *r,GLuint v,GLuint f,char *out,size_t n){
 }
 static const char *vertex_source = "#version 300 es\nlayout(location=0) in vec4 p;layout(location=1) in vec2 uv;layout(location=2) in vec4 c;out vec2 t;out vec4 shade;uniform highp int affine_shade;void main(){gl_Position=p;t=uv;shade=affine_shade!=0?c*p.w:c;}\n";
 static MaterialProgram *material_program(rg64 *r,const rg64_material *m,int resident_decal){
-    uint32_t w0=m->combine_w0&0xffffffu;
+    uint32_t w0=m->combine_w0&0xffffffu,w1=m->combine_w1;
+    /* One-cycle shader generation never observes the first packed bank.
+     * Keep both banks in two-cycle mode; do not canonicalize uniforms or
+     * change draw order. This removes only proven dead selector bits. */
+    if(r->canonical_shaders&&m->cycles==1){w0&=0x1ffu;w1&=0x0ffc01ffu;}
     unsigned tile_modes=m->tile[0].mode|((unsigned)m->tile[1].mode<<2);
     unsigned modes=tile_modes|((unsigned)resident_decal<<4);
     MaterialProgram *slot=&r->shaders[0];
     for(unsigned i=0;i<PROGRAM_CACHE_SIZE;++i){
         MaterialProgram *p=&r->shaders[i];
-        if(p->program&&p->w0==w0&&p->w1==m->combine_w1&&p->cycles==m->cycles&&p->modes==modes){
+        if(p->program&&p->w0==w0&&p->w1==w1&&p->cycles==m->cycles&&p->modes==modes){
             p->age=++r->shader_age;r->stats.shader_hits++;return p;
         }
         if(!p->program||(slot->program&&p->age<slot->age))slot=p;
@@ -211,7 +215,7 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m,int resi
     uint64_t started=profile_start(r);
     rg64_combiner c;
     char fragment[8192],log[1024]="shader compile failed";
-    rg64_decode_combiner(&c,w0,m->combine_w1);
+    rg64_decode_combiner(&c,w0,w1);
     if(!rg64_combiner_fragment(&c,m->cycles,tile_modes,resident_decal,fragment,sizeof fragment))return NULL;
     GLuint f=shader(r,GL_FRAGMENT_SHADER,fragment,log,sizeof log);
     if(!f){fprintf(stderr,"rgds64: %s\n",log);return NULL;}
@@ -224,7 +228,7 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m,int resi
         if(r->shader_metrics)r->material_evictions++;
         glDeleteProgram(slot->program);
     }
-    *slot=(MaterialProgram){.w0=w0,.w1=m->combine_w1,.cycles=m->cycles,.modes=modes,.program=program,
+    *slot=(MaterialProgram){.w0=w0,.w1=w1,.cycles=m->cycles,.modes=modes,.program=program,
         .age=++r->shader_age,.textures=rg64_combiner_textures(&c,m->cycles)};
 #define LOC(name) slot->name=glGetUniformLocation(program,#name)
     LOC(tex0);LOC(tex1);LOC(prim);LOC(envc);LOC(lod);LOC(plod);
@@ -293,6 +297,8 @@ static rg64 *allocate_renderer(int w,int h,char *out,size_t n){
     r->decal_direct=direct&&strcmp(direct,"1")==0;
     const char *safe=getenv("RG64_TEXTURE_BATCH_SAFE");
     r->texture_batch_safe=safe&&!strcmp(safe,"1");
+    const char *canonical=getenv("RG64_SHADER_CANONICAL");
+    r->canonical_shaders=canonical&&!strcmp(canonical,"1");
     if(r->receiver_dz||r->decal_direct)
         fprintf(stderr,"[rg64-decal-config] receiver_dz=%d direct=%d\n",r->receiver_dz,r->decal_direct);
     r->display=EGL_NO_DISPLAY;r->surface=EGL_NO_SURFACE;r->context=EGL_NO_CONTEXT;

@@ -118,6 +118,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang
         "-Wl,--wrap=glCreateShader" "-Wl,--wrap=glCompileShader" "-Wl,--wrap=glDeleteShader"
         "-Wl,--wrap=glCreateProgram" "-Wl,--wrap=glLinkProgram" "-Wl,--wrap=glDeleteProgram")
     add_test(NAME shader-reuse COMMAND rgds64-shader-reuse)
+    add_test(NAME shader-canonical COMMAND rgds64-shader-reuse --canonical)
+    set_tests_properties(shader-canonical PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1;RG64_RECEIVER_DZ=0;RG64_SHADER_CANONICAL=1")
     set_tests_properties(shader-reuse PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1;RG64_RECEIVER_DZ=0")
 endif()
 
@@ -244,6 +246,8 @@ if(RG64_OOT_SOURCE)
     add_test(NAME oot-depth-init-legacy COMMAND rgds64-oot-depth-init-test --legacy)
     add_test(NAME oot-depth-tile-cache COMMAND rgds64-oot-depth-init-test --tile-cache)
     set_tests_properties(oot-depth-tile-cache PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1;RG64_OOT_DEPTH_TILE_CACHE=1")
+    add_test(NAME oot-unused-texture-mask COMMAND rgds64-oot-depth-init-test --texture-mask)
+    set_tests_properties(oot-unused-texture-mask PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1;RG64_OOT_TEXTURE_MASK=1")
     add_test(NAME oot-texture-cache-control COMMAND rgds64-oot-depth-init-test --texture-cache)
     add_test(NAME oot-texture-cache-reuse COMMAND rgds64-oot-depth-init-test --texture-reuse)
     set_tests_properties(oot-texture-cache-control PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1;RG64_OOT_TEXTURE_REUSE=0")

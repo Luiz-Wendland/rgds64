@@ -44,7 +44,9 @@ jobs:
           "$RUNNER_TEMP/shader-baseline" --baseline "$RUNNER_TEMP/baseline.rgba"
           build/rgds64-shader-reuse "$RUNNER_TEMP/foundation.rgba"
           cmp "$RUNNER_TEMP/baseline.rgba" "$RUNNER_TEMP/foundation.rgba"
-          sha256sum "$RUNNER_TEMP/baseline.rgba" "$RUNNER_TEMP/foundation.rgba"
+          RG64_SHADER_CANONICAL=1 build/rgds64-shader-reuse --canonical "$RUNNER_TEMP/canonical.rgba"
+          cmp "$RUNNER_TEMP/baseline.rgba" "$RUNNER_TEMP/canonical.rgba"
+          sha256sum "$RUNNER_TEMP/baseline.rgba" "$RUNNER_TEMP/foundation.rgba" "$RUNNER_TEMP/canonical.rgba"
           git worktree remove "$base"
       - run: python3 tests/native-sdk.py
       - run: python3 tools/native-library-package.py --help

@@ -50,6 +50,10 @@ typedef struct {
     /* Donor opaque output, AFTER alpha/coverage rejection. */
     uint8_t opaque_after_alpha_test;
 } rg64_material;
+/* Texture dependencies of the current combiner, including alpha and the
+ * cycle-1 TEXEL0 remap. Bit 0/1 denotes physical texture slot 0/1.
+ * Pure CPU query; no renderer, GL state, or guest addresses. */
+unsigned rg64_material_texture_mask(const rg64_material *material);
 rg64 *rg64_create(int width, int height, char *error, size_t error_size);
 /* Attach to a caller-owned, fresh GLES3 EGL context and drawable. RGDS64
  * requires exclusive GL state ownership until destroy; caller owns swap,

@@ -66,7 +66,9 @@ static int frame(rg64 *r,unsigned key,FILE *dump){
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"shader fixture line %d: %s\n",__LINE__,#x);goto done;}}while(0)
 int main(int argc,char **argv){
     int baseline=argc>1&&!strcmp(argv[1],"--baseline");
-    const char *path=argc>1+baseline?argv[1+baseline]:NULL;
+    int canonical=argc>1&&!strcmp(argv[1],"--canonical");
+    int offset=1+baseline+canonical;
+    const char *path=argc>offset?argv[offset]:NULL;
     FILE *dump=path?fopen(path,"wb"):NULL;
     if(path&&!dump)return 1;
     char error[1024];int rc=1;
@@ -75,10 +77,23 @@ int main(int argc,char **argv){
     CHECK(r);
     for(unsigned i=0;i<80;i++)CHECK(frame(r,i,dump));
     CHECK(frame(r,0,dump)&&frame(r,0,dump));
-    CHECK(vs==(baseline?82u:1u)&&fs==82u&&links==82u);
-    rg64_stats stats;CHECK(rg64_get_stats(r,&stats)&&stats.shader_misses==81&&stats.shader_hits==1);
+    CHECK(vs==(baseline?82u:1u)&&fs==(canonical?2u:82u)&&links==(canonical?2u:82u));
+    rg64_stats stats;CHECK(rg64_get_stats(r,&stats)&&stats.shader_misses==(canonical?1u:81u)&&stats.shader_hits==(canonical?81u:1u));
     printf("vertex=%u fragment=%u links=%u\n",vs,fs,links);
-    if(!baseline){
+    if(canonical){
+        /* Two-cycle shader keys must still distinguish the first bank.
+         * D=primitive versus environment, then D=COMBINED in cycle 1. */
+        rg64_material m={.cycles=2,.combine_w0=(15u<<20)|(31u<<15)|(7u<<12)|(7u<<9)|(15u<<5)|31u,
+            .combine_w1=(15u<<28)|(15u<<24)|(7u<<21)|(7u<<18)|(3u<<15)|(7u<<12)|(3u<<9)|(7u<<3),
+            .primitive={255,0,0,255},.environment={0,255,0,255}};
+        const float clear[4]={0,0,0,0};uint8_t pixels[8*8*4];
+        CHECK(rg64_begin(r,clear)&&rg64_draw_material(r,&state,&m,v,3)&&rg64_read_rgba(r,pixels,sizeof pixels));
+        CHECK(!memcmp(pixels,m.primitive,4));
+        m.combine_w1=(m.combine_w1&~(7u<<15))|(5u<<15);
+        CHECK(rg64_begin(r,clear)&&rg64_draw_material(r,&state,&m,v,3)&&rg64_read_rgba(r,pixels,sizeof pixels));
+        CHECK(!memcmp(pixels,m.environment,4)&&fs==4u&&links==4u);
+    }
+    if(!baseline&&!canonical){
         unsigned before=program_deleted;
         rg64_material fresh=material(81);
         fail_link=1;
@@ -93,7 +108,7 @@ int main(int argc,char **argv){
         CHECK(frame(r,81,NULL)); /* retries without poisoned cache */
     }
     rg64_destroy(r);r=NULL;CHECK(created==deleted);
-    if(!baseline){
+    if(!baseline&&!canonical){
         fail_shader=GL_FRAGMENT_SHADER;
         r=rg64_create(8,8,error,sizeof error);CHECK(!r&&created==deleted);
         fail_program=1;

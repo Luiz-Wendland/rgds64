@@ -67,7 +67,10 @@ typedef struct {
     uint64_t triangles,rectangles,uploads,bg_draws,bg_uploads,bg_hits,bg_resident,generation;
     uint64_t depth_cache_hits,depth_far_hits,resident_copies,live_epoch;
     uint64_t depth_duplicate_hits,depth_tile_hits,depth_probe_calls,depth_probe_samples;
-    int depth_tile_cache,fog_trace,texture_reuse;
+    int depth_tile_cache,fog_trace,texture_reuse,texture_mask_enabled;
+    uint32_t mask_w0,mask_w1,mask_cycles;
+    unsigned texture_mask;
+    uint64_t texture_slots_skipped;
     uint64_t texture_reuses,texture_creations,texture_upload_bytes;
     unsigned fog_count;
     uint64_t fog_overflow;
@@ -545,7 +548,18 @@ static int material(rg64_state *s,rg64_material *m,int kind,int copy){
     gx_tex_resolve();
     if(a.profile){a.resolve_ms+=oot_gpu_now_ms()-started;a.texture_resolves++;}
     int filter=!copy&&((gx.omH>>12)&3)!=0;
-    s->texture=texture(gx.rtex[0]);m->texture1=texture(gx.rtex[1]);
+    unsigned mask=3;
+    if(a.texture_mask_enabled){
+        if(a.mask_w0!=m->combine_w0||a.mask_w1!=m->combine_w1||a.mask_cycles!=m->cycles){
+            a.mask_w0=m->combine_w0;a.mask_w1=m->combine_w1;a.mask_cycles=m->cycles;
+            a.texture_mask=rg64_material_texture_mask(m);
+        }
+        mask=a.texture_mask;
+    }
+    /* Keep donor TMEM resolution intact. Skip GPU uploads/cache lookup
+     * only for slots the generated shader cannot sample. */
+    if(mask&1u)s->texture=texture(gx.rtex[0]);else if(gx.rtex[0])a.texture_slots_skipped++;
+    if(mask&2u)m->texture1=texture(gx.rtex[1]);else if(gx.rtex[1])a.texture_slots_skipped++;
     tile(&m->tile[0],&gx.tile[gx.texTile&7],gx.rtex[0],filter);
     tile(&m->tile[1],&gx.tile[(gx.texTile+1)&7],gx.rtex[1],filter);
     return !a.failed;
@@ -970,6 +984,8 @@ int oot_gpu_start(rg64 *r){
     memset(&a,0,sizeof a);a.r=r;a.sc[0]=-1;a.probe_x=-1;a.bound_w=W;a.bound_h=H;
     const char *selectors=getenv("RG64_OOT_BLEND_SELECTORS");
     a.selector_blender=selectors&&!strcmp(selectors,"1");
+    const char *mask=getenv("RG64_OOT_TEXTURE_MASK");
+    a.texture_mask_enabled=mask&&!strcmp(mask,"1");
     return 1;
 }
 int oot_gpu_replay_depth(uint32_t address,int keep){
@@ -1434,6 +1450,7 @@ int oot_gpu_live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr){
     return ok?1:0;
 }
 void oot_gpu_stop(void){
+    if(a.texture_mask_enabled)fprintf(stderr,"[oot-texture-mask] skipped_unused_slots=%llu\n",(unsigned long long)a.texture_slots_skipped);
     if(a.selector_blender)fprintf(stderr,"[oot-blend-selectors] supported=%llu fallback=%llu (memory blend approximate)\n",
         (unsigned long long)a.selector_supported,(unsigned long long)a.selector_unsupported);
     if(a.live)fprintf(stderr,"[oot-texture-storage] reuse=%d creates=%llu reuses=%llu bytes=%llu\n",

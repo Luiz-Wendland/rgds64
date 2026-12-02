@@ -150,6 +150,13 @@ unsigned rg64_combiner_textures(const rg64_combiner *c, unsigned cycles) {
     return 0;
 }
 
+unsigned rg64_material_texture_mask(const rg64_material *m){
+    if(!m||(m->cycles!=1&&m->cycles!=2))return 0;
+    rg64_combiner c;
+    rg64_decode_combiner(&c,m->combine_w0,m->combine_w1);
+    return rg64_combiner_textures(&c,m->cycles);
+}
+
 /* Same rounding/clamping as Miyoo cc_calc, expressed without implementation-
  * defined negative signed shifts in the C reference. */
 static int calc(const uint8_t idx[4], const int v[V_N]) {
