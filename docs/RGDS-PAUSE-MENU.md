@@ -369,3 +369,8 @@ depth, not sound audibility. Windows reset on pause/resume and mode changes.
 No GL readback or forced GPU synchronization is added. Text/graph share a
 cached CPU-drawn RGBA surface and upload only on status/measurement changes.
 Lower screen is used when available, compact top card on fallback.
+
+The dashboard fixture checks clipped drawing and interval graph colors in
+both surface sizes. The SDL fixture distinguishes the modal menu from the
+lower-screen HUD using the actual paused audio device rather than assuming
+that any non-black lower panel is a menu.

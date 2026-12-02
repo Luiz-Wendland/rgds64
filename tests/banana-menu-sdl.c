@@ -141,11 +141,16 @@ void __wrap_SDL_GL_SwapWindow(SDL_Window *window)
         SDL_AtomicSet(&integer_border, 1);
     bool upper_game = top[1] == 255 && top[0] == 0;
     bool lower_black = !(bottom[0] || bottom[1] || bottom[2]);
-    if (expect_top ? !upper_game : !lower_black) {
+    /* The dashboard legitimately fills the lower screen during gameplay.
+     * Distinguish it from the modal menu using the real PCM pause state. */
+    if (SDL_GetAudioDeviceStatus(audio_device)==SDL_AUDIO_PAUSED) {
         assert(expect_top ? lower_black : upper_game);
-        SDL_AtomicSet(&menu_visible, 1);
-    } else if (hud[0] || hud[2] || (!expect_top&&hud[1])) {
-        SDL_AtomicSet(&hud_visible, 1);
+        if(expect_top ? !upper_game : !lower_black)
+            SDL_AtomicSet(&menu_visible, 1);
+    } else {
+        assert(upper_game);
+        if(hud[0]||hud[2]||(!expect_top&&hud[1]))
+            SDL_AtomicSet(&hud_visible,1);
     }
     __real_SDL_GL_SwapWindow(window);
 }
