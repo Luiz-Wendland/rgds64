@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Assemble a narrow development environment from prebuilt, pinned components.
 # No Buildroot or Mesa compilation. Requires curl, sha256sum, tar, xz,
-# unsquashfs, readelf and sudo for rootfs extraction on an Ubuntu CI runner.
+# unsquashfs and readelf. Full extraction uses sudo on an Ubuntu CI runner.
+# RG64_SDK_RUNTIME_ONLY=1 extracts the library directories without sudo;
+# use this for native linking, not a complete device/emulation rootfs.
 set -euo pipefail
 if [[ $# != 2 ]]; then echo "usage: $0 DOWNLOAD_DIR SDK_DIR" >&2; exit 2; fi
 mkdir -p "$1" "$2"
@@ -32,7 +34,11 @@ done
 member="$(tar -tf "$downloads/$release" | grep -E '(^|/)rootfs\.squashfs$')"
 [[ "$member" != *$'\n'* && -n "$member" ]]
 tar -xOf "$downloads/$release" "$member" > "$sdk/rootfs.squashfs"
-sudo unsquashfs -no-progress -no-xattrs -d "$sdk/rootfs" "$sdk/rootfs.squashfs"
+if [[ ${RG64_SDK_RUNTIME_ONLY:-0} == 1 ]]; then
+    unsquashfs -no-progress -no-xattrs -d "$sdk/rootfs" "$sdk/rootfs.squashfs" lib usr/lib
+else
+    sudo unsquashfs -no-progress -no-xattrs -d "$sdk/rootfs" "$sdk/rootfs.squashfs"
+fi
 mkdir "$sdk/toolchain" "$sdk/headers"
 tar -xJf "$downloads/$bootlin" --strip-components=1 -C "$sdk/toolchain"
 tar -xJf "$downloads/$mesa" --strip-components=2 -C "$sdk/headers" \
@@ -81,6 +87,7 @@ EOF
 {
     echo "BananaOS RG DS Plus v0.5.3.6; Buildroot 2026.02.3"
     echo "Release-derived environment, not an official full SDK"
+    echo "Runtime-only extraction: ${RG64_SDK_RUNTIME_ONLY:-0}"
     sha256sum "$downloads/$release" "$downloads/$bootlin" "$downloads/$mesa" "$downloads/$sdl"
     "$compiler" --version
     readelf -d "$egl"
