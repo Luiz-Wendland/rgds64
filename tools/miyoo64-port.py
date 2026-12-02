@@ -83,8 +83,10 @@ def sdk_arguments(sdk):
     for line in (sdk / "toolchain.cmake").read_text().splitlines():
         m = SDK_RECORD.fullmatch(line)
         if m and m[1] in SDK_NAMES:
-            p = Path(m[2]).resolve(strict=True)
-            if not p.is_relative_to(sdk) or not re.fullmatch(r"[/A-Za-z0-9_.+:-]+", str(p)):
+            # Bootlin's compiler name is a symlink to a multicall wrapper.
+            # Check the resolved location without replacing argv[0]'s tool name.
+            p = Path(os.path.abspath(m[2]))
+            if not p.resolve(strict=True).is_relative_to(sdk) or not re.fullmatch(r"[/A-Za-z0-9_.+:-]+", str(p)):
                 raise ValueError(f"SDK path outside SDK or incompatible with donor Makefile: {p}")
             result[SDK_NAMES[m[1]]] = str(p)
     if set(result) != set(SDK_NAMES.values()):
@@ -129,7 +131,7 @@ def preflight(cfg, identity, work, sdk, compiler, headers):
         headers = Path(params["BANANA_HEADERS"])
     elif not compiler or not headers:
         raise ValueError("provide --sdk or both --compiler and --headers")
-    compiler, headers = compiler.resolve(strict=True), headers.resolve(strict=True)
+    compiler, headers = Path(os.path.abspath(compiler)), headers.resolve(strict=True)
     if not output(compiler, "-dumpmachine").startswith("aarch64"):
         raise ValueError("preflight compiler is not AArch64")
     for name in ("SDL2/SDL.h", "GLES3/gl3.h"):
