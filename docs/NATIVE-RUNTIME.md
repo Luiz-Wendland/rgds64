@@ -157,3 +157,7 @@ window runs via Xvfb, and invalid-region error reporting. Physical KMSDRM
 validation is outstanding. This window-only batch is not a new gameplay
 optimization; no repeated headless benchmark is required unless a regression
 appears.
+
+## Validated BananaOS GBM alternative
+
+The [hardware report](https://github.com/Luiz-Wendland/rgds64/issues/2#issuecomment-7329599601) used the same `68eaaee` artifact and official Ports launcher without rebuilding. SDL's patched `offscreen` driver with `SDL_BANANA_PANELS=stack` established EGL on GBM at 1024x1536; the test used the top 1024x768 region. The paced colored smoke and synthetic capture completed 600 frames each, and six real captures completed 600 unpaced frames in 16.711 s. Exact pre/post RGBA validation passed. The menu recovered in 296 ms. Direct visual confirmation of the panel was not recorded, and renderer readback counters do not establish zero SDL-internal copies. Use this GBM path for the next isolated live ARM64 runtime test; the KMSDRM first-swap error is separate and unresolved. The results are not game FPS.
