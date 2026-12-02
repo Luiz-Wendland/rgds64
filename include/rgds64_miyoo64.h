@@ -52,6 +52,19 @@ int rg64_hh_submit_packed(rg64 *r, const rg64_state *state,
     const rg64_material *material, const void *source, size_t len,
     size_t triangles, int width, int height, rg64_vertex *scratch,
     size_t scratch_capacity);
+
+/* Stable game-side texture slots, owned by a single adapter/context.
+ * Slot 0 means no texture. A fresh slot has no GPU image until upload.
+ * The caller may reset all slots only after clearing its donor texture cache.
+ * Do not retain a resolved GPU ID across a size-changing upload. */
+typedef struct rg64_hh_textures rg64_hh_textures;
+rg64_hh_textures *rg64_hh_textures_create(rg64 *r, uint32_t capacity);
+void rg64_hh_textures_destroy(rg64_hh_textures *bank);
+uint32_t rg64_hh_texture_slot(rg64_hh_textures *bank);
+uint32_t rg64_hh_texture_resolve(const rg64_hh_textures *bank, uint32_t slot);
+int rg64_hh_texture_store(rg64_hh_textures *bank, uint32_t slot, unsigned format,
+    const void *source, size_t len, int width, int height,
+    uint8_t *scratch, size_t scratch_len);
 #ifdef __cplusplus
 }
 #endif
