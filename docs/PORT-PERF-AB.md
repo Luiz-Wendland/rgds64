@@ -94,3 +94,19 @@ actual panels for artifacts and pacing.
 The old [compare-port-perf.py](../tools/compare-port-perf.py) remains
 available for legacy manual manifests; old logs cannot retroactively
 supply missing clocks, backend proof or capture mode.
+
+## Automatic report
+
+```sh
+python3 tools/banana-perf-report.py --level 16 --area 1 --route courtyard A1.log B1.log A2.log B2.log A3.log B3.log
+```
+
+The route and scene are examples; use the actual log identifiers. Defaults:
+5 seconds warmup, 60 seconds of continuous same-scene gameplay. The script
+requires GBM startup evidence, binary hash, matching mode/clock settings,
+initial temperature below 50 C and within 3 C between builds. It rejects
+panel failures, missing windows and abnormal durations. Use --vary
+vertex_stream, keep_depth or skip_clear for deliberate one-toggle A/B.
+Temperature at startup is sampled after graphics initialization, not before
+launch; the operator must also verify the cool start. The script cannot
+prove the physical panel output or matching input sequence.

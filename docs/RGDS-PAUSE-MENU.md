@@ -528,3 +528,11 @@ restores the old store policy for A/B or driver regression isolation.
 The prepared-source SDL/GLES fixture switches different shader layouts,
 checks their real pixels, verifies color after depth discard and a fresh
 depth-tested frame, under both upload strategies. No hardware gain assumed.
+
+### Current BananaOS performance capture
+
+The packaged launcher now records schema-2 summary metrics by default,
+even when the HUD is off. state/benchmark.flag enables detailed trace
+and requests GPU profiling. RGDS_PERF=0 disables recording explicitly.
+This supersedes older trace-only logging instructions. See
+[PORT-PERF-AB.md](PORT-PERF-AB.md) for the release-specific protocol.

@@ -33,6 +33,7 @@ jobs:
       - name: Check the actual SM64 recipe consumes the shared platform
         run: |
           python3 tests/sm64-optimization-profiles.py
+          python3 tests/banana-perf-report.py
           python3 tools/miyoo64-port.py prepare sm64 donor/miyoo64 "$RUNNER_TEMP/sm64-shared"
           sh tools/test-banana-menu.sh "$RUNNER_TEMP/sm64-shared"
       - name: Package diagnostic binaries

@@ -170,10 +170,11 @@ void rgds_perf_init(void)
         rgds_metric_token("/etc/banana/board",board,sizeof board);
         rgds_metric_token("/sys/class/thermal/thermal_zone0/type",thermal,sizeof thermal);
         fprintf(stderr,"[rgds-perf] session schema=2 firmware=%s board=%s thermal_zone=%s trace=%s gpu_profile=%s "
-            "binary_sha256=%s internal=320x240 vertex_stream=%u keep_depth=%u readback_requested=%u\n",
+            "binary_sha256=%s internal=320x240 vertex_stream=%u keep_depth=%u readback_requested=%u temp_start_mc=%ld\n",
             firmware,board,thermal,trace?"full":"summary",profile.active?"enabled":"unchanged",binary,
             (unsigned)(stream&&!strcmp(stream,"1")),(unsigned)(keep&&!strcmp(keep,"1")),
-            (unsigned)(SDL_getenv("SDL_BANANA_READBACK")!=NULL));
+            (unsigned)(SDL_getenv("SDL_BANANA_READBACK")!=NULL),
+            rgds_metric_number("/sys/class/thermal/thermal_zone0/temp"));
     }
     rgds_perf_reset_window();
 }
