@@ -10,5 +10,6 @@
     "rg64_oot_guest.h",
     "rgds64.h"
   ],
-  "api": "RGDS64_LOCAL_2"
+  "api": "RGDS64_LOCAL_3",
+  "dobra_commit": "28776b7d31f5b4256528957c6bbab3856e2014ce"
 }

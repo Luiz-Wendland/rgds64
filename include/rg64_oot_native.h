@@ -36,6 +36,12 @@ int rg64_oot_native_fi_matches(rg64_oot_native *n,uintptr_t addr,const Rg64Nativ
 int rg64_oot_native_fi_select(rg64_oot_native *n,uintptr_t addr,const Rg64NativeFiBatch *b);
 int rg64_oot_native_present_fi(rg64_oot_native *n,const Rg64NativeFiBatch *b,
                                unsigned index,int x,int y,int w,int h);
+/* Private two-phase composition on the owner thread. No task, resize,
+ * invalidation or other prepare may intervene between prepare and draw.
+ * Select a resident image without drawing; consume exactly once. */
+int rg64_oot_native_prepare_present(rg64_oot_native *n,uintptr_t addr,int force);
+int rg64_oot_native_prepare_fi(rg64_oot_native *n,const Rg64NativeFiBatch *b,unsigned index);
+int rg64_oot_native_draw_prepared(rg64_oot_native *n,int x,int y,int w,int h);
 int rg64_oot_native_sync(rg64_oot_native *n,uintptr_t addr,uint32_t bytes);
 int rg64_oot_native_invalidate(rg64_oot_native *n,uintptr_t addr,uint32_t bytes);
 int rg64_oot_native_depth(rg64_oot_native *n,uintptr_t addr,const int xy[][2],

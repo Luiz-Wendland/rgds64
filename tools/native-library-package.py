@@ -76,7 +76,7 @@ def main():
     shutil.copyfile(provenance,package/"provenance.txt")
     (package/"renderer-commit.txt").write_text(revision+"\n")
     (package/"native-recipe.json").write_text(json.dumps({"recipe":cfg["id"],"renderer":revision,
-        "donor":cfg["donor_commit"],"api":cfg["api"],"sdk_sha256":sha(provenance)},indent=2)+"\n")
+        "donor":cfg["donor_commit"],"api":cfg["api"],"dobra":cfg["dobra_commit"],"sdk_sha256":sha(provenance)},indent=2)+"\n")
     (package/"SHA256SUMS").write_text("".join(sha(f)+"  "+f.name+"\n" for f in sorted(package.iterdir()) if f.is_file()))
     print("Native library package:",package)
     return 0
