@@ -13,6 +13,7 @@ import tempfile
 
 BASE = runpy.run_path(str(Path(__file__).with_name("miyoo64-port.py")))
 MAKE_NAMES = re.compile(r"^[A-Z_][A-Z_0-9]*$")
+MAKE_TARGET = re.compile(r"^[a-z][a-z0-9-]*$")
 MISSING = re.compile(r"fatal error: ([^:\n]+): No such file or directory")
 
 
@@ -65,14 +66,24 @@ def execute(game, work, sdk, jobs, report_path):
     root = BASE["checked_work"](cfg, identity, work)
     cwd = inside(root, cfg["build"]["directory"])
     sdk_vars = BASE["sdk_arguments"](sdk)
-    args = [f"{k}={v}" for k, v in (sdk_vars | cfg["build"]["make_variables"]).items()]
+    makefile = cfg["build"].get("makefile")
+    args = (["-f", str(inside(cwd, makefile))] if makefile else [])
+    args += [f"{k}={v}" for k, v in (sdk_vars | cfg["build"]["make_variables"]).items()]
     names = probe["make_source_lists"]
-    inv = make_inventory(cwd, args, ["CFLAGS", "CPPFLAGS", "BUILD_DIR", *names])
+    make_names = ["CFLAGS", "BUILD_DIR", *names]
+    if probe.get("level_header"):
+        make_names += ["CPPFLAGS"]
+    inv = make_inventory(cwd, args, make_names)
     if len(inv["BUILD_DIR"]) != 1:
         raise ValueError("invalid Make build directory")
     cc = sdk_vars["BANANA_CC"]
     flags = inv["CFLAGS"]
-    generate_headers(cwd, inside(cwd, inv["BUILD_DIR"][0]), probe, cc, inv["CPPFLAGS"])
+    targets = probe.get("make_header_targets", [])
+    if any(not MAKE_TARGET.fullmatch(target) for target in targets):
+        raise ValueError("invalid generated header target in ROM-free recipe")
+    if targets:
+        BASE["run"]("make", "-s", *args, *targets, cwd=cwd)
+    generate_headers(cwd, inside(cwd, inv["BUILD_DIR"][0]), probe, cc, inv.get("CPPFLAGS", []))
     sources = sorted({src for name in names for src in inv[name]})
     if not sources or any(inside(cwd, src).suffix != ".c" for src in sources):
         raise ValueError("unexpected C source list")
@@ -104,11 +115,12 @@ def execute(game, work, sdk, jobs, report_path):
         BASE["run"](cc, *flags, "-I" + str(inside(cwd, link["include"])),
                     inside(recipe, link["probe"]), objects[link["unit"]],
                     *shlex.split(sdk_vars["BANANA_LINK_PATHS"]),
-                    sdk_vars["BANANA_SDL"], sdk_vars["BANANA_GLES"], "-o", binary, cwd=cwd)
+                    *(sdk_vars[key] for key in link.get("sdk_libraries", ["BANANA_SDL", "BANANA_GLES"])),
+                    "-o", binary, cwd=cwd)
         elf = BASE["output"]("readelf", "-h", binary)
         dyn = BASE["output"]("readelf", "-d", binary)
         needed = re.findall(r"Shared library: \[([^\]]+)\]", dyn)
-        if ("AArch64" not in elf or "(RPATH)" in dyn or "(RUNPATH)" in dyn
+        if ("ELF64" not in elf or "AArch64" not in elf or "(RPATH)" in dyn or "(RUNPATH)" in dyn
                 or not set(link["needed"]).issubset(needed)):
             raise ValueError("unexpected ROM-free platform probe ELF dependencies")
 
