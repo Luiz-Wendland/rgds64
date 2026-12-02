@@ -269,6 +269,26 @@ required cannot be made deterministic by a RAM snapshot alone. The six
 old public report images are evidence of discrepancies, not a
 replacement for the original private captures.
 
+For a specific bad pixel, use identical capture bytes and the same replay
+binary/driver for both arms. Keep the initial depth seed fixed; change only
+the decal option. This produces per-draw probes, RDP state counts and the
+final image in the same invocation. For example, from a private directory:
+
+    umask 077
+    sha256sum ./rgds64-oot-replay private.cap > inputs.before.sha256
+    ./rgds64-oot-replay --captured-depth keep --inspect --probe 153,202 private.cap baseline.ppm > baseline.log 2>&1
+    ./rgds64-oot-replay --captured-depth keep --inspect --probe 153,202 --experiment decal-tolerance private.cap decal.ppm > decal.log 2>&1
+    sha256sum -c inputs.before.sha256
+
+Confirm the same renderer and output target, that the probe and inspection
+were not truncated, and compare the draw/TMEM/render state where the pixel
+first diverges. Pick the coordinate from the actual failing frame, not
+from this example. Use `far` in both arms only as an explicit separate
+comparison, not a fallback for missing pages. A favorable pixel is not
+sufficient: inspect nearby occluders and a region that should not change.
+Do not publish either image, capture or the raw logs. This is an offline
+diagnostic; it does not prove persistence between live GPU tasks.
+
 ### Fog range across microcode changes
 
 [GLideN64 #640](https://github.com/gonetz/GLideN64/issues/640) documented Zelda

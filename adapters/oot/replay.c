@@ -173,33 +173,39 @@ int main(int argc,char **argv){
     if(argc>1&&!strcmp(argv[1],"--interpolation")){
         if(argc!=5)return 2;
         fi_path=argv[2];arg=3;
-    }else if(argc>1&&!strcmp(argv[1],"--probe")){
-        if(argc!=5||!parse_probe(argv[2],&px,&py)){fprintf(stderr,"invalid probe: expected X,Y within 320x240\n");return 2;}
-        arg=3;
-    }else if(argc>1&&!strcmp(argv[1],"--captured-depth")){
-        if(argc!=5||(strcmp(argv[2],"keep")&&strcmp(argv[2],"far"))){
-            fprintf(stderr,"--captured-depth expects keep or far, capture and output\n");return 2;
-        }
-        arg=3;captured_depth=!strcmp(argv[2],"keep")?1:2;
     }else if(argc>1&&!strcmp(argv[1],"--timing")){arg=2;timing=1;}
     else if(argc>1&&(!strcmp(argv[1],"--repeat")||!strcmp(argv[1],"--profile")||
                      !strcmp(argv[1],"--resident")||!strcmp(argv[1],"--resident-profile"))){
         if(argc!=5||!parse_repeat(argv[2],&repeat)){fprintf(stderr,"invalid repeat: expected 2..100\n");return 2;}
         resident=!strcmp(argv[1],"--resident")||!strcmp(argv[1],"--resident-profile");
         profile=!strcmp(argv[1],"--profile")||!strcmp(argv[1],"--resident-profile");arg=3;
-    }else if(argc>1&&!strcmp(argv[1],"--inspect")){
-        inspect=1;arg=2;
-    }else if(argc>1&&!strcmp(argv[1],"--experiment")){
-        if(argc!=5){fprintf(stderr,"experiment requires a name, capture and output\n");return 2;}
-        if(!strcmp(argv[2],"decal-no-depth"))experiment=OOT_DIAG_DECAL_NO_DEPTH;
-        else if(!strcmp(argv[2],"decal-no-alpha"))experiment=OOT_DIAG_DECAL_NO_ALPHA;
-        else if(!strcmp(argv[2],"skip-blended-fill"))experiment=OOT_DIAG_SKIP_BLENDED_FILL;
-        else if(!strcmp(argv[2],"decal-tolerance"))experiment=OOT_DIAG_DECAL_TOLERANCE;
-        else{fprintf(stderr,"unknown diagnostic experiment\n");return 2;}
-        arg=3;
+    }else{
+        /* These single-replay diagnostics are orthogonal. Start a fresh
+           renderer for each invocation and stop parsing before the input. */
+        while(arg<argc&&argv[arg][0]=='-'){
+            const char *option=argv[arg++];
+            if(!strcmp(option,"--inspect")&&!inspect)inspect=1;
+            else if(!strcmp(option,"--probe")&&px<0&&arg<argc&&parse_probe(argv[arg],&px,&py))++arg;
+            else if(!strcmp(option,"--captured-depth")&&!captured_depth&&arg<argc){
+                const char *mode=argv[arg++];
+                if(!strcmp(mode,"keep"))captured_depth=1;
+                else if(!strcmp(mode,"far"))captured_depth=2;
+                else{fprintf(stderr,"--captured-depth expects keep or far\n");return 2;}
+            }else if(!strcmp(option,"--experiment")&&experiment==OOT_DIAG_NORMAL&&arg<argc){
+                const char *name=argv[arg++];
+                if(!strcmp(name,"decal-no-depth"))experiment=OOT_DIAG_DECAL_NO_DEPTH;
+                else if(!strcmp(name,"decal-no-alpha"))experiment=OOT_DIAG_DECAL_NO_ALPHA;
+                else if(!strcmp(name,"skip-blended-fill"))experiment=OOT_DIAG_SKIP_BLENDED_FILL;
+                else if(!strcmp(name,"decal-tolerance"))experiment=OOT_DIAG_DECAL_TOLERANCE;
+                else{fprintf(stderr,"unknown diagnostic experiment\n");return 2;}
+            }else{
+                fprintf(stderr,"invalid, duplicate or incompatible replay option: %s\n",option);
+                return 2;
+            }
+        }
     }
     if(argc-arg!=2||argv[arg][0]=='-'){
-        fprintf(stderr,"usage: %s [--interpolation FILE | --probe X,Y | --captured-depth keep|far | --timing | --repeat N | --profile N | --resident N | --resident-profile N | --inspect | --experiment NAME] trusted-local.cap output.ppm\n",argv[0]);return 2;
+        fprintf(stderr,"usage: %s [--interpolation FILE | --timing | --repeat N | --profile N | --resident N | --resident-profile N | [--probe X,Y] [--captured-depth keep|far] [--inspect] [--experiment NAME]] trusted-local.cap output.ppm\n",argv[0]);return 2;
     }
     double t=timing?oot_gpu_now_ms():0,load_ms=0,egl_ms=0,setup_ms=0,submit_ms=0;
     oot_capture capture;

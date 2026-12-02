@@ -149,6 +149,29 @@ with tempfile.TemporaryDirectory() as directory:
         imports = 1 if mode == "keep" else 0
         assert f"[oot-replay-depth] mode={mode} initial=80040000 imports={imports}" in proc.stderr, proc.stderr
         depth_ppm[mode] = target.read_bytes()
+    # Collect the depth seed, probe and selected experiment in one process.
+    # The ordinary triangle must remain unaffected by the decal-only flag.
+    for mode in ("keep", "far"):
+        combined = Path(directory) / ("combined-" + mode + ".ppm")
+        proc = subprocess.run(
+            [sys.argv[1], "--probe", "160,100", "--experiment", "decal-tolerance",
+             "--inspect", "--captured-depth", mode, str(cap_z), str(combined)],
+            check=True, capture_output=True, text=True)
+        assert combined.read_bytes() == depth_ppm[mode]
+        assert f"[oot-replay-depth] mode={mode}" in proc.stderr
+        assert "kind=triangle" in proc.stderr and "truncated=0" in proc.stderr
+        assert "Inspect summary:" in proc.stdout
+        assert "modified_primitives=0 non_reference=1" in proc.stdout
+    for options in (
+        ("--inspect", "--inspect"),
+        ("--probe", "0,0", "--probe", "1,1"),
+        ("--captured-depth", "keep", "--captured-depth", "far"),
+        ("--experiment", "decal-tolerance", "--experiment", "decal-no-depth"),
+        ("--inspect", "--timing"), ("--timing", "--inspect"),
+    ):
+        bad = Path(directory) / "invalid-options.ppm"
+        proc = subprocess.run([sys.argv[1], *options, str(cap_z), str(bad)], capture_output=True)
+        assert proc.returncode == 2 and not bad.exists(), proc
     def depth_pixel(mode, x, y):
         i = len(header) + (y * 320 + x) * 3
         return tuple(depth_ppm[mode][i:i+3])
@@ -168,7 +191,7 @@ with tempfile.TemporaryDirectory() as directory:
     incomplete = Path(directory) / "incomplete-depth.cap"
     incomplete.write_bytes(content[:-4100])
     rejected = Path(directory) / "rejected.ppm"
-    proc = subprocess.run([sys.argv[1], "--captured-depth", "keep", str(incomplete), str(rejected)],
+    proc = subprocess.run([sys.argv[1], "--captured-depth", "keep", "--probe", "160,100", str(incomplete), str(rejected)],
                           capture_output=True, text=True)
     assert proc.returncode == 1 and "missing pages" in proc.stderr and not rejected.exists(), proc
     print("synthetic OOTCAP1 replay, profiling, inspection and controlled experiments passed")
