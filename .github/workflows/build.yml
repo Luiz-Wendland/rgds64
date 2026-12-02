@@ -1,7 +1,7 @@
 name: Renderer build
 on:
   push:
-    branches: [dev, experimental/native-portability]
+    branches: [dev, experimental/native-portability, experimental/sm64-native-enhancements]
   pull_request:
   workflow_dispatch:
 permissions:

@@ -266,3 +266,20 @@ normalizes the Miyoo's 180° framebuffer rotation, and checks Save/Load
 list, scroll, thumbnail placeholder and footer pixels. The custom help
 text for unavailable actions is excluded. This is not evidence of gameplay
 or of the physical panels. See [the retained credits and licenses](../ports/common/rgds_oot_skin.NOTICE.md).
+
+### SM64 retro display extension
+
+The red original-layout overlay from f2dc3ca is retained, including the
+compact fallback, shared SDL controller owner, and launch/session guard.
+The Graphics tab adds Off, Scanlines and CRT (RGB aperture mask), with
+Low/Medium/High strength. There is no LCD Grid. The GLES3 single-pass shader
+uses one source texture lookup and an analytic 240-line reference grid.
+It replaces only the game-plane blit; the menu, panel handoff, simulation,
+audio, and native save backend are unchanged. Off uses the existing blit.
+The independent RGDSCRT1 record defaults to Off / Medium; existing config
+records stay readable. Conceptual reference: [zfast-crt](https://github.com/libretro/glsl-shaders/blob/master/crt/shaders/zfast_crt.glsl), no copied shader code.
+
+The native-retro-postfx fixture checks synthetic pixels and GL state.
+The menu regression checks persistence, wraparound and malformed mode 3.
+The rich SDL smoke exercises the new settings. Physical panel quality,
+GPU cost and all game scenes remain hardware validation gates.

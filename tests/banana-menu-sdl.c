@@ -231,6 +231,12 @@ static Uint32 drive_rich(Uint32 interval, void *unused)
         tap(SDL_SCANCODE_SPACE); /* Integer */
         tap(SDL_SCANCODE_DOWN);
         tap(SDL_SCANCODE_SPACE); /* HUD */
+        tap(SDL_SCANCODE_DOWN); /* Retro filter */
+        tap(SDL_SCANCODE_RIGHT); /* Scanlines */
+        tap(SDL_SCANCODE_RIGHT); /* CRT */
+        tap(SDL_SCANCODE_RIGHT); /* Off */
+        tap(SDL_SCANCODE_DOWN); /* Strength */
+        tap(SDL_SCANCODE_RIGHT); /* High */
         break;
     case 2:
         assert(n == frozen);
@@ -429,6 +435,9 @@ static void check_at_exit(void)
     if (!virtual_test) assert(SDL_AtomicGet(&integer_border));
     unsigned light;
     assert(fscanf(f, " RGDSUI1 %u", &light) == 1 && light == rich_test);
+    unsigned retro, strength;
+    assert(fscanf(f, " RGDSCRT1 %u %u", &retro, &strength) == 2);
+    assert(retro == 0 && strength == (rich_test ? 2u : 1u));
     assert(!fclose(f));
     if (virtual_test) {
         assert(SDL_AtomicGet(&audio_pauses) == 1 && SDL_AtomicGet(&audio_resumes) == 1);

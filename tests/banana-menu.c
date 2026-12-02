@@ -122,6 +122,35 @@ int main(void)
     rgds_menu_init(&m, path, 30, 60, 0);
     rgds_menu_enable_video(&m);
     assert(m.fps == 30 && m.smooth_scale && m.integer_scale);
+    rgds_menu_enable_retro(&m);
+    assert(m.retro_mode == RGDS_FX_OFF && m.retro_strength == 1);
+    tap(&m, 1, RGDS_MENU, 0);
+    tap(&m, 1, RGDS_UP, 0); /* Exit */
+    tap(&m, 1, RGDS_UP, 0); /* Video */
+    tap(&m, 1, RGDS_OK, 0);
+    assert(m.page == RGDS_VIDEO);
+    tap(&m, 1, RGDS_DOWN, 0);
+    tap(&m, 1, RGDS_DOWN, 0);
+    tap(&m, 1, RGDS_LEFT, RGDS_CHANGED);
+    assert(m.retro_mode == RGDS_FX_CRT);
+    tap(&m, 1, RGDS_RIGHT, RGDS_CHANGED);
+    assert(m.retro_mode == RGDS_FX_OFF);
+    tap(&m, 1, RGDS_RIGHT, RGDS_CHANGED);
+    assert(m.retro_mode == RGDS_FX_SCANLINES);
+    tap(&m, 1, RGDS_DOWN, 0);
+    tap(&m, 1, RGDS_RIGHT, RGDS_CHANGED);
+    assert(m.retro_strength == 2);
+    assert(rgds_menu_store(&m));
+    rgds_menu_init(&m, path, 30, 60, 60);
+    rgds_menu_enable_retro(&m);
+    assert(m.fps == 60 && m.preferred_fps == 30 && m.smooth_scale && m.integer_scale &&
+           m.retro_mode == RGDS_FX_SCANLINES && m.retro_strength == 2);
+    f = fopen(path, "w");
+    assert(f && fputs("RGDSM1 30 1\nRGDSV1 1 1\nRGDSUI1 1\nRGDSCRT1 3 2\n", f) >= 0 && !fclose(f));
+    rgds_menu_init(&m, path, 30, 60, 0);
+    rgds_menu_enable_retro(&m);
+    assert(m.fps == 30 && m.hud && m.smooth_scale && m.integer_scale && m.light_menu &&
+           m.retro_mode == RGDS_FX_OFF && m.retro_strength == 1);
     assert(!unlink(path) && !rmdir(dir));
 
     const char *rows[] = {"Resume","30 FPS","HUD","Controls","Exit", NULL, "Test"};

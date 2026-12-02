@@ -33,12 +33,12 @@ static const RgdsOotRow gfx_rows[] = {
      RGDS_OOT_CHOICE, &overlay_filter, overlay_filters, 1, 0},
     {"Display scale", "Fit fills the largest 4:3 area. Integer keeps output pixels uniform by using whole multiples of the fixed 320x240 game render.",
      RGDS_OOT_CHOICE, &overlay_scale, overlay_scales, 1, 0},
+    {.label="Performance HUD", .help="Displays completed swaps per second and the worst interval between swaps. It does not count unique frames.",
+     .kind=RGDS_OOT_SWITCH, .value=&overlay_hud, .max=1},
     {"Retro filter", "Lightweight single-pass scanlines or CRT RGB mask. Only the game image is filtered. Off uses the normal blit.",
      RGDS_OOT_CHOICE, &overlay_retro, overlay_retro_modes, RGDS_FX_COUNT-1, 0},
     {"Retro strength", "Adjusts scanline and CRT mask intensity. It does not change system brightness.",
-     RGDS_OOT_CHOICE, &overlay_strength, overlay_strengths, RGDS_FX_STRENGTHS-1, 0},
-    {.label="Performance HUD", .help="Displays completed swaps per second and the worst interval between swaps. It does not count unique frames.",
-     .kind=RGDS_OOT_SWITCH, .value=&overlay_hud, .max=1}
+     RGDS_OOT_CHOICE, &overlay_strength, overlay_strengths, RGDS_FX_STRENGTHS-1, 0}
 };
 #define OVERLAY_N(a) (sizeof(a)/sizeof((a)[0]))
 static RgdsOotTab overlay_tabs[] = {

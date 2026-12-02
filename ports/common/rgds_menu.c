@@ -75,6 +75,7 @@ void rgds_menu_enable_video(RgdsMenu *m)
 
 void rgds_menu_enable_retro(RgdsMenu *m)
 {
+    if (!m->video_options) rgds_menu_enable_video(m);
     m->retro_options = true;
     m->retro_mode = RGDS_FX_OFF;
     m->retro_strength = 1;

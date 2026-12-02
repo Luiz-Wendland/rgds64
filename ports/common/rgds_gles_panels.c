@@ -1,5 +1,6 @@
 #include "rgds_gles_panels.h"
 #include <stdint.h>
+#include <stddef.h>
 
 static void panel_rect(void *ctx, int x, int y, int w, int h, unsigned rgb)
 {
