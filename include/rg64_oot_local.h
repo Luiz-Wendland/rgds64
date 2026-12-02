@@ -40,7 +40,8 @@ int rg64_oot_local_sync(rg64_oot_local *s,uintptr_t addr,uint32_t bytes);
 int rg64_oot_local_invalidate(rg64_oot_local *s,uintptr_t addr,uint32_t bytes);
 int rg64_oot_local_depth(rg64_oot_local *s,uintptr_t addr,const int xy[][2],
                          unsigned count,uint32_t *words);
-/* Latest-value VI mailbox, nonblocking and no GL calls on the writer.
+/* Latest-value VI mailbox: no waiting for rendering or GL calls on the writer.
+ * A short owner notification mutex wakes the graphics thread.
  * A newer publication replaces an unpresented older address. */
 int rg64_oot_local_vi(rg64_oot_local *s,uintptr_t address);
 /* Compatibility view of the existing OoT v4 menu. Only canonical 20 FPS

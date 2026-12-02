@@ -44,7 +44,7 @@ def main():
     if cfg["schema"]!=1 or cfg["id"]!=a.recipe:
         raise ValueError("unknown native library recipe")
     revision=clean(ROOT);clean(donor,cfg["donor_commit"])
-    values=sdk_paths(sdk,KEYS)
+    values=sdk_paths(sdk,KEYS,make_safe=True)
     provenance=sdk/"provenance.txt"
     if "BananaOS RG DS Plus v0.5.3.6" not in provenance.read_text():
         raise ValueError("unsupported release SDK")

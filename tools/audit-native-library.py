@@ -27,6 +27,9 @@ def audit(path,aarch64=False):
         name=words[7].split("@",1)[0]
         if words[6]=="ABS" and name in ("RGDS64_LOCAL_1","RGDS64_LOCAL_2"):
             continue
+        version="RGDS64_LOCAL_2" if name=="rg64_oot_local_menu" else "RGDS64_LOCAL_1"
+        if words[7]!=name+"@@"+version:
+            raise ValueError("wrong native symbol version: "+words[7])
         exported.add(name)
     if exported!=EXPORTS:
         raise ValueError(f"unexpected ABI: missing={sorted(EXPORTS-exported)} extra={sorted(exported-EXPORTS)}")
