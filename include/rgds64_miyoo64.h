@@ -23,6 +23,30 @@ typedef enum {
 rg64_hh_result rg64_hh_convert(const void *bytes, size_t len, size_t triangles,
     int target_width, int target_height, int textured,
     rg64_vertex *out, size_t capacity);
+
+/* MK64 handheld upload types verified in the pinned Miyoo64 donor.
+ * 5551 is little-endian A1B5G5R5, NOT big-endian N64 RGBA5551.
+ * 8888 is RGBA bytes. Rows are tightly packed; no reswizzle or flip.
+ * For 5551 provide nonoverlapping reusable RGBA8 scratch (4 bytes/texel);
+ * for 8888 scratch is unused. Source length must be exact.
+ * *texture is zero to create, or an existing same-sized texture to update.
+ * The caller owns the texture ID. This helper never deletes it.
+ * Returns zero for bad inputs, unsupported formats or renderer failure. */
+enum { RG64_MK64_PSM_5551 = 1, RG64_MK64_PSM_8888 = 3 };
+int rg64_hh_mk64_upload(rg64 *r, uint32_t *texture, unsigned format,
+    const void *source, size_t len, int width, int height,
+    uint8_t *scratch, size_t scratch_len);
+
+/* Convert the audited handheld packed vertices and queue a normalized-UV
+ * draw using the caller's explicit RGDS64 state. Material, if supplied,
+ * must use normalized UV on both tiles. Preserves the caller's state and
+ * enables affine RGBA on the submitted copy. This is not shader-ID,
+ * viewport, sampler, blend-mode or combiner translation. Returns zero
+ * if conversion or submission fails. Scratch is in vertices, not bytes. */
+int rg64_hh_submit_packed(rg64 *r, const rg64_state *state,
+    const rg64_material *material, const void *source, size_t len,
+    size_t triangles, int width, int height, rg64_vertex *scratch,
+    size_t scratch_capacity);
 #ifdef __cplusplus
 }
 #endif
