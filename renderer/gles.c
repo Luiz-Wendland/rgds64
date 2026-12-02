@@ -59,6 +59,9 @@ struct rg64 {
     GLint sampler, affine_shade;
     int width, height, surface_width, surface_height;
     size_t capacity, stream_used;
+    unsigned char *vertex_shadow;
+    struct {size_t offset,bytes;uint64_t fingerprint;} vertex_resident[512];
+    uint64_t vertex_reuses,vertex_reused_bytes;
     /* This context is exclusively owned by RGDS64. All mutations of these
      * GL states must go through the helpers below. */
     GLuint current_program, bound_textures[7];
@@ -379,6 +382,8 @@ static int init_gl(rg64 *r, char *out, size_t n) {
     glGenVertexArrays(1,&r->vao);glBindVertexArray(r->vao);
     glGenBuffers(1,&r->vbo);glBindBuffer(GL_ARRAY_BUFFER,r->vbo);
     if(!gl_ok(r,"initialize vertex objects")||!r->vao||!r->vbo)return 0;
+    const char *reuse=getenv("RG64_VERTEX_RESIDENT");
+    if(reuse&&!strcmp(reuse,"1"))r->vertex_shadow=malloc(STREAM_VERTICES*sizeof(rg64_vertex));
     glVertexAttribPointer(0,4,GL_FLOAT,GL_FALSE,sizeof(rg64_vertex),(void *)offsetof(rg64_vertex,position));
     glVertexAttribPointer(1,2,GL_FLOAT,GL_FALSE,sizeof(rg64_vertex),(void *)offsetof(rg64_vertex,uv));
     glVertexAttribPointer(2,4,GL_UNSIGNED_BYTE,GL_TRUE,sizeof(rg64_vertex),(void *)offsetof(rg64_vertex,rgba));
@@ -629,7 +634,8 @@ void rg64_destroy(rg64 *r) {
             (unsigned long long)r->batch_break_state,(unsigned long long)r->batch_break_material,
             (unsigned long long)r->batch_break_decal);
     }
-    free(r);
+    if(r->vertex_shadow)fprintf(stderr,"[rg64-vertex-resident] reused_batches=%llu avoided_upload_bytes=%llu\n",(unsigned long long)r->vertex_reuses,(unsigned long long)r->vertex_reused_bytes);
+    free(r->vertex_shadow);free(r);
 }
 /* Clear only metadata: color and Z are separate and must be untouched.
  * Preserve the active target, and respect scissor for depth clears. */
@@ -1455,6 +1461,17 @@ static int valid_draw(const rg64 *r,const rg64_state *s,const rg64_material *m,c
     }
     return !m||((m->cycles==1||m->cycles==2)&&valid_tile(&m->tile[0])&&valid_tile(&m->tile[1]));
 }
+/* A cheap sample chooses a candidate, not identity: the complete vertex
+ * bytes are compared before reuse. Offsets are valid only in the current
+ * append-only VBO store; orphaning drops the entire index. */
+static uint64_t vertex_fingerprint(const void *data,size_t bytes){
+    const unsigned char *p=data;uint64_t x=bytes;
+    for(unsigned i=0;i<4;i++){
+        uint32_t w;size_t off=(bytes-sizeof w)*i/3;
+        memcpy(&w,p+off,sizeof w);x=(x^w)*UINT64_C(0x9e3779b185ebca87);x^=x>>29;
+    }
+    return x;
+}
 static int draw_one(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count,int resident_decal,int memory_blend,const Rg64RdpPrimitive *rdp){
     if(!valid_draw(r,s,m,v,count))return 0;
     /* Only resolve ownership at an actual draw boundary, not each
@@ -1532,18 +1549,38 @@ static int draw_one(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
      * zero while queued draws may still consume it. Orphan on wrap/growth;
      * the driver retains old stores until pending draws finish. */
     uint64_t vertex_started=r->shader_metrics?profile_clock():0;
-    if(bytes>r->capacity){
-        const size_t minimum=STREAM_VERTICES*sizeof *v;
-        r->capacity=bytes>minimum?bytes:minimum;r->stream_used=0;
-        glBufferData(GL_ARRAY_BUFFER,(GLsizeiptr)r->capacity,NULL,GL_STREAM_DRAW);
-        r->stats.vertex_orphans++;
-    }else if(bytes>r->capacity-r->stream_used||
-             r->stream_used/sizeof *v>(size_t)INT_MAX-count){
-        glBufferData(GL_ARRAY_BUFFER,(GLsizeiptr)r->capacity,NULL,GL_STREAM_DRAW);
-        r->stream_used=0;r->stats.vertex_orphans++;
+    const size_t minimum=STREAM_VERTICES*sizeof *v;
+    size_t offset=r->stream_used;
+    int reused=0;
+    unsigned slot=0;uint64_t fingerprint=0;
+    int cacheable=r->vertex_shadow&&bytes<=minimum&&r->capacity<=minimum;
+    if(cacheable){
+        fingerprint=vertex_fingerprint(v,bytes);
+        slot=(unsigned)fingerprint&511u;
+        if(r->vertex_resident[slot].bytes==bytes&&r->vertex_resident[slot].fingerprint==fingerprint){
+            size_t old=r->vertex_resident[slot].offset;
+            if(old<=r->stream_used&&bytes<=r->stream_used-old&&
+               !memcmp(r->vertex_shadow+old,v,bytes)){offset=old;reused=1;}
+        }
     }
-    glBufferSubData(GL_ARRAY_BUFFER,(GLintptr)r->stream_used,(GLsizeiptr)bytes,v);
-    if(r->shader_metrics){r->vertex_upload_ns+=profile_elapsed(vertex_started);r->vertex_uploaded_bytes+=bytes;}
+    if(!reused){
+        if(bytes>r->capacity||bytes>r->capacity-r->stream_used||
+           r->stream_used/sizeof *v>(size_t)INT_MAX-count){
+            if(bytes>r->capacity)r->capacity=bytes>minimum?bytes:minimum;
+            glBufferData(GL_ARRAY_BUFFER,(GLsizeiptr)r->capacity,NULL,GL_STREAM_DRAW);
+            r->stream_used=0;r->stats.vertex_orphans++;
+            if(r->vertex_shadow)memset(r->vertex_resident,0,sizeof r->vertex_resident);
+        }
+        offset=r->stream_used;
+        glBufferSubData(GL_ARRAY_BUFFER,(GLintptr)offset,(GLsizeiptr)bytes,v);
+        if(cacheable&&r->capacity<=minimum){
+            memcpy(r->vertex_shadow+offset,v,bytes);
+            r->vertex_resident[slot].offset=offset;r->vertex_resident[slot].bytes=bytes;
+            r->vertex_resident[slot].fingerprint=fingerprint;
+        }
+        if(r->shader_metrics)r->vertex_uploaded_bytes+=bytes;
+    }
+    if(r->shader_metrics)r->vertex_upload_ns+=profile_elapsed(vertex_started);
     rg64_state draw_state=*s;
     if(memory_blend||rdp)draw_state.blend=0; /* shader already blended */
     if(rdp)draw_state.depth_test=0; /* shader performed the RDP comparison */
@@ -1569,7 +1606,7 @@ static int draw_one(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
         }
     }
     int timed=r->gpu_timer.enabled&&rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_DRAW);
-    glDrawArrays(GL_TRIANGLES,(GLint)(r->stream_used/sizeof *v),(GLsizei)count);
+    glDrawArrays(GL_TRIANGLES,(GLint)(offset/sizeof *v),(GLsizei)count);
     if(timed)rg64_gpu_timer_end(&r->gpu_timer);
     if(direct){
         uint64_t ts=r->shader_metrics?profile_clock():0;
@@ -1584,12 +1621,13 @@ static int draw_one(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
     }
     if(dz||cv)detach_aux(dz,cv);
     if(s->depth_write&&(r->active_depth==r->decal_source||r->active_depth==r->decal_scratch))r->decal_source=0;
-    r->stream_used+=bytes;
+    if(reused){r->vertex_reuses++;r->vertex_reused_bytes+=bytes;}
+    else r->stream_used+=bytes;
     /* A failed upload/draw can leave partially changed GL state or
      * undefined vertex storage. Do not reuse it on an immediate retry.
      * Shader creation/link failures returned earlier and remain retryable. */
     if(!gl_ok(r,"draw triangles")){r->failed=1;return 0;}
-    r->stats.draw_calls++;r->stats.triangles+=rdp?1:count/3;r->stats.upload_bytes+=bytes;
+    r->stats.draw_calls++;r->stats.triangles+=rdp?1:count/3;if(!reused)r->stats.upload_bytes+=bytes;
     if(r->profiling)r->profile.draw_driver_ns+=profile_elapsed(started);
     return 1;
 }

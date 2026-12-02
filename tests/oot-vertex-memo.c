@@ -50,6 +50,10 @@ int main(void){
     const char *enabled=getenv("RG64_OOT_VERTEX_MEMO");
     if(enabled&&!strcmp(enabled,"1"))CHECK(stats[0]==6&&stats[1]==2&&stats[2]==6);
     else CHECK(!stats[0]&&!stats[1]&&!stats[2]);
+    uint64_t projected[3];oot_gpu_projected_stats(projected);
+    const char *full=getenv("RG64_OOT_PROJECTED_MEMO");
+    if(full&&!strcmp(full,"1"))CHECK(projected[0]==6&&projected[1]==1&&projected[2]==3);
+    else CHECK(!projected[0]&&!projected[1]&&!projected[2]);
     puts("vertex memo: exact lighting and UV, independent position and fog, changed inputs and task boundary miss");rc=0;
 done:
     if(started)oot_gpu_stop();else if(r)rg64_destroy(r);

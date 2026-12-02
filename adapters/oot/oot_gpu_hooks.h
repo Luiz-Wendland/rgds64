@@ -80,6 +80,8 @@ void oot_gpu_stop(void);
 uint64_t oot_gpu_command_block_epoch(void);
 void oot_gpu_command_block_reset(void);
 void oot_gpu_command_block_stats(uint64_t out[6]);
+int oot_gpu_projected_enabled(void);
+void oot_gpu_projected_stats(uint64_t out[3]);
 uint64_t oot_gpu_vertex_memo_epoch(void);
 void oot_gpu_vertex_memo_stats(uint64_t out[3]);
 void oot_gpu_vertex_memo_reset(void);

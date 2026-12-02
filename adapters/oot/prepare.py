@@ -163,7 +163,7 @@ rsp_replace("        gx.curCmd = (uint32_t)(uintptr_t)pc;\\n        pc++;".repla
 # approximate camera transforms or use an address as a content identity.
 rsp_replace("static void cmd_vtx(uint32_t w0, uint32_t w1) {", """
 typedef struct {
-    unsigned n, nl;
+    unsigned n, nl, lit;
     float ts[2], ambient[3], direction[7][3], color[7][3];
 } RgdsAttrKey;
 typedef struct {
@@ -172,27 +172,34 @@ typedef struct {
     RgdsAttrKey key;
     uint8_t raw[GX_VTX_MAX*16];
     float value[GX_VTX_MAX][5];
+    float transform[24];
+    unsigned full_valid,full_fog;
+    GxVtx projected[GX_VTX_MAX];
 } RgdsAttrMemo;
 static RgdsAttrMemo rgds_attrs[128];
-static uint64_t rgds_attr_epoch,rgds_attr_counts[3];
+static uint64_t rgds_attr_epoch,rgds_attr_counts[3],rgds_projected_counts[3];
+static int rgds_projected_enabled;
+void oot_gpu_projected_stats(uint64_t out[3]){memcpy(out,rgds_projected_counts,sizeof rgds_projected_counts);}
 void oot_gpu_vertex_memo_stats(uint64_t out[3]){
     memcpy(out,rgds_attr_counts,sizeof rgds_attr_counts);
 }
 void oot_gpu_vertex_memo_reset(void){
     memset(rgds_attrs,0,sizeof rgds_attrs);
     memset(rgds_attr_counts,0,sizeof rgds_attr_counts);
-    rgds_attr_epoch=0;
+    memset(rgds_projected_counts,0,sizeof rgds_projected_counts);
+    rgds_attr_epoch=0;rgds_projected_enabled=0;
 }
 static void cmd_vtx(uint32_t w0, uint32_t w1) {""")
 rsp_replace("    for (i = 0; i < n; i++) {\n        const uint8_t *p = src + (size_t)i * 16;",
             """
     RgdsAttrMemo *memo=NULL;
     int cached=0;
-    if(rgds_attr_epoch&&lit&&!tgen&&!gx_gamma_on&&nl>=0&&nl<=7){
+    float transform[24];
+    if(rgds_attr_epoch&&(lit||rgds_projected_enabled)&&!tgen&&!gx_gamma_on&&nl>=0&&nl<=7){
         RgdsAttrKey key;
         memset(&key,0,sizeof key);
-        key.n=(unsigned)n;key.nl=(unsigned)nl;key.ts[0]=tsS;key.ts[1]=tsT;
-        memcpy(key.ambient,amb,sizeof key.ambient);
+        key.n=(unsigned)n;key.nl=(unsigned)nl;key.lit=!!lit;key.ts[0]=tsS;key.ts[1]=tsT;
+        if(lit)memcpy(key.ambient,amb,sizeof key.ambient);
         for(int j=0;j<nl;j++){
             memcpy(key.direction[j],ldir[j+1],sizeof key.direction[j]);
             memcpy(key.color[j],lcol[j+1],sizeof key.color[j]);
@@ -205,8 +212,24 @@ rsp_replace("    for (i = 0; i < n; i++) {\n        const uint8_t *p = src + (si
             !memcmp(&memo->key,&key,sizeof key)&&!memcmp(memo->raw,src,bytes);
         if(cached){rgds_attr_counts[1]++;rgds_attr_counts[2]+=(unsigned)n;}
         else{
-            memo->epoch=rgds_attr_epoch;memo->command=gx.curCmd;
+            memo->epoch=rgds_attr_epoch;memo->command=gx.curCmd;memo->full_valid=0;
             memcpy(&memo->key,&key,sizeof key);memcpy(memo->raw,src,bytes);
+        }
+        if(rgds_projected_enabled){
+            memcpy(transform,mp,16*sizeof(float));
+            transform[16]=vs0;transform[17]=vs1;transform[18]=vs2;
+            transform[19]=vt0;transform[20]=vt1;transform[21]=vt2;
+            transform[22]=fogMul;transform[23]=fogOff;
+            rgds_projected_counts[0]++;
+            if(cached&&memo->full_valid&&memo->full_fog==(unsigned)fog&&
+               !memcmp(memo->transform,transform,sizeof transform)){
+                memcpy(gx.vtx+v0,memo->projected,(size_t)n*sizeof(GxVtx));
+                rgds_projected_counts[1]++;rgds_projected_counts[2]+=(unsigned)n;
+                return;
+            }
+            /* A changed transform must not leave the old projected block
+             * marked valid during this execution. */
+            memo->full_valid=0;
         }
     }
     for (i = 0; i < n; i++) {
@@ -224,14 +247,25 @@ rsp_replace("        if (fog) {\n            float f;",
         }
         if (fog) {
             float f;""")
+rsp_replace("        v->valid = 1;\n    }\n    }\n}",
+            """        v->valid = 1;
+    }
+    if(memo&&rgds_projected_enabled){
+        memcpy(memo->transform,transform,sizeof transform);
+        memcpy(memo->projected,gx.vtx+v0,(size_t)n*sizeof(GxVtx));
+        memo->full_fog=(unsigned)fog;memo->full_valid=1;
+    }
+    }
+}""")
 code += """
 int gx_run_dl(uint32_t addr, volatile int *yield) {
     oot_gpu_tri_run_end();
     rgds_attr_epoch=oot_gpu_vertex_memo_epoch();
+    rgds_projected_enabled=rgds_attr_epoch&&oot_gpu_projected_enabled();
     rb_open(oot_gpu_command_block_epoch());
     int rc = rgds_run_dl_impl(addr, yield);
     rb_close();
-    rgds_attr_epoch=0;
+    rgds_attr_epoch=0;rgds_projected_enabled=0;
     oot_gpu_tri_run_end();
     return rc;
 }
