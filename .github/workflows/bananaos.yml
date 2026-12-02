@@ -41,7 +41,7 @@ jobs:
           set -o pipefail
           mkdir -p package
           cp build-banana/rgds64-{smoke,combiner,tiles,targets,oot-replay,oot-window,oot-bridge,oot-bridge-test,oot-zc,oot-zc-test,oot-s2dex-test,miyoo64-test,zc-diagnostics-test,fi-wire-test,panfrost-profile-test,oot-zc-fi-test,fi-snapshot-test,native-menu-test,native-clock-test,native-memory-test,native-layout-test,native-pcm-test,oot-native-test,oot-depth-init-test,oot-opaque-blend-test,native-owner-test,oot-local-test,oot-local-dso-test,oot-local-compat-test} package/
-          cp build-banana/rgds64-combiner-rdp9 package/
+          cp build-banana/rgds64-combiner-rdp9 build-banana/rgds64-lifecycle-failures package/
           cp build-banana/rgds64-texture-order build-banana/rgds64-sm64-handheld-smoke build-banana/rgds64-fast3d-probe build-banana/rgds64-fast3d-test build-banana/rgds64-fast3d-gpu-test build-banana/rgds64-adapters-test build-banana/rgds64-rdp-semantics build-banana/rgds64-shader-reuse package/
           # Donor gfx_cc.c has no verified redistribution license; keep linked
           # donor tests and objects in the runner workspace, not artifacts.

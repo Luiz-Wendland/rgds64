@@ -10,6 +10,7 @@
 #include <string.h>
 #include <math.h>
 #include <time.h>
+#include <stdatomic.h>
 
 #define PROGRAM_CACHE_SIZE 64
 typedef struct {
@@ -36,7 +37,7 @@ struct rg64 {
     EGLDisplay display;
     EGLContext context;
     EGLSurface surface;
-    int owns_egl;
+    int owns_egl,display_initialized;
     GLuint program, material_vertex_shader, vao, vbo, white, black;
     GLuint present_program,present_sampler[2],present_vao;
     int present_mode,sampled_depth;
@@ -79,6 +80,10 @@ struct rg64 {
     uint64_t texture_flush_avoided,scissor_noops,vertex_upload_ns,vertex_uploaded_bytes;
     uint64_t batch_break_state,batch_break_material,batch_break_decal;
 };
+/* EGL initialization/termination is display-wide, not refcounted per
+ * renderer. Standalone create owns the default display exclusively;
+ * applications with multiple contexts must use attach_current instead. */
+static atomic_int standalone_display;
 static int flush_pending(rg64 *r, int reason);
 static int tile_equal(const rg64_tile *a,const rg64_tile *b);
 static Image *find_image(Image *p,uint32_t id);
@@ -271,6 +276,7 @@ static int init_gl(rg64 *r, char *out, size_t n) {
     uniform1(r,r->sampler,0);
     glGenVertexArrays(1,&r->vao);glBindVertexArray(r->vao);
     glGenBuffers(1,&r->vbo);glBindBuffer(GL_ARRAY_BUFFER,r->vbo);
+    if(!gl_ok("initialize vertex objects")||!r->vao||!r->vbo)return 0;
     glVertexAttribPointer(0,4,GL_FLOAT,GL_FALSE,sizeof(rg64_vertex),(void *)offsetof(rg64_vertex,position));
     glVertexAttribPointer(1,2,GL_FLOAT,GL_FALSE,sizeof(rg64_vertex),(void *)offsetof(rg64_vertex,uv));
     glVertexAttribPointer(2,4,GL_UNSIGNED_BYTE,GL_TRUE,sizeof(rg64_vertex),(void *)offsetof(rg64_vertex,rgba));
@@ -309,11 +315,19 @@ static rg64 *allocate_renderer(int w,int h,char *out,size_t n){
     return r;
 }
 rg64 *rg64_create(int w,int h,char *out,size_t n) {
+    if(eglGetCurrentContext()!=EGL_NO_CONTEXT){
+        err(out,n,"standalone renderer would replace current EGL context");return NULL;
+    }
     rg64 *r=allocate_renderer(w,h,out,n);
     if(!r)return NULL;
+    int expected=0;
+    if(!atomic_compare_exchange_strong(&standalone_display,&expected,1)){
+        err(out,n,"standalone EGL display already owned");free(r);return NULL;
+    }
     r->owns_egl=1;
     r->display=eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if(r->display==EGL_NO_DISPLAY||!eglInitialize(r->display,NULL,NULL))goto fail;
+    r->display_initialized=1;
     if(!eglBindAPI(EGL_OPENGL_ES_API))goto fail;
     const EGLint attrs[]={EGL_SURFACE_TYPE,EGL_PBUFFER_BIT,EGL_RENDERABLE_TYPE,EGL_OPENGL_ES3_BIT_KHR,
         EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_ALPHA_SIZE,8,EGL_DEPTH_SIZE,24,EGL_NONE};
@@ -333,6 +347,9 @@ fail:
     rg64_destroy(r);return NULL;
 }
 rg64 *rg64_attach_current(int w,int h,char *out,size_t n){
+    if(atomic_load(&standalone_display)){
+        err(out,n,"standalone EGL display is exclusively owned");return NULL;
+    }
     rg64 *r=allocate_renderer(w,h,out,n);
     if(!r)return NULL;
     r->display=eglGetCurrentDisplay();r->context=eglGetCurrentContext();
@@ -373,6 +390,11 @@ int rg64_resize_drawable(rg64 *r,int w,int h){
     EGLSurface current=eglGetCurrentSurface(EGL_DRAW);
     if(current==EGL_NO_SURFACE||eglGetCurrentSurface(EGL_READ)!=current)return 0;
     if(current==r->surface&&w==r->surface_width&&h==r->surface_height)return 1;
+    /* The queued default-target pixels belong to the old drawable and
+     * dimensions. Do not silently replay them on the replacement. */
+    if(!r->active_color&&r->batch_count){
+        fprintf(stderr,"RGDS64 drawable: flush default target before replacing surface/size\n");return 0;
+    }
     if(!rg64_flush(r))return 0;
     if(current!=r->surface)
         fprintf(stderr,"RGDS64 drawable: EGL surface replaced, same context\n");
@@ -433,12 +455,13 @@ void rg64_destroy(rg64 *r) {
             if(r->material_vertex_shader)glDeleteShader(r->material_vertex_shader);
             if(r->owns_egl)eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
         }
-        if(r->owns_egl){
+        if(r->owns_egl&&r->display_initialized){
             if(r->context!=EGL_NO_CONTEXT)eglDestroyContext(r->display,r->context);
             if(r->surface!=EGL_NO_SURFACE)eglDestroySurface(r->display,r->surface);
             eglTerminate(r->display);
         }
     }
+    if(r->owns_egl)atomic_store(&standalone_display,0);
     free_images(r->colors,0,0);free_images(r->depths,1,0);free_images(r->textures,0,0);
     if(r->shader_metrics){
         fprintf(stderr,"[rg64-renderer-metrics] vertex_compiles=%llu fragment_compiles=%llu program_links=%llu compile_failures=%llu link_failures=%llu vertex_ns=%llu fragment_ns=%llu link_ns=%llu cache_hits=%llu cache_misses=%llu evictions=%llu depth_blits=%llu depth_readbacks=%llu depth_samples=%llu depth_blit_ns=%llu depth_readback_ns=%llu receiver_dz_blits=%llu receiver_dz_blit_ns=%llu direct_decal_batches=%llu direct_decal_attach_ns=%llu decal_snapshot_bytes=%llu\n",
@@ -813,7 +836,8 @@ static int init_present(rg64 *r){
     if(f)glDeleteShader(f);
     if(!program){fprintf(stderr,"RGDS64 present shader: %s\n",error);return 0;}
     use_program(r,program);
-    uniform1(r,glGetUniformLocation(program,"image"),0);
+    GLint image=glGetUniformLocation(program,"image");
+    uniform1(r,image,0);
     glGenVertexArrays(1,&r->present_vao);
     glGenSamplers(2,r->present_sampler);
     for(int i=0;i<2;i++){
@@ -822,7 +846,8 @@ static int init_present(rg64 *r){
         glSamplerParameteri(r->present_sampler[i],GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
         glSamplerParameteri(r->present_sampler[i],GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     }
-    if(!r->present_vao||!r->present_sampler[0]||!r->present_sampler[1]||!gl_ok("initialize present shader")){
+    int valid=gl_ok("initialize present shader");
+    if(!valid||image<0||!r->present_vao||!r->present_sampler[0]||!r->present_sampler[1]){
         use_program(r,0);glDeleteProgram(program);
         glDeleteVertexArrays(1,&r->present_vao);r->present_vao=0;
         glDeleteSamplers(2,r->present_sampler);r->present_sampler[0]=r->present_sampler[1]=0;
@@ -853,13 +878,17 @@ static int init_background(rg64 *r){
     if(v)glDeleteShader(v);
     if(f)glDeleteShader(f);
     if(!program){fprintf(stderr,"RGDS64 background shader: %s\n",error);return 0;}
-    r->bg_program=program;use_program(r,program);
-    uniform1(r,glGetUniformLocation(program,"image"),0);
-    r->bg_frame=glGetUniformLocation(program,"frame");
-    r->bg_source=glGetUniformLocation(program,"src");
-    r->bg_flags=glGetUniformLocation(program,"flags");
-    r->bg_height=glGetUniformLocation(program,"target_height");
-    return gl_ok("initialize background");
+    use_program(r,program);
+    GLint image=glGetUniformLocation(program,"image");
+    uniform1(r,image,0);
+    GLint frame=glGetUniformLocation(program,"frame"),src=glGetUniformLocation(program,"src"),
+        flags=glGetUniformLocation(program,"flags"),height=glGetUniformLocation(program,"target_height");
+    int valid=gl_ok("initialize background");
+    if(!valid||image<0||frame<0||src<0||flags<0||height<0){
+        use_program(r,0);glDeleteProgram(program);return 0;
+    }
+    r->bg_program=program;r->bg_frame=frame;r->bg_source=src;
+    r->bg_flags=flags;r->bg_height=height;return 1;
 }
 int rg64_draw_background(rg64 *r,uint32_t source,const rg64_background *b){
     if(!r||!b||!source||source==r->active_color||
@@ -906,13 +935,21 @@ static int init_depth_probe(rg64 *r){
         glGenFramebuffers(1,&fbo);glBindFramebuffer(GL_FRAMEBUFFER,fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,color,0);
     }
-    int ok=color&&fbo&&glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE&&gl_ok("depth probe FBO");
+    int complete=color&&fbo&&glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+    int valid=gl_ok("depth probe FBO");
     glBindFramebuffer(GL_FRAMEBUFFER,r->active_color?r->target_fbo:0);
-    if(!ok){if(fbo)glDeleteFramebuffers(1,&fbo);if(color)delete_texture(r,color);glDeleteProgram(program);return 0;}
+    use_program(r,program);
+    GLint image=glGetUniformLocation(program,"depth_image"),coord=glGetUniformLocation(program,"coord[0]");
+    uniform1(r,image,0);
+    int uniforms_ok=gl_ok("depth probe initialization");
+    if(!complete||!valid||!uniforms_ok||image<0||coord<0){
+        use_program(r,0);glDeleteProgram(program);
+        if(fbo)glDeleteFramebuffers(1,&fbo);
+        if(color)delete_texture(r,color);
+        return 0;
+    }
     r->depth_probe_program=program;r->depth_probe_fbo=fbo;r->depth_probe_color=color;
-    use_program(r,program);uniform1(r,glGetUniformLocation(program,"depth_image"),0);
-    r->depth_probe_coord=glGetUniformLocation(program,"coord[0]");
-    return gl_ok("depth probe initialization");
+    r->depth_probe_coord=coord;return 1;
 }
 int rg64_read_depth18_many(rg64 *r,uint32_t depth,const int xy[][2],unsigned count,uint32_t *values){
     Image *d=r?find_image(r->depths,depth):NULL;
@@ -1167,7 +1204,10 @@ static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
     }
     if(s->depth_write&&r->active_depth==r->decal_source)r->decal_source=0;
     r->stream_used+=bytes;
-    if(!gl_ok("draw triangles"))return 0;
+    /* A failed upload/draw can leave partially changed GL state or
+     * undefined vertex storage. Do not reuse it on an immediate retry.
+     * Shader creation/link failures returned earlier and remain retryable. */
+    if(!gl_ok("draw triangles")){r->failed=1;return 0;}
     r->stats.draw_calls++;r->stats.triangles+=count/3;r->stats.upload_bytes+=bytes;
     if(r->profiling)r->profile.draw_driver_ns+=profile_elapsed(started);
     return 1;
@@ -1196,6 +1236,7 @@ static int material_equal(const rg64_material *a,const rg64_material *b){
 static int flush_pending(rg64 *r,int reason){
     if(!r||r->failed)return 0;
     if(!r->batch_count)return 1;
+    if(!r->active_color&&eglGetCurrentSurface(EGL_DRAW)!=r->surface)return 0;
     size_t n=r->batch_count;r->batch_count=0;
     r->stats.batch_flushes++;
     if(reason==FLUSH_STATE)r->stats.flush_state++;

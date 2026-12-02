@@ -54,6 +54,10 @@ typedef struct {
  * cycle-1 TEXEL0 remap. Bit 0/1 denotes physical texture slot 0/1.
  * Pure CPU query; no renderer, GL state, or guest addresses. */
 unsigned rg64_material_texture_mask(const rg64_material *material);
+/* Standalone headless renderer: exclusive ownership of the default EGL
+ * display. One owned renderer per linked library at a time, no external
+ * EGL users of that display. Reject if an EGL context is already current.
+ * Multi-context applications must manage EGL themselves and attach. */
 rg64 *rg64_create(int width, int height, char *error, size_t error_size);
 /* Attach to a caller-owned, fresh GLES3 EGL context and drawable. RGDS64
  * requires exclusive GL state ownership until destroy; caller owns swap,
@@ -61,11 +65,16 @@ rg64 *rg64_create(int width, int height, char *error, size_t error_size);
  * A non-EGL/GLX context is unsupported. */
 rg64 *rg64_attach_current(int width,int height,char *error,size_t error_size);
 /* Update a borrowed drawable size and refresh a replaced EGL draw/read
- * surface, only when the original context and display are still current. */
+ * surface, only when the original context and display are still current.
+ * Flush queued default-target work BEFORE resizing or switching surfaces.
+ * A pending default-target batch makes a changed drawable refresh fail. */
 int rg64_resize_drawable(rg64 *r,int width,int height);
 /* Query actual current EGL surface size and refresh it after a platform swap.
  * A context or display replacement is not supported. */
 int rg64_refresh_drawable(rg64 *r,int *width,int *height);
+/* Destroy while the renderer's context is current. For an irrecoverably
+ * lost borrowed context, destroy releases host bookkeeping only; the EGL
+ * owner must destroy the old context to release its GPU objects. */
 void rg64_destroy(rg64 *r);
 int rg64_begin(rg64 *r, const float rgba[4]);
 

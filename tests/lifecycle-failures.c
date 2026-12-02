@@ -1,0 +1,60 @@
+/* Inject one-shot GL failures at the lazy auxiliary initialization and
+ * vertex streaming boundaries. No real game data or driver modifications. */
+#include "rgds64.h"
+#include <GLES3/gl3.h>
+#include <stdio.h>
+#include <string.h>
+static const char *fail_uniform;
+static int fail_buffer_gen,fail_upload;
+GLint __real_glGetUniformLocation(GLuint,const GLchar *);
+void __real_glGenBuffers(GLsizei,GLuint *);
+void __real_glBufferSubData(GLenum,GLintptr,GLsizeiptr,const void *);
+GLint __wrap_glGetUniformLocation(GLuint p,const GLchar *name){
+    if(fail_uniform&&!strcmp(fail_uniform,name)){
+        fail_uniform=NULL;
+        glEnable(0xdead); /* inject GL_INVALID_ENUM without calling GL on another context */
+        return -1;
+    }
+    return __real_glGetUniformLocation(p,name);
+}
+void __wrap_glGenBuffers(GLsizei n,GLuint *ids){
+    if(fail_buffer_gen){fail_buffer_gen=0;for(GLsizei i=0;i<n;++i)ids[i]=0;return;}
+    __real_glGenBuffers(n,ids);
+}
+void __wrap_glBufferSubData(GLenum t,GLintptr o,GLsizeiptr n,const void *p){
+    if(fail_upload){fail_upload=0;glEnable(0xdead);return;}
+    __real_glBufferSubData(t,o,n,p);
+}
+#define CHECK(x) do{if(!(x)){fprintf(stderr,"lifecycle:%d %s\n",__LINE__,#x);goto done;}}while(0)
+int main(void){
+    char error[512];rg64 *r=NULL;int rc=1;
+    fail_buffer_gen=1;r=rg64_create(8,8,error,sizeof error);CHECK(!r&&!fail_buffer_gen);
+    r=rg64_create(8,8,error,sizeof error);CHECK(r);
+    rg64 *second=rg64_create(8,8,error,sizeof error);
+    if(second){rg64_destroy(second);CHECK(0);}
+    const float clear[4]={0,0,0,1};
+    const uint8_t red[4]={255,0,0,255};
+    uint32_t tex=rg64_texture_create(r,1,1,red);CHECK(tex);
+    CHECK(rg64_begin(r,clear));
+    rg64_background bg={.width=8,.height=8,.step_s=1024,.step_t=1024,.force_opaque=1};
+    fail_uniform="frame";
+    CHECK(!rg64_draw_background(r,tex,&bg)&&!fail_uniform);
+    CHECK(rg64_draw_background(r,tex,&bg));
+    uint8_t pixel[4];CHECK(rg64_read_pixel(r,2,2,pixel)&&!memcmp(pixel,red,4));
+    CHECK(rg64_enable_sampled_depth(r));
+    uint32_t c=rg64_color_create(r,8,8),d=rg64_depth_create(r,8,8);
+    CHECK(c&&d&&rg64_bind_target(r,c,d)&&rg64_begin(r,clear));
+    uint32_t z;
+    fail_uniform="coord[0]";
+    CHECK(!rg64_read_depth18(r,d,2,2,&z)&&!fail_uniform);
+    CHECK(rg64_read_depth18(r,d,2,2,&z)&&z==262143u);
+    const rg64_vertex v[3]={{{-1,-1,0,1},{0,0},{255,255,255,255}},
+        {{3,-1,0,1},{0,0},{255,255,255,255}},{{-1,3,0,1},{0,0},{255,255,255,255}}};
+    const rg64_state state={.texture=tex};
+    fail_upload=1;CHECK(!rg64_draw(r,&state,v,3)&&!fail_upload);
+    CHECK(!rg64_draw(r,&state,v,3)&&!rg64_begin(r,clear));
+    rg64_destroy(r);r=NULL;
+    r=rg64_create(8,8,error,sizeof error);CHECK(r&&rg64_begin(r,clear));
+    puts("owned display isolation, partial init rollback, lazy retry and fatal stream failure passed");rc=0;
+done:rg64_destroy(r);return rc;
+}

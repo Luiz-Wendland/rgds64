@@ -123,6 +123,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang
     target_link_options(rgds64-shader-reuse PRIVATE
         "-Wl,--wrap=glCreateShader" "-Wl,--wrap=glCompileShader" "-Wl,--wrap=glDeleteShader"
         "-Wl,--wrap=glCreateProgram" "-Wl,--wrap=glLinkProgram" "-Wl,--wrap=glDeleteProgram")
+    add_executable(rgds64-lifecycle-failures tests/lifecycle-failures.c)
+    target_link_libraries(rgds64-lifecycle-failures PRIVATE rgds64)
+    if(RG64_GRAPHICS_INCLUDE)
+        target_include_directories(rgds64-lifecycle-failures PRIVATE "${RG64_GRAPHICS_INCLUDE}")
+    endif()
+    target_link_options(rgds64-lifecycle-failures PRIVATE
+        "-Wl,--wrap=glGetUniformLocation" "-Wl,--wrap=glGenBuffers" "-Wl,--wrap=glBufferSubData")
+    add_test(NAME lifecycle-failures COMMAND rgds64-lifecycle-failures)
+    set_tests_properties(lifecycle-failures PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
     add_test(NAME shader-reuse COMMAND rgds64-shader-reuse)
     add_test(NAME shader-canonical COMMAND rgds64-shader-reuse --canonical)
     set_tests_properties(shader-canonical PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1;RG64_RECEIVER_DZ=0;RG64_SHADER_CANONICAL=1")

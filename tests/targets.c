@@ -51,6 +51,9 @@ static int borrowed_context(void){
     char err[1024];r=rg64_attach_current(8,8,err,sizeof err);
     if(!r)fprintf(stderr,"%s\n",err);
     CHECK(r);
+    rg64 *conflict=rg64_create(8,8,err,sizeof err);
+    if(conflict){rg64_destroy(conflict);CHECK(0);}
+    CHECK(eglGetCurrentContext()==context);
     uint32_t color=rg64_color_create(r,4,4);CHECK(color);
     const uint8_t red[4]={255,0,0,255},black[4]={0,0,0,255};
     const float clear[4]={1,0,0,1};
@@ -70,8 +73,17 @@ static int borrowed_context(void){
     /* Force a new surface on the same EGL context; the texture and
        renderer state must survive without reattaching the context. */
     replacement=eglCreatePbufferSurface(display,config,pb);CHECK(replacement!=EGL_NO_SURFACE);
+    const uint8_t queued_color[4]={0,255,0,255};
+    rg64_vertex queued[3];triangle(queued,0,queued_color);
+    const rg64_state plain={0};
+    CHECK(rg64_submit(r,&plain,queued,3));
     CHECK(eglMakeCurrent(display,replacement,replacement,context));
-    int dw=0,dh=0;CHECK(rg64_refresh_drawable(r,&dw,&dh)&&dw==8&&dh==8);
+    int dw=0,dh=0;
+    CHECK(!rg64_refresh_drawable(r,&dw,&dh)&&!rg64_flush(r));
+    CHECK(eglMakeCurrent(display,surface,surface,context));
+    CHECK(rg64_flush(r)&&pixel(r,8,8,4,4,queued_color));
+    CHECK(eglMakeCurrent(display,replacement,replacement,context));
+    CHECK(rg64_refresh_drawable(r,&dw,&dh)&&dw==8&&dh==8);
     CHECK(rg64_set_present_mode(r,RG64_PRESENT_TEXTURE));
     CHECK(rg64_bind_target(r,color,0)&&rg64_begin(r,clear));
     CHECK(rg64_scissor(r,0,0,1,1));
