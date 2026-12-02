@@ -1,0 +1,31 @@
+#ifndef RG64_ZC_OVERLAY_H
+#define RG64_ZC_OVERLAY_H
+#include "rgds64.h"
+#include "rg64_oot_zc_wire.h"
+#include "rg64_timing.h"
+#include <sys/types.h>
+enum { ZC_HUD_W=512,ZC_HUD_H=384 };
+typedef struct {
+    uint64_t total,idle,game,worker,game_start,worker_start,ns;
+    int valid,game_valid,worker_valid;
+} ZcCpu;
+typedef struct {
+    int enabled,disabled;
+    uint32_t color,last_tasks,last_presents;
+    uint64_t next_ns,prev_ns,last_draws,last_reads,last_queries,last_copy;
+    unsigned char *pixels;
+    pid_t parent;
+    ZcCpu cpu;
+    char gpu_dir[512];
+} ZcOverlay;
+typedef struct {
+    uint32_t tasks,presents,queries,batches;
+    uint64_t known_far,cache_hits,diagnostic_reads,vi_deferred,vi_newer;
+    int swap_interval,finish_before_swap;
+    const rg64_timing *task,*depth,*swap;
+} ZcHudStats;
+void zc_overlay_init(ZcOverlay *h,int enabled);
+void zc_overlay_close(ZcOverlay *h);
+int zc_overlay_draw(ZcOverlay *h,rg64 *r,const rg64_zc_control *c,const ZcHudStats *s,
+                    int w,int y,int height,uint64_t now);
+#endif

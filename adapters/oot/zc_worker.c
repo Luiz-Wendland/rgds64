@@ -5,6 +5,7 @@
 #include "rg64_oot_zc_wire.h"
 #include "rg64_timing.h"
 #include "zc_capture.h"
+#include "zc_overlay.h"
 #include <errno.h>
 #include <poll.h>
 #include <stdio.h>
@@ -22,8 +23,10 @@ typedef struct {
     SDL_LogOutputFunction old_log;void *old_log_data;
     int logging,in_swap,swap_error;
     int width,height,region_w,region_h;
-    int finish_before_swap;
+    int finish_before_swap,swap_interval;
     ZcCapture capture;
+    ZcOverlay overlay;
+    const rg64_zc_control *control;
     uint32_t tasks,presents,depth_queries,color_syncs,depth_batches;
     uint64_t vi_notifications,vi_coalesced,vi_unchanged,last_generation;
     uint32_t last_address;
@@ -71,6 +74,7 @@ static int setup(Worker *w,int window){
         if(w->width<=0||w->height<=0)return 0;
         int interval=number(getenv("RG64_ZC_SWAP_INTERVAL"),0,1);
         if(interval<0)interval=0;
+        w->swap_interval=interval;
         if(SDL_GL_SetSwapInterval(interval)!=0)fprintf(stderr,"zero-copy SDL swap interval: %s\n",SDL_GetError());
         fprintf(stderr,"[zc-display] swap_interval_requested=%d reported=%d banana_readback=%d finish_before_swap=%d\n",
             interval,SDL_GL_GetSwapInterval(),getenv("SDL_BANANA_READBACK")!=NULL,w->finish_before_swap);
@@ -87,6 +91,7 @@ static int setup(Worker *w,int window){
 }
 static void cleanup(Worker *w){
     zc_capture_close(&w->capture);
+    zc_overlay_close(&w->overlay);
     gx_tex_flush();
     if(w->r)oot_gpu_stop();
     if(w->context)SDL_GL_DeleteContext(w->context);
@@ -143,6 +148,14 @@ static int present(Worker *w,uint32_t address,int mailbox){
     if(!address){
         static const float black[4]={0,0,0,1};
         if(!rg64_begin(w->r,black))return 0;
+    }
+    if(w->window&&rh<w->height&&w->overlay.enabled){
+        const ZcHudStats s={.tasks=w->tasks,.presents=w->presents,.queries=w->depth_queries,
+            .batches=w->depth_batches,.known_far=oot_gpu_depth_far_hits(),.cache_hits=oot_gpu_depth_cache_hits(),
+            .diagnostic_reads=w->capture.reads,.vi_deferred=w->vi_deferred,.vi_newer=w->vi_newer,
+            .swap_interval=w->swap_interval,.finish_before_swap=w->finish_before_swap,
+            .task=&w->task_time,.depth=&w->depth_time,.swap=&w->swap_time};
+        if(!zc_overlay_draw(&w->overlay,w->r,w->control,&s,rw,rh,w->height-rh,rg64_now_ns()))return 0;
     }
     if(address&&zc_capture_wanted(&w->capture,w->presents+1,rg64_now_ns()))
         zc_capture_pair(&w->capture,w->r,id,rw,rh,w->presents+1,w->tasks,generation,rg64_now_ns());
@@ -236,6 +249,10 @@ int main(int argc,char **argv){
     gx_rdp_init();
     if(!setup(&w,!strcmp(argv[4],"--window")))goto done;
     zc_capture_init(&w.capture);
+    w.control=c;
+    const char *hud=getenv("RG64_ZC_OVERLAY");
+    zc_overlay_init(&w.overlay,w.window&&w.region_h>0&&w.region_h<w.height&&hud&&!strcmp(hud,"1"));
+    if(w.overlay.enabled)w.profile=1;
     fprintf(stderr,"zero-copy renderer: %s\n",rg64_gpu_name(w.r));
     rg64_zc_reply hello={.magic=RG64_ZC_MAGIC,.version=RG64_ZC_VERSION,.op=RG64_ZC_HELLO};
     if(!send_reply(sock,&w,&hello))goto done;
