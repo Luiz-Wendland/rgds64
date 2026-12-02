@@ -57,7 +57,7 @@ typedef struct {
     int bound_w,bound_h;
     unsigned trace_binds;int trace,legacy_raster,legacy_blender,restore_depth,opaque_blender;
     uint64_t opaque_blend_draws;
-    int selector_blender,color_quantize,export_direct,memory_blend;
+    int selector_blender,color_quantize,export_direct,memory_blend,export_metrics;
     uint64_t memory_blend_draws;
     uint64_t quantized_draws,dithered_draws;
     uint64_t selector_supported,selector_unsupported;
@@ -75,7 +75,7 @@ typedef struct {
     uint64_t texture_slots_skipped;
     uint64_t texture_reuses,texture_creations,texture_upload_bytes;
     uint64_t tmem_color_exports,tmem_export_hits,tmem_depth_rejects;
-    uint64_t color_exports,color_export_ns,color_export_bytes,color_export_direct;
+    uint64_t color_exports,color_export_ns,color_export_bytes,color_export_direct,color_export_timed;
     unsigned fog_count;
     uint64_t fog_overflow;
     FogCount fog_modes[FOG_LIMIT];
@@ -973,7 +973,8 @@ static int export_color(Img *c){
     if(!c->initialized||!valid_range(c->addr,W*H*2u))return fail("invalid color export");
     uint32_t old_c=a.bound_c,old_d=a.bound_d;
     int old_sc[4];memcpy(old_sc,a.sc,sizeof old_sc);
-    double start=a.export_direct||a.profile?oot_gpu_now_ms():0;
+    /* A/B arms must pay identical opt-in timing overhead. */
+    double start=a.export_metrics||a.profile?oot_gpu_now_ms():0;
     /* Read the resident color through READ_FRAMEBUFFER. This preserves
      * the existing target/depth/scissor without two target transitions.
      * The required synchronous CPU export itself is NOT eliminated. */
@@ -993,7 +994,9 @@ static int export_color(Img *c){
         if(old_c&&old_sc[0]>=0&&!scissor(old_sc[0],old_sc[1],old_sc[2],old_sc[3]))return 0;
     }
     a.color_exports++;a.color_export_bytes+=W*H*2u;
-    if(start){double elapsed=oot_gpu_now_ms()-start;if(elapsed>=0)a.color_export_ns+=(uint64_t)(elapsed*1e6);}
+    if(start){double elapsed=oot_gpu_now_ms()-start;if(elapsed>=0){
+        a.color_export_ns+=(uint64_t)(elapsed*1e6);a.color_export_timed++;
+    }}
     return 1;
 }
 static int range_overlap(uintptr_t a0,size_t n,uintptr_t b0,size_t m);
@@ -1033,6 +1036,8 @@ int oot_gpu_start(rg64 *r){
     a.selector_blender=selectors&&!strcmp(selectors,"1");
     const char *memory=getenv("RG64_OOT_MEMORY_BLEND");
     a.memory_blend=memory&&!strcmp(memory,"1");
+    const char *metrics=getenv("RG64_RENDERER_METRICS");
+    a.export_metrics=metrics&&!strcmp(metrics,"1");
     const char *direct_export=getenv("RG64_OOT_EXPORT_DIRECT");
     a.export_direct=direct_export&&!strcmp(direct_export,"1");
     const char *quantize=getenv("RG64_OOT_COLOR_QUANTIZE");
@@ -1514,9 +1519,9 @@ void oot_gpu_stop(void){
     if(a.texture_mask_enabled)fprintf(stderr,"[oot-texture-mask] skipped_unused_slots=%llu\n",(unsigned long long)a.texture_slots_skipped);
     if(a.selector_blender)fprintf(stderr,"[oot-blend-selectors] supported=%llu fallback=%llu (memory blend approximate)\n",
         (unsigned long long)a.selector_supported,(unsigned long long)a.selector_unsupported);
-    if(a.live)fprintf(stderr,"[oot-color-export] count=%llu direct=%llu bytes=%llu wall_ns=%llu\n",
+    if(a.live)fprintf(stderr,"[oot-color-export] count=%llu direct=%llu bytes=%llu timed=%llu wall_ns=%llu\n",
         (unsigned long long)a.color_exports,(unsigned long long)a.color_export_direct,
-        (unsigned long long)a.color_export_bytes,(unsigned long long)a.color_export_ns);
+        (unsigned long long)a.color_export_bytes,(unsigned long long)a.color_export_timed,(unsigned long long)a.color_export_ns);
     if(a.live)fprintf(stderr,"[oot-tmem-feedback] color_exports=%llu generation_hits=%llu depth_rejects=%llu\n",
         (unsigned long long)a.tmem_color_exports,(unsigned long long)a.tmem_export_hits,
         (unsigned long long)a.tmem_depth_rejects);

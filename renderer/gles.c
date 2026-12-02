@@ -100,8 +100,9 @@ static int context_current(const rg64 *r){
     return r&&!r->context_lost&&eglGetCurrentContext()==r->context&&
         eglGetCurrentDisplay()==r->display&&r->context!=EGL_NO_CONTEXT;
 }
+/* The caller has already verified the current context. */
 static int drawable_current(const rg64 *r){
-    return context_current(r)&&eglGetCurrentSurface(EGL_DRAW)==r->surface&&
+    return eglGetCurrentSurface(EGL_DRAW)==r->surface&&
         eglGetCurrentSurface(EGL_READ)==r->surface;
 }
 void rg64_abandon_context(rg64 *r){
@@ -191,7 +192,7 @@ static void err(char *out, size_t n, const char *msg) {
 }
 static GLuint shader(rg64 *r, GLenum type, const char *source, char *out, size_t n) {
     GLuint s = glCreateShader(type);
-    if (!s) {if(r->shader_metrics)r->compile_failures++;err(out,n,"glCreateShader failed");return 0;}
+    if (!s) {(void)renderer_error(r);if(r->shader_metrics)r->compile_failures++;err(out,n,"glCreateShader failed");return 0;}
     uint64_t started=r->shader_metrics?profile_clock():0;
     glShaderSource(s, 1, &source, NULL);
     glCompileShader(s);
@@ -204,7 +205,9 @@ static GLuint shader(rg64 *r, GLenum type, const char *source, char *out, size_t
     }
     if (!ok) {
         char log[1024]="shader compilation failed"; glGetShaderInfoLog(s, sizeof log, NULL, log);
-        err(out,n,log); glDeleteShader(s); return 0;
+        (void)renderer_error(r);err(out,n,log);
+        if(!r->context_lost)glDeleteShader(s);
+        return 0;
     }
     return s;
 }
@@ -212,7 +215,7 @@ static GLuint shader(rg64 *r, GLenum type, const char *source, char *out, size_t
  * material vertex shader belongs to this renderer's context. */
 static GLuint link_program(rg64 *r,GLuint v,GLuint f,char *out,size_t n){
     GLuint program=glCreateProgram();
-    if(!program){if(r->shader_metrics)r->link_failures++;err(out,n,"glCreateProgram failed");return 0;}
+    if(!program){(void)renderer_error(r);if(r->shader_metrics)r->link_failures++;err(out,n,"glCreateProgram failed");return 0;}
     uint64_t started=r->shader_metrics?profile_clock():0;
     glAttachShader(program,v);glAttachShader(program,f);glLinkProgram(program);
     GLint ok=0;glGetProgramiv(program,GL_LINK_STATUS,&ok);
@@ -220,7 +223,9 @@ static GLuint link_program(rg64 *r,GLuint v,GLuint f,char *out,size_t n){
     if(!ok){
         char log[1024]="program link failed";
         glGetProgramInfoLog(program,sizeof log,NULL,log);
-        err(out,n,log);glDeleteProgram(program);return 0;
+        (void)renderer_error(r);err(out,n,log);
+        if(!r->context_lost)glDeleteProgram(program);
+        return 0;
     }
     glDetachShader(program,v);glDetachShader(program,f);
     return program;
