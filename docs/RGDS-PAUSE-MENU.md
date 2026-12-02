@@ -512,3 +512,19 @@ that duplicate texture commands preserve queued triangles, pitch changes
 flush and upload, a protected bound tile survives repeated real imports,
 and a changed TLUT at the same address refreshes decoded color. This is
 ROM-free and does not demonstrate full-scene visual parity.
+
+### Final renderer pass
+
+Following vitaGL's layout-cache approach, each SM64 GLES shader owns one
+VAO with its exact interleaved layout. Shader switches bind it instead of
+disabling and re-enabling every attribute and restating all pointers.
+The existing postprocess preserves VAO bindings. Context destruction
+reclaims the shader and VAO objects. Shader error logs are bounded.
+Following Arm's tiled-rendering guidance, the game depth attachment is
+invalidated only at the end of a rendered pose, before presenting color.
+The next game render clears depth. This does NOT apply to the RGDS64 OOT
+renderer, which retains live/sampleable depth. RGDS_SM64_KEEP_DEPTH=1
+restores the old store policy for A/B or driver regression isolation.
+The prepared-source SDL/GLES fixture switches different shader layouts,
+checks their real pixels, verifies color after depth discard and a fresh
+depth-tested frame, under both upload strategies. No hardware gain assumed.

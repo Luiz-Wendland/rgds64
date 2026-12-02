@@ -38,7 +38,8 @@
     "0029-bound-pacing-debt.patch",
     "0030-compose-cached-companion.patch",
     "0031-measure-fast3d-with-optional-trace.patch",
-    "0032-isolate-optimization-profiles.patch"
+    "0032-isolate-optimization-profiles.patch",
+    "0033-cache-vertex-layouts-and-discard-transient-depth.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -138,7 +139,8 @@
     "SM64 reanchors when at least one presentation period overdue; uses sub-millisecond relative sleep without spin",
     "game and cached companion blit in one state-preserving compositor pass; HUD transfers only dirty row bands where possible",
     "HUD-only mode avoids benchmark logging and backs off unavailable GPU counters; opt-in trace records actual batches, triangle counts, bytes and texture events",
-    "O2, O3 and LTO builds use profile-specific recipe identities, preventing reuse of stale objects/receipts across profiles"
+    "O2, O3 and LTO builds use profile-specific recipe identities, preventing reuse of stale objects/receipts across profiles",
+    "per-shader GLES3 VAO layouts persist across shader switches; game depth discarded only after completed draw, next pose clears it"
   ],
   "distribution": "source-and-patches-only",
   "stage": {

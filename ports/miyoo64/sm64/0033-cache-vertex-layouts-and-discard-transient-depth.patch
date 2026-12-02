@@ -1,0 +1,123 @@
+--- a/super-mario-64/port/src/pc/gfx/gfx_opengl.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_opengl.c
+@@ -4,6 +4,7 @@
+ #include <stdbool.h>
+ #include <stdio.h>
+ #include <stdlib.h>
++#include <string.h>
+ 
+ #ifndef _LANGUAGE_C
+ #define _LANGUAGE_C
+@@ -24,20 +25,27 @@
+ #else
+ #include <SDL2/SDL.h>
+ #define GL_GLEXT_PROTOTYPES 1
++#ifdef RGDS_BANANAOS
++#include <GLES3/gl3.h>
++#else
+ #include <SDL2/SDL_opengles2.h>
+ #endif
++#endif
+ 
+ #include "gfx_cc.h"
+ #include "gfx_rendering_api.h"
+ #ifdef RGDS_BANANAOS
+ #include "rgds_vertex_stream.h"
+ static RgdsVertexStream vertex_stream;
+-static bool stream_enabled;
++static bool stream_enabled,discard_game_depth=true;
+ #endif
+ 
+ struct ShaderProgram {
+     uint32_t shader_id;
+     GLuint opengl_program_id;
++#ifdef RGDS_BANANAOS
++    GLuint vao;
++#endif
+     uint8_t num_inputs;
+     bool used_textures[2];
+     uint8_t num_floats;
+@@ -81,17 +89,31 @@
+ }
+ 
+ static void gfx_opengl_unload_shader(struct ShaderProgram *old_prg) {
++#ifdef RGDS_BANANAOS
++    (void)old_prg; /* Each shader owns its complete vertex layout. */
++#else
+     if (old_prg != NULL) {
+         for (int i = 0; i < old_prg->num_attribs; i++) {
+             if (old_prg->attrib_locations[i] >= 0)
+                 glDisableVertexAttribArray(old_prg->attrib_locations[i]);
+         }
+     }
++#endif
+ }
+ 
+ static void gfx_opengl_load_shader(struct ShaderProgram *new_prg) {
+     glUseProgram(new_prg->opengl_program_id);
++#ifdef RGDS_BANANAOS
++    if(!new_prg->vao){
++        glGenVertexArrays(1,&new_prg->vao);
++        if(!new_prg->vao){fputs("SM64 GLES vertex layout allocation failed\n",stderr);exit(EXIT_FAILURE);}
++        glBindVertexArray(new_prg->vao);
++        glBindBuffer(GL_ARRAY_BUFFER,opengl_vbo);
++        gfx_opengl_vertex_array_set_attribs(new_prg);
++    }else glBindVertexArray(new_prg->vao);
++#else
+     gfx_opengl_vertex_array_set_attribs(new_prg);
++#endif
+     gfx_opengl_set_uniforms(new_prg);
+ }
+ 
+@@ -316,11 +338,9 @@
+     glCompileShader(vertex_shader);
+     glGetShaderiv(vertex_shader, GL_COMPILE_STATUS, &success);
+     if (!success) {
+-        GLint max_length = 0;
+-        glGetShaderiv(vertex_shader, GL_INFO_LOG_LENGTH, &max_length);
+-        char error_log[1024];
++        char error_log[1024]={0};
+         fprintf(stderr, "Vertex shader compilation failed\n");
+-        glGetShaderInfoLog(vertex_shader, max_length, &max_length, &error_log[0]);
++        glGetShaderInfoLog(vertex_shader, sizeof error_log, NULL, error_log);
+         fprintf(stderr, "%s\n", &error_log[0]);
+         abort();
+     }
+@@ -330,11 +350,9 @@
+     glCompileShader(fragment_shader);
+     glGetShaderiv(fragment_shader, GL_COMPILE_STATUS, &success);
+     if (!success) {
+-        GLint max_length = 0;
+-        glGetShaderiv(fragment_shader, GL_INFO_LOG_LENGTH, &max_length);
+-        char error_log[1024];
++        char error_log[1024]={0};
+         fprintf(stderr, "Fragment shader compilation failed\n");
+-        glGetShaderInfoLog(fragment_shader, max_length, &max_length, &error_log[0]);
++        glGetShaderInfoLog(fragment_shader, sizeof error_log, NULL, error_log);
+         fprintf(stderr, "%s\n", &error_log[0]);
+         abort();
+     }
+@@ -531,6 +549,8 @@
+ #ifdef RGDS_BANANAOS
+     const char *stream=SDL_getenv("RGDS_SM64_VERTEX_STREAM");
+     stream_enabled=stream&&stream[0]=='1'&&!stream[1];
++    const char *keep_depth=SDL_getenv("RGDS_SM64_KEEP_DEPTH");
++    discard_game_depth=!(keep_depth&&!strcmp(keep_depth,"1"));
+     fprintf(stderr,"[rgds-fast3d] vertex_upload=%s\n",stream_enabled?"append-1mib":"donor");
+ #endif
+     glGenBuffers(1, &opengl_vbo);
+@@ -558,6 +578,14 @@
+ }
+ 
+ static void gfx_opengl_end_frame(void) {
++#ifdef RGDS_BANANAOS
++    /* Native SM64 finishes its game FBO here and clears depth at the
++     * start of the next pose. Presentation consumes only the color. */
++    if(discard_game_depth){
++        const GLenum attachment=GL_DEPTH_ATTACHMENT;
++        glInvalidateFramebuffer(GL_DRAW_FRAMEBUFFER,1,&attachment);
++    }
++#endif
+ }
+ 
+ static void gfx_opengl_finish_render(void) {

@@ -64,6 +64,12 @@ timeout 12 "$run/pad"
     "$repo/tests/banana-sm64-fast3d.c" -Wl,--gc-sections -lm -o "$run/fast3d"
 "$run/fast3d"
 export LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true
+"$compiler" -std=gnu11 -O2 -DRGDS_BANANAOS -DENABLE_OPENGL -D_LANGUAGE_C \
+    -DNON_MATCHING -DAVOID_UB -DVERSION_US -DTARGET_LINUX \
+    -I"$p/include" -I"$p/src" -I"$c/gfx" \
+    "$repo/tests/banana-sm64-shaders.c" "$c/gfx/gfx_cc.c" "$@" -lm -o "$run/shaders"
+RGDS_SM64_VERTEX_STREAM=0 timeout 12 "$run/shaders"
+RGDS_SM64_VERTEX_STREAM=1 timeout 12 "$run/shaders"
 for panel in bottom top; do
     mkdir "$run/$panel"
     (cd "$run/$panel"; RGDS_SM64_OVERLAY=compact RGDS_MENU_PANEL="$panel" timeout 12 "$run/stack")
