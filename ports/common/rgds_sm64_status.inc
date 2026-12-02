@@ -55,7 +55,7 @@ static bool status_allocate(void)
 static uint32_t status_pixels[320u*240u];
 static void status_rect(void *ctx,int x,int y,int w,int h,unsigned rgb)
 {
-    (void)ctx;
+    const int *band=ctx; /* top-origin dirty rows [first,last) */
     if(rgb==0x244c72)rgb=0x71323b;
     if(rgb==0x76d7ff)rgb=0xf29999;
     if(rgb==0x49617a)rgb=0x754149;
@@ -63,38 +63,48 @@ static void status_rect(void *ctx,int x,int y,int w,int h,unsigned rgb)
     if(rgb==0x1b2939)rgb=0x382328;
     /* Clip defensively as well as in the dashboard's box renderer. */
     if(x<0||y<0||w<=0||h<=0||x>320||y>240||w>320-x||h>240-y)return;
+    if(band){
+        int end=y+h;
+        if(y<band[0])y=band[0];
+        if(end>band[1])end=band[1];
+        h=end-y;if(h<=0)return;
+    }
     const uint32_t rgba=rgds_rgba_word(rgb);
     for(int row=0;row<h;row++){
         uint32_t *out=status_pixels+(size_t)(239-y-row)*320+x;
         for(int col=0;col<w;col++)out[col]=rgba;
     }
 }
-static void status_upload(void)
+static void status_upload(int first,int last)
 {
     GLint tex;
     glGetIntegerv(GL_TEXTURE_BINDING_2D,&tex);
     const RgdsPixelTransfer transfer=rgds_pixel_transfer_begin(false);
     glBindTexture(GL_TEXTURE_2D,status_texture);
-    glTexSubImage2D(GL_TEXTURE_2D,0,0,0,320,240,GL_RGBA,GL_UNSIGNED_BYTE,status_pixels);
+    const int bottom=240-last;
+    glTexSubImage2D(GL_TEXTURE_2D,0,0,bottom,320,last-first,GL_RGBA,GL_UNSIGNED_BYTE,
+        status_pixels+(size_t)bottom*320);
     glBindTexture(GL_TEXTURE_2D,(GLuint)tex);
     rgds_pixel_transfer_end(transfer);
 }
-static void status_present(int width,int height)
+static bool status_prepare(int width,int height,RgdsBlitLayer *layer)
 {
     const bool full=banana_stack&&!menu_on_top;
     const bool companion=full&&banana_status_enabled&&banana_status.valid;
     const bool hud=banana_menu.hud;
-    if(!companion&&!hud){banana_status_dirty=true;return;}
-    if(width<=0||height<=0||!status_allocate())return;
+    if(!companion&&!hud){banana_status_dirty=true;return false;}
+    if(width<=0||height<=0||!status_allocate())return false;
     const RgdsPerfSnapshot *sample=rgds_perf_snapshot();
     const unsigned swap_target=banana_fast_forward?2u*banana_menu.normal_fps:banana_menu.fps;
     const unsigned tick_target=banana_fast_forward?2u*banana_menu.normal_fps:banana_menu.normal_fps;
     static uint64_t last_serial;
     static unsigned last_swap_target,last_tick_target;
     static bool last_full,last_companion,last_hud;
-    const bool changed=last_full!=full||last_companion!=companion||last_hud!=hud||
-        (hud&&(last_serial!=sample->serial||last_swap_target!=swap_target||last_tick_target!=tick_target));
-    if(changed||(companion&&banana_status_dirty)){
+    const bool layout=last_full!=full||last_companion!=companion||last_hud!=hud;
+    const bool metrics_dirty=hud&&(last_serial!=sample->serial||last_swap_target!=swap_target||
+        last_tick_target!=tick_target);
+    const bool game_dirty=companion&&banana_status_dirty;
+    if(layout||metrics_dirty||game_dirty){
         static const char *const courses[]={"","BOB-OMB BATTLEFIELD","WHOMP'S FORTRESS",
             "JOLLY ROGER BAY","COOL COOL MOUNTAIN","BIG BOO'S HAUNT","HAZY MAZE CAVE",
             "LETHAL LAVA LAND","SHIFTING SAND LAND","DIRE DIRE DOCKS","SNOWMAN'S LAND",
@@ -119,33 +129,39 @@ static void status_present(int width,int height)
             rgds_perf_hud_text(lines,swap_target,tick_target);
             for(unsigned i=0;i<RGDS_PERF_HUD_LINES;i++)metrics[i]=lines[i];
         }
-        rgds_menu_dashboard(status_rect,NULL,full,companion,rows,5,metrics,
+        int band[2]={0,full?240:120};
+        /* Status+HUD layout has a stable boundary between game rows and
+         * metrics. Keep the unchanged half untouched in CPU and GPU memory.
+         * Layout changes redraw the complete visible surface. */
+        if(!layout&&companion&&hud){
+            if(game_dirty&&!metrics_dirty)band[1]=108;
+            else if(metrics_dirty&&!game_dirty){band[0]=108;band[1]=225;}
+        }
+        rgds_menu_dashboard(status_rect,band,full,companion,rows,5,metrics,
             hud?RGDS_PERF_HUD_LINES:0,sample->history_ms,
             hud?sample->history_count:0,swap_target?1000.0f/(float)swap_target:0);
-        status_upload();
+        status_upload(band[0],band[1]);
         banana_status_dirty=false;
         last_full=full;last_companion=companion;last_hud=hud;last_serial=sample->serial;
         last_swap_target=swap_target;last_tick_target=tick_target;
     }
     const int panel_h=banana_stack?height/2:height;
-    const GLboolean scissor=glIsEnabled(GL_SCISSOR_TEST);
-    glDisable(GL_SCISSOR_TEST);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER,status_fbo);
     if(full){
         const int w=(int64_t)width*240>(int64_t)panel_h*320?panel_h*4/3:width;
         const int h=w*3/4,x=(width-w)/2,y=(panel_h-h)/2;
-        if(w>0&&h>0)glBlitFramebuffer(0,0,320,240,x,y,x+w,y+h,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+        if(w>0&&h>0){
+            *layer=(RgdsBlitLayer){status_fbo,0,0,320,240,x,y,w,h};
+            return true;
+        }
     }else{
-        /* A compact cached card, limited to the upper third of the game.
-         * On a true single drawable the game remains visible underneath. */
         int w=width>=656?640:width>=336?320:width-16;
         const int limit=(panel_h/3)*320/120;
         if(w>limit)w=limit;
         const int h=w*120/320;
-        if(w>0&&h>0&&h+16<=panel_h)
-            glBlitFramebuffer(0,120,320,240,8,height-8-h,8+w,height-8,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+        if(w>0&&h>0&&h+16<=panel_h){
+            *layer=(RgdsBlitLayer){status_fbo,0,120,320,120,8,height-8-h,w,h};
+            return true;
+        }
     }
-    glBindFramebuffer(GL_FRAMEBUFFER,0);
-    if(scissor)glEnable(GL_SCISSOR_TEST);
+    return false;
 }

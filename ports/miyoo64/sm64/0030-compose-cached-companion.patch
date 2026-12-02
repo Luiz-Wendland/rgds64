@@ -1,0 +1,32 @@
+--- a/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
+@@ -50,2 +50,3 @@
+ static bool menu_on_top;
++static bool skip_covered_clear;
+ static RgdsPresentClock present_clock;
+@@ -227,9 +228,12 @@
+     const bool menu_open = banana_menu.page != RGDS_CLOSED;
+     const bool rich = overlay_enabled && !overlay_failed && menu_open;
+-    const enum rgds_compose_result composed = rgds_gles_compose_effect(
++    RgdsBlitLayer companion;
++    const bool have_layer=!menu_open&&status_prepare(w,h,&companion);
++    const enum rgds_compose_result composed = rgds_gles_compose_layers(
+         banana_fbo, SM64_W, SM64_H, w, h, banana_stack, menu_on_top,
+         !rich && (menu_open || (banana_menu.hud && status_failed)) ? banana_draw_menu : NULL, NULL,
+         menu_open ? "PORT MENU   F + START TO CLOSE" : NULL,
+         banana_menu.smooth_scale, banana_menu.integer_scale,
+-        banana_menu.retro_mode ? banana_retro_plane : NULL,NULL);
++        banana_menu.retro_mode ? banana_retro_plane : NULL,NULL,
++        have_layer?&companion:NULL,skip_covered_clear);
+     if (composed == RGDS_COMPOSE_BAD_STACK)
+@@ -237,5 +241,4 @@
+     if (composed == RGDS_COMPOSE_SKIPPED)
+         return;
+     if (rich) overlay_present(w, h, menu_on_top);
+-    if (!menu_open) status_present(w,h);
+     if (glGetError() != GL_NO_ERROR)
+@@ -440,2 +443,4 @@
+     const char *panel = SDL_getenv("RGDS_MENU_PANEL");
+     menu_on_top = panel && !strcmp(panel, "top");
++    const char *no_clear=SDL_getenv("RGDS_SM64_SKIP_COVERED_CLEAR");
++    skip_covered_clear=no_clear&&!strcmp(no_clear,"1");

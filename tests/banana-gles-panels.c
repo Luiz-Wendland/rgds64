@@ -68,6 +68,28 @@ int main(void)
         true, true, overlay, expected, NULL) == RGDS_COMPOSE_OK);
     pixel(512, 1111, 0x20, 0x30, 0x40);
     pixel(512, 333, 0, 0, 0);
+    /* Prepare a separate cached red companion FBO and verify both clear
+     * strategies give identical pixels, including old lower-panel contents. */
+    GLuint layer_fbo,layer_color;
+    glGenFramebuffers(1,&layer_fbo);glBindFramebuffer(GL_FRAMEBUFFER,layer_fbo);
+    glGenRenderbuffers(1,&layer_color);glBindRenderbuffer(GL_RENDERBUFFER,layer_color);
+    glRenderbufferStorage(GL_RENDERBUFFER,GL_RGBA8,320,240);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_RENDERBUFFER,layer_color);
+    assert(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE);
+    glDisable(GL_SCISSOR_TEST);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+    glClearColor(1,0,0,1);glClear(GL_COLOR_BUFFER_BIT);
+    RgdsBlitLayer layer={layer_fbo,0,0,320,240,0,0,1024,768};
+    for(unsigned skip=0;skip<2;skip++){
+        assert(rgds_gles_compose_layers(source,320,240,1024,1536,true,false,
+            NULL,NULL,NULL,false,false,NULL,NULL,&layer,skip)!=RGDS_COMPOSE_BAD_STACK);
+        pixel(0,0,255,0,0);pixel(1023,767,255,0,0);
+        pixel(0,768,0,255,0);pixel(1023,1535,0,255,0);
+    }
+    /* Integer scaling leaves borders, so skip-clear must be refused. */
+    assert(rgds_gles_compose_layers(source,320,240,1024,1536,true,false,
+        NULL,NULL,NULL,false,true,NULL,NULL,&layer,true)==RGDS_COMPOSE_OK);
+    pixel(0,1000,0,0,0);pixel(512,1000,0,255,0);
+    glDeleteFramebuffers(1,&layer_fbo);glDeleteRenderbuffers(1,&layer_color);
     assert(glGetError() == GL_NO_ERROR);
     glDeleteFramebuffers(1, &source);
     glDeleteRenderbuffers(1, &color);

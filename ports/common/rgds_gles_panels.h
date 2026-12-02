@@ -32,6 +32,17 @@ enum rgds_compose_result rgds_gles_compose_effect(GLuint source,
     int sw, int sh, int w, int h, bool stacked, bool ui_on_top,
     RgdsPanelDraw draw, void *user, const char *top_hint, bool smooth,
     bool integer, RgdsGamePlane effect, void *effect_ctx);
+/* A prepared cached companion image. Destination coordinates are in
+ * drawable pixels. Never reuse pixels from a previously swapped buffer. */
+typedef struct {
+    GLuint source;
+    int sx,sy,sw,sh,x,y,w,h;
+} RgdsBlitLayer;
+enum rgds_compose_result rgds_gles_compose_layers(GLuint source,
+    int sw,int sh,int w,int h,bool stacked,bool ui_on_top,
+    RgdsPanelDraw draw,void *user,const char *top_hint,bool smooth,bool integer,
+    RgdsGamePlane effect,void *effect_ctx,const RgdsBlitLayer *layer,
+    bool skip_covered_clear);
 #ifdef __cplusplus
 }
 #endif

@@ -466,3 +466,17 @@ OOT pacing policy remains unchanged. The synthetic test covers late and
 on-time deadlines, reset, and exact 20/25/30/60 Hz fractions. A blocking
 SDL swap still depends on the BananaOS display backend; do not infer physical
 vsync or flip counts from this software scheduler.
+
+### Companion composition and dirty bands
+
+Prepare the cached status surface before the compositor. Both planes are
+blitted within one default-framebuffer ownership scope and a single swap;
+no separate scissor query/bind sequence for the companion. No assumption
+about previous back-buffer contents. With combined status/HUD, a game-only
+change uploads rows 0..107 (138,240 bytes), a metric-only change uploads
+108..224 (149,760 bytes), instead of 307,200 bytes for the full texture.
+The compact HUD uploads only its 120 visible rows. Layout transitions
+redraw the full visible surface. RGDS_SM64_SKIP_COVERED_CLEAR=1 is an A/B
+experiment only: skip clear when ordinary blits provably cover the entire
+output. Integer borders, missing lower plane, effects and fallback menus
+retain the clear. Default keeps the tile driver's fast-clear path.

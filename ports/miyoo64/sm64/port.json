@@ -35,7 +35,8 @@
     "0026-remove-dead-fast3d-timing.patch",
     "0027-stable-texture-index-and-batches.patch",
     "0028-experimental-vertex-stream.patch",
-    "0029-bound-pacing-debt.patch"
+    "0029-bound-pacing-debt.patch",
+    "0030-compose-cached-companion.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -126,7 +127,8 @@
     "overlay retains only two CPU skin pages and preserves GL pixel store/PBO state around capture/upload; in-place conversion matches original RGBA pixels",
     "stable per-slot texture eviction preserves other active tile, identity includes size/pitch/palette; repeated unchanged texture load does not flush batch",
     "optional RGDS_SM64_VERTEX_STREAM=1 appends mixed-stride batches to an orphaned 1 MiB VBO; EGL pixel parity with donor",
-    "SM64 reanchors when at least one presentation period overdue; uses sub-millisecond relative sleep without spin"
+    "SM64 reanchors when at least one presentation period overdue; uses sub-millisecond relative sleep without spin",
+    "game and cached companion blit in one state-preserving compositor pass; HUD transfers only dirty row bands where possible"
   ],
   "distribution": "source-and-patches-only",
   "stage": {
