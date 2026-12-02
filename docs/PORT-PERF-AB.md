@@ -110,3 +110,30 @@ vertex_stream, keep_depth or skip_clear for deliberate one-toggle A/B.
 Temperature at startup is sampled after graphics initialization, not before
 launch; the operator must also verify the cool start. The script cannot
 prove the physical panel output or matching input sequence.
+
+## External sampler for old binaries and other native ports
+
+The official BananaOS stress script measures process ticks from /proc/PID/stat
+and reads clock and temperature sysfs values. The shared read-only BusyBox
+sampler follows that approach without requiring a modified port, Python on
+BananaOS or a privileged clock change. Copy tools/banana-sample.sh to the
+handheld, launch the game through Ports, reach the chosen scene, then run
+via SSH (replace PID with the one actual game process):
+
+```sh
+sh /tmp/banana-sample.sh PID 60 > /tmp/A1.external.log
+```
+
+Copy the file to the PC and summarize:
+
+```sh
+python3 tools/banana-external-report.py A1.external.log B1.external.log
+```
+
+The sampler records executable hash, PID start time, firmware, governor,
+actual elapsed uptime, process ticks, RSS, clocks and temperature, with
+unknowns explicit. It stops on process loss/reuse. It does not infer FPS,
+GPU utilization or panel flips from these values. This is useful to compare
+034f98a, b186027 and later SM64 binaries or the independent Zelda process
+on identical hardware/settings. Avoid running the external sampler on only
+one side of an A/B; its own overhead and device activity must match.
