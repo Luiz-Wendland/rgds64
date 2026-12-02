@@ -53,3 +53,12 @@ bool rgds_swap_window_record(RgdsSwapWindow *w, uint64_t completed,
     *w = (RgdsSwapWindow){.start=completed, .previous=completed, .frequency=freq};
     return true;
 }
+
+void rgds_present_bound_lateness(RgdsPresentClock *c,uint64_t now,
+                                 uint64_t freq,unsigned rate)
+{
+    if(!rate||freq<rate)return;
+    if(c->rate==rate&&c->frequency==freq&&now>c->deadline&&
+        now-c->deadline>=freq/rate)
+        *c=(RgdsPresentClock){0};
+}

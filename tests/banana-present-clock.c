@@ -22,6 +22,15 @@ static void rate_test(unsigned rate)
 int main(void)
 {
     rate_test(20); rate_test(25); rate_test(30); rate_test(60);
+    RgdsPresentClock late={0};
+    assert(!rgds_present_wait(&late,0,60000,60));
+    rgds_present_bound_lateness(&late,1400,60000,60);
+    assert(late.rate==60); /* sub-frame jitter keeps phase */
+    assert(!rgds_present_wait(&late,1400,60000,60)&&late.deadline==2000);
+    rgds_present_bound_lateness(&late,5200,60000,60);
+    assert(!late.rate);
+    assert(!rgds_present_wait(&late,5200,60000,60)&&late.deadline==6200);
+    assert(rgds_present_wait(&late,6100,60000,60)==100);
     RgdsSwapWindow w = {0};
     RgdsSwapSample s;
     assert(!rgds_swap_window_record(&w, 0, 6000, &s));

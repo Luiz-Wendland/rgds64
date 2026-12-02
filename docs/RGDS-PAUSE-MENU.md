@@ -455,3 +455,14 @@ in-flight ranges. Original glBufferData-per-batch remains default because
 Mali/Panfrost allocation and upload behavior needs real A/B measurements.
 A mixed-stride GLES3 fixture compares all rendered pixels against the donor
 upload strategy. No shader inputs or draw order change.
+
+### Pacing under load
+
+SM64 reanchors its fractional deadline after a full missed presentation
+period instead of keeping up to 250 ms of catch-up debt. A sub-frame delay
+keeps the original phase. Sleep uses a relative nanosecond duration without
+busy waiting, replacing truncation to whole SDL milliseconds. The shared
+OOT pacing policy remains unchanged. The synthetic test covers late and
+on-time deadlines, reset, and exact 20/25/30/60 Hz fractions. A blocking
+SDL swap still depends on the BananaOS display backend; do not infer physical
+vsync or flip counts from this software scheduler.

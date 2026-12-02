@@ -1,0 +1,31 @@
+--- a/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
+@@ -46,4 +46,5 @@
+ #include "rgds_present_clock.h"
+ #include "rgds_sm64_lifecycle.h"
++#include <time.h>
+ #include "../audio/audio_sdl.h"
+ static uint64_t perf_start;
+@@ -253,9 +254,19 @@
+ static void banana_pace(void) {
+     const uint64_t hz = SDL_GetPerformanceFrequency();
+     const unsigned fps = banana_fast_forward ? 2u*banana_menu.normal_fps :
+         banana_menu.fps;
++    const uint64_t now=SDL_GetPerformanceCounter();
++    rgds_present_bound_lateness(&present_clock,now,hz,fps);
+     const uint64_t wait = rgds_present_wait(&present_clock,
+-            SDL_GetPerformanceCounter(), hz, (unsigned)fps);
+-    if (wait)
+-        SDL_Delay((Uint32)(wait * 1000 / hz));
++            now,hz,fps);
++    if(wait&&hz){
++        /* No millisecond truncation and no busy spin. SDL's performance
++         * clock gives a duration, not a POSIX absolute timestamp. */
++        struct timespec delay={
++            .tv_sec=(time_t)(wait/hz),
++            .tv_nsec=(long)((double)(wait%hz)*1000000000.0/(double)hz)
++        };
++        if(delay.tv_nsec>=1000000000L){delay.tv_sec++;delay.tv_nsec-=1000000000L;}
++        (void)nanosleep(&delay,NULL);
++    }
+ }
