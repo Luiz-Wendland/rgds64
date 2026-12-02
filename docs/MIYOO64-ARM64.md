@@ -43,3 +43,28 @@ checkout revision or establish that a game can compile.
 Keep donor revisions and per-game licenses/credits explicit. Do not publish
 ROMs, generated game assets, save data or ROM-derived capture logs. A CI
 compile, boot, gameplay and hardware performance are separate claims.
+
+## GPU adapter code available on this branch
+
+The `rgds64-miyoo64` library now exposes two explicit integration points
+in `include/rgds64_miyoo64.h`:
+
+- `rg64_hh_mk64_upload` creates or updates a GPU texture from the
+  MK64 handheld import buffer. It accepts the two formats produced by
+  `import_texture_any` in the pinned donor: little-endian A1B5G5R5
+  (including palette-expanded textures) and RGBA8. This is after the
+  donor's texture decode and optional mirrored expansion; do not mirror
+  or decode the original ROM pixels again. Other formats fail explicitly.
+  Use reusable nonoverlapping scratch for 5551, keep IDs in the wrapper,
+  and recreate the texture on a size change rather than updating it in place.
+- `rg64_hh_submit_packed` converts the audited 28-byte handheld
+  vertex layout and queues triangles with normalized UV and affine shade.
+  It expects the wrapper to resolve texture handles and supply compatible
+  RGDS64 state. It is not the generic float VBO entry point of all Fast3D
+  frontends, and it does not translate a donor shader ID into an N64 combiner.
+
+The signatures and source are checked in; no build or hardware run is
+claimed. The native MK64 vtable still needs texture ID/tile bookkeeping,
+shader and sampler translation, viewport/scissor, separately audited 2D
+and software-only calls, and ownership of the actual EGL frame lifecycle.
+The AArch64 game build and BananaOS platform binding remain separate work.
