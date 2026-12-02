@@ -1,0 +1,361 @@
+--- a/mario-kart-64/base-psp/src/animation.h
++++ b/mario-kart-64/base-psp/src/animation.h
+@@ -162,17 +162,25 @@
+
+ */
+
++/* This is a native compiled instruction stream, not an on-disk N64 layout.
++ * All words use pointer width so command indices remain unchanged on LP64. */
++#ifdef RGDS_BANANAOS
++typedef uintptr_t ArmatureWord;
++#else
++typedef u32 ArmatureWord;
++#endif
++
+ #define SIMPLE_ANIMATION_INSTRUCTION(x) x, 0x00000002
+
+ #define ANIMATION_DISABLE_AUTOMATIC_POP SIMPLE_ANIMATION_INSTRUCTION(DISABLE_AUTOMATIC_POP_MATRIX)
+ #define ANIMATION_POP_MATRIX SIMPLE_ANIMATION_INSTRUCTION(POP_MATRIX)
+ #define ANIMATION_STOP SIMPLE_ANIMATION_INSTRUCTION(STOP_ANIMATION)
+ //! the pos is relative to the previous RENDER_MODEL_OR_ADD_POS if ANIMATION_DISABLE_AUTOMATIC_POP is used
+-#define ANIMATION_RENDER_MODEL_AT(model, x, y, z) RENDER_MODEL_OR_ADD_POS, 0x00000007, 0x00000000, (u32) model, x, y, z
++#define ANIMATION_RENDER_MODEL_AT(model, x, y, z) RENDER_MODEL_OR_ADD_POS, 0x00000007, 0x00000000, (ArmatureWord)(model), x, y, z
+ //! use RENDER_MODEL_OR_ADD_POS
+ #define ANIMATION_RENDER_MODEL(model) ANIMATION_RENDER_MODEL_AT(model, 0x00000000, 0x00000000, 0x00000000)
+ //! use RENDER_MODEL_OR_ADD_POS
+-#define ANIMATION_ADD_POS(x, y, z) ANIMATION_RENDER_MODEL_AT((u32) NULL, x, y, z)
++#define ANIMATION_ADD_POS(x, y, z) ANIMATION_RENDER_MODEL_AT((ArmatureWord) 0, x, y, z)
+
+ enum animation_type { RENDER_MODEL_OR_ADD_POS, DISABLE_AUTOMATIC_POP_MATRIX, POP_MATRIX, STOP_ANIMATION };
+
+@@ -181,11 +189,11 @@
+  * in the armature
+  */
+ typedef struct {
+-    /* 0x00 */ s32 type;
+-    /* 0x04 */ s32 size;
+-    /* 0x08 */ s32 always_zero_never_used;
++    /* 0x00 */ ArmatureWord type;
++    /* 0x04 */ ArmatureWord size;
++    /* 0x08 */ ArmatureWord always_zero_never_used;
+     /* 0x0C */ Gfx* model;
+-    /* 0x10 */ s32 pos[3];
++    /* 0x10 */ ArmatureWord pos[3];
+ } Armature;
+
+ typedef struct {
+--- a/mario-kart-64/base-psp/src/animation.c
++++ b/mario-kart-64/base-psp/src/animation.c
+@@ -75,12 +75,12 @@
+     virtualModel = arg0->model;
+     if (isNotTheFirst == 0) {
+         for (i = 0; i < 3; i++) {
+-            pos[i] = sOriginalPosAnimation[i] + arg0->pos[i];
++            pos[i] = sOriginalPosAnimation[i] + (s32)arg0->pos[i];
+         }
+         isNotTheFirst += 1;
+     } else {
+         for (i = 0; i < 3; i++) {
+-            pos[i] = arg0->pos[i];
++            pos[i] = (s32)arg0->pos[i];
+         }
+     }
+     for (i = 0; i < 3; i++) {
+@@ -147,7 +147,7 @@
+                 animation_cycle_list++;
+                 break;
+         }
+-        animation = (Armature*) ((u32*) animation + animation->size);
++        animation = (Armature*) ((ArmatureWord*) animation + animation->size);
+     } while (animation_type != STOP_ANIMATION);
+ }
+
+--- a/mario-kart-64/base-psp/src/audio/heap.c
++++ b/mario-kart-64/base-psp/src/audio/heap.c
+@@ -457,6 +457,9 @@
+
+ void* get_bank_or_seq(s32 poolIdx, s32 arg1, s32 id) {
+     void* ret;
++#ifdef RGDS_BANANAOS
++    if (poolIdx==1) return bank_load_immediate(id,arg1);
++#endif
+
+     ret = unk_pool1_lookup(poolIdx, id);
+     if (ret != NULL) {
+@@ -727,6 +730,12 @@
+     u8* var_a3;
+     UNUSED u8* temp_v0;
+     UNUSED s32 pad;
++#ifdef RGDS_BANANAOS
++    if (poolIdx==1) {
++        if (bank_load_immediate(id,2)) gBankLoadStatus[id]=5;
++        return;
++    }
++#endif
+
+     switch (poolIdx) { /* irregular */
+         case 0:
+--- a/mario-kart-64/base-psp/src/audio/load.c
++++ b/mario-kart-64/base-psp/src/audio/load.c
+@@ -1,3 +1,5 @@
++#include <stdio.h>
++#include <stdlib.h>
+ #include <ultra64.h>
+ #include <macros.h>
+
+@@ -579,6 +581,22 @@
+ #undef BASE_OFFSET
+ }
+
++#ifdef RGDS_BANANAOS
++static u32 mk64_read_be32(const u8 *p) {
++    return (u32)p[0]<<24 | (u32)p[1]<<16 | (u32)p[2]<<8 | p[3];
++}
++#include "mk64_audio_native.inc"
++struct AudioBank* bank_load_immediate(s32 bankId,s32 policy) {
++    (void)policy;
++    struct AudioBank* b=mk64_native_bank(bankId);
++    if (b && gBankLoadStatus[bankId]!=5) gBankLoadStatus[bankId]=2;
++    return b;
++}
++struct AudioBank* bank_load_async(s32 bankId,s32 policy,struct SequencePlayer* seq) {
++    (void)seq;
++    return bank_load_immediate(bankId,policy);
++}
++#else
+ struct AudioBank* bank_load_immediate(s32 bankId, s32 arg1) {
+     s32 alloc;
+     UNUSED s32 stackPadding0[9];
+@@ -633,6 +651,8 @@
+     }
+     return ret;
+ }
++
++#endif
+
+ void* sequence_dma_immediate(s32 seqId, s32 arg1) {
+     s32 seqLength;
+@@ -857,6 +877,29 @@
+ #else
+ #define AUDIO_TRACE(...)
+ #endif
++#ifdef RGDS_BANANAOS
++/* The ROM's table is 4 header bytes + 8 bytes per entry in every ABI. */
++static ALSeqFile *mk64_audio_table(u8 *raw) {
++    const u16 revision = (u16)raw[0]<<8 | raw[1];
++    const u16 count = (u16)raw[2]<<8 | raw[3];
++    const size_t bytes = offsetof(ALSeqFile, seqArray) + count * sizeof(ALSeqData);
++    ALSeqFile *table = count > 0 && count <= 256 ? soundAlloc(&gAudioInitPool, bytes) : NULL;
++    if (!table) {
++        fprintf(stderr, "audio: invalid or oversized native table (%u)\n", count);
++        abort();
++    }
++    table->revision = revision;
++    table->seqCount = count;
++    for (unsigned i = 0; i < count; ++i) {
++        const u32 off = mk64_read_be32(raw + 4 + i * 8);
++        const u32 len = mk64_read_be32(raw + 8 + i * 8);
++        table->seqArray[i].len = len;
++        table->seqArray[i].offset = len ? raw + off : (u8 *)(uintptr_t)off;
++    }
++    return table;
++}
++#endif
++
+ /**
+  * There is some wild bullshit going on in this function
+  *  It is an unholy cross between SM64's EU and Shindou
+@@ -950,6 +993,21 @@
+     AUDIO_TRACE("audio_init: after reset (init pool %p cur %p size %d, status %d)\n", gAudioInitPool.start, gAudioInitPool.cur, (int) gAudioInitPool.size, gAudioResetStatus);
+     AUDIO_TRACE("audio_init: seq header @%p\n", &_sequencesSegmentRomStart);
+
++#ifdef RGDS_BANANAOS
++    gSeqFileHeader = mk64_audio_table(&_sequencesSegmentRomStart);
++    gSequenceCount = gSeqFileHeader->seqCount;
++    gAlCtlHeader = mk64_audio_table(&_audio_banksSegmentRomStart);
++    gAlTbl = mk64_audio_table(&_audio_tablesSegmentRomStart);
++    ctlSeqCount = gAlCtlHeader->seqCount;
++    gCtlEntries = soundAlloc(&gAudioInitPool, ctlSeqCount * sizeof(struct CtlEntry));
++    if (!gCtlEntries || ctlSeqCount>64) abort();
++    for (i = 0; i < ctlSeqCount; i++) {
++        const u8 *bank = gAlCtlHeader->seqArray[i].offset;
++        if (gAlCtlHeader->seqArray[i].len < 16) abort();
++        gCtlEntries[i].numInstruments = mk64_read_be32(bank);
++        gCtlEntries[i].numDrums = mk64_read_be32(bank + 4);
++    }
++#else
+     // Load headers for sounds and sequences
+     gSeqFileHeader = (ALSeqFile*) buf;
+     data = &_sequencesSegmentRomStart;
+@@ -994,6 +1052,7 @@
+     AUDIO_TRACE("audio_init: tbl copied\n");
+     func_800BB43C(gAlTbl, data);
+
++#endif
+     AUDIO_TRACE("audio_init: tbl ok, bank sets @%p\n", &_instrument_setsSegmentRomStart);
+     // Load bank sets for each sequence
+     gAlBankSets = soundAlloc(&gAudioInitPool, 0x100);
+--- a/mario-kart-64/base-psp/src/racing/memory.c
++++ b/mario-kart-64/base-psp/src/racing/memory.c
+@@ -8,6 +8,7 @@
+ #include <common_structs.h>
+ #include <segments.h>
+ #include <decode.h>
++#include <course_offsets.h>
+
+ #include "memory.h"
+ #ifndef TARGET_N64
+@@ -1326,18 +1327,11 @@
+     set_segment_base_addr(0x7, (void*) addr);
+ }
+
+-struct UnkStr_802AA7C8 {
+-    u8* unk0;
+-    uintptr_t unk4;
+-    uintptr_t unk8;
+-    uintptr_t unkC;
+-};
+-
+ void decompress_textures(u32* arg0) {
+     u32 segment = SEGMENT_NUMBER2(arg0);
+     u32 offset = SEGMENT_OFFSET(arg0);
+-    struct UnkStr_802AA7C8* phi_s0 = (struct UnkStr_802AA7C8*) SEGMENT_TO_PTR(segment, offset);
+-    struct UnkStr_802AA7C8* temp_s0;
++    const course_texture* phi_s0 = (const course_texture*) SEGMENT_TO_PTR(segment, offset);
++    const course_texture* temp_s0;
+     uintptr_t temp_t2;
+     u8* temp_a0;
+     uintptr_t phi_v0;
+@@ -1346,11 +1340,11 @@
+     phi_v0 = 0;
+     temp_s0 = phi_s0;
+     while (true) {
+-        temp_a0 = phi_s0->unk0;
++        temp_a0 = phi_s0->addr;
+         if ((temp_a0) == 0) {
+             break;
+         }
+-        phi_v0 += phi_s0->unk8;
++        phi_v0 += phi_s0->data_size;
+         phi_s0++;
+     }
+     phi_s0 = temp_s0;
+@@ -1358,11 +1352,11 @@
+     sp20 = gHeapEndPtr;
+
+     while (true) {
+-        temp_a0 = phi_s0->unk0;
++        temp_a0 = phi_s0->addr;
+         if ((temp_a0) == 0) {
+             break;
+         }
+-        MIO0_0F(temp_a0, phi_s0->unk4, phi_s0->unk8);
++        MIO0_0F(temp_a0, phi_s0->file_size, phi_s0->data_size);
+         phi_s0++;
+     }
+     gHeapEndPtr = sp20;
+--- a/mario-kart-64/base-psp/src/port/sdl/main.c
++++ b/mario-kart-64/base-psp/src/port/sdl/main.c
+@@ -474,7 +474,13 @@
+     { /* MK64_EXIT_AT=<frame>: clean exit (gprof needs exit(), not a kill). */
+         static long exit_at SAVESTATE_EXCLUDE = -2;
+         if (exit_at == -2) { const char *f = getenv("MK64_EXIT_AT"); exit_at = f ? atol(f) : -1; }
+-        if (frame == exit_at) exit(0);
++        if (frame == exit_at) {
++#ifdef RGDS_BANANAOS
++            port_request_exit();
++#else
++            exit(0);
++#endif
++        }
+     }
+ }
+
+--- a/mario-kart-64/base-psp/courses/koopa_troopa_beach/course_data.c
++++ b/mario-kart-64/base-psp/courses/koopa_troopa_beach/course_data.c
+@@ -7578,7 +7578,7 @@
+ };
+
+ //! 0x60169b
+-u32 d_course_koopa_troopa_beach_unk4[] = {
++ArmatureWord d_course_koopa_troopa_beach_unk4[] = {
+     ANIMATION_DISABLE_AUTOMATIC_POP,
+
+     ANIMATION_ADD_POS(0x00000000, 0x00000000, 0x00000000),
+--- a/mario-kart-64/base-psp/courses/koopa_troopa_beach/course_data.h
++++ b/mario-kart-64/base-psp/courses/koopa_troopa_beach/course_data.h
+@@ -331,7 +331,7 @@
+ extern Gfx d_course_koopa_troopa_beach_dl_168F0[];
+ extern Vtx d_course_koopa_troopa_beach_bird_wing_3_model[];
+ extern Gfx d_course_koopa_troopa_beach_dl_16990[];
+-extern u32 d_course_koopa_troopa_beach_unk4[];
++extern ArmatureWord d_course_koopa_troopa_beach_unk4[];
+ extern Animation* d_course_koopa_troopa_beach_unk_data5[];
+ extern u32 d_course_koopa_troopa_beach_unk_data6[];
+ extern Lights1 d_course_koopa_troopa_beach_light2;
+--- a/mario-kart-64/base-psp/courses/rainbow_road/course_data.c
++++ b/mario-kart-64/base-psp/courses/rainbow_road/course_data.c
+@@ -2023,7 +2023,7 @@
+ };
+
+ // 0x06016110
+-u32 d_rainbow_road_unk4[] = {
++ArmatureWord d_rainbow_road_unk4[] = {
+     ANIMATION_DISABLE_AUTOMATIC_POP,
+
+     ANIMATION_ADD_POS(0x00000000, 0x0000023a, 0x00000000),
+--- a/mario-kart-64/base-psp/courses/rainbow_road/course_data.h
++++ b/mario-kart-64/base-psp/courses/rainbow_road/course_data.h
+@@ -94,7 +94,7 @@
+ extern AnimationLimbVector d_rainbow_road_chomp_animation_matrix[];
+ extern Animation d_rainbow_road_unk2;
+ extern Animation* d_rainbow_road_unk3[];
+-extern u32 d_rainbow_road_unk4[];
++extern ArmatureWord d_rainbow_road_unk4[];
+ extern u32 d_rainbow_road_unk5[];
+ extern Gfx d_course_rainbow_road_dl_16220[];
+ extern struct ActorSpawnData d_course_rainbow_road_item_box_spawns[];
+--- a/mario-kart-64/base-psp/courses/sherbet_land/course_data.c
++++ b/mario-kart-64/base-psp/courses/sherbet_land/course_data.c
+@@ -3607,7 +3607,7 @@
+ };
+
+ // 0x06008EB0
+-u32 d_course_sherbet_land_unk_data1[] = {
++ArmatureWord d_course_sherbet_land_unk_data1[] = {
+     ANIMATION_DISABLE_AUTOMATIC_POP,
+
+     ANIMATION_RENDER_MODEL(d_course_sherbet_land_dl_8D00),
+--- a/mario-kart-64/base-psp/courses/sherbet_land/course_data.h
++++ b/mario-kart-64/base-psp/courses/sherbet_land/course_data.h
+@@ -194,7 +194,7 @@
+ extern Vtx d_course_sherbet_land_penguin_body_model2[];
+ extern Gfx d_course_sherbet_land_dl_8D00[];
+ extern Gfx d_course_sherbet_land_dl_8E00[];
+-extern u32 d_course_sherbet_land_unk_data1[];
++extern ArmatureWord d_course_sherbet_land_unk_data1[];
+ extern s16 d_course_sherbet_land_unk_data2[];
+ extern AnimationLimbVector d_course_sherbet_land_unk_data3[];
+ extern Animation d_course_sherbet_land_unk_data4;
+--- a/mario-kart-64/base-psp/courses/yoshi_valley/course_data.c
++++ b/mario-kart-64/base-psp/courses/yoshi_valley/course_data.c
+@@ -8347,7 +8347,7 @@
+ };
+
+ //! 0x06014798
+-u32 d_course_yoshi_valley_unk5[] = {
++ArmatureWord d_course_yoshi_valley_unk5[] = {
+     ANIMATION_DISABLE_AUTOMATIC_POP,
+
+     ANIMATION_ADD_POS(0x00000000, 0x00000000, 0x00000000),
+--- a/mario-kart-64/base-psp/courses/yoshi_valley/course_data.h
++++ b/mario-kart-64/base-psp/courses/yoshi_valley/course_data.h
+@@ -165,7 +165,7 @@
+ extern AnimationLimbVector d_course_yoshi_valley_unk2[];
+ extern Animation d_course_yoshi_valley_unk3;
+ extern Animation* d_course_yoshi_valley_unk4[];
+-extern u32 d_course_yoshi_valley_unk5[];
++extern ArmatureWord d_course_yoshi_valley_unk5[];
+ extern u32 d_course_yoshi_valley_unk6[];
+ extern u8 d_course_yoshi_valley_hedgehog_tlut[];
+ extern u8 d_course_yoshi_valley_hedgehog[];

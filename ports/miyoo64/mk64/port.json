@@ -9,7 +9,8 @@
   "patches": [
     "0001-bananaos-compile-gate.patch",
     "0002-arm64-asset-wire.patch",
-    "0003-bananaos-dual-panels.patch"
+    "0003-bananaos-dual-panels.patch",
+    "0004-lp64-first-race.patch"
   ],
   "build": {
     "kind": "rom-free-only",
@@ -151,6 +152,10 @@
     {
       "recipe": "mk64_race_panel_donor.c",
       "target": "base-psp/src/port/rgds/mk64_race_panel_donor.c"
+    },
+    {
+      "recipe": "mk64_audio_native.inc",
+      "target": "base-psp/src/port/rgds/mk64_audio_native.inc"
     }
   ]
 }

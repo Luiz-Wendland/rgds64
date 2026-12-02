@@ -50,3 +50,24 @@ untouched.
    image to the reference, check live lower map/ranks, steering and sound.
    Finish the race and return cleanly to Ports. CI and desktop compositing
    are not physical-screen or performance evidence.
+
+## First-race evidence and private test package
+
+The LP64 bring-up keeps original 32-bit on-disc audio fields separate from
+native pointers. It decodes audio sequence tables and sound banks into native
+structs, uses native pointer-sized animation commands in four courses, and
+reads texture descriptors with the **same** struct definition used to compile
+the course tables. Save-state restoration remains disabled in the overlay.
+
+The exact ELF was exercised through the menus and into Luigi Raceway in QEMU
+with the BananaOS ARM64 libraries. An isolated cache generated from the
+matching private link was used, not a ROM extraction on the target. The
+companion panel rendered 8 karts and live race time in that run; both panel
+destinations and row orientation were also tested separately under host Mesa.
+This does not benchmark the RG DS Plus or verify its physical panels/audio.
+
+A private test bundle can include `mk64-arm64-exp/data/assets.bin`, a cache
+locally generated from the owner's ROM. It is matched to one executable;
+keep it private, never commit or publish it, and preserve both files together.
+A cache-free first-start bundle still needs the complete derivation and
+target verification of the ROM-to-assets recipes.

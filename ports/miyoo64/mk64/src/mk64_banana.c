@@ -181,11 +181,30 @@ int mk64_banana_replaces_map(void)
     return dual_confirmed && layout_hud &&
         mk64_hud_read_donor(&racing) && racing.map_width && racing.map_height;
 }
+static void dump_hud_diagnostic(void)
+{
+    static bool written SAVESTATE_EXCLUDE;
+    const char *path=getenv("MK64_RGDS_HUD_DUMP");
+    if (!path || written || !racing.time_valid || racing.time_cs<200 || !racing.racer_count) return;
+    FILE *f=fopen(path,"wb");
+    if (!f) return;
+    fprintf(f,"P6\n%d %d\n255\n",MK64_HUD_W,MK64_HUD_H);
+    for (size_t i=0; i<sizeof hud/sizeof hud[0]; ++i) {
+        const unsigned char rgb[3]={hud[i]>>16,hud[i]>>8,hud[i]};
+        if (fwrite(rgb,1,3,f)!=3) { fclose(f); return; }
+    }
+    if (fclose(f)==0) {
+        written=true;
+        printf("companion: %u racers, lap %u, live %u cs, map %ux%u\n",
+            racing.racer_count,racing.lap,racing.time_cs,racing.map_width,racing.map_height);
+    }
+}
 void mk64_banana_present(const Uint32 *pixels,int w,int h)
 {
     if(w==320 && h==240) { memcpy(frozen,pixels,sizeof frozen); freeze_w=w; freeze_h=h; }
     const bool show=stacked && layout_hud && mk64_hud_read_donor(&racing) &&
         mk64_hud_draw(&racing,hud,MK64_HUD_W,sizeof hud/sizeof hud[0]);
+    if (show) dump_hud_diagnostic();
     draw(pixels,w,h,show ? hud : NULL,MK64_HUD_W,MK64_HUD_H);
 }
 
