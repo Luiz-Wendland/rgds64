@@ -24,7 +24,7 @@ rg64_hh_result rg64_hh_convert(const void *bytes, size_t len, size_t triangles,
     int target_width, int target_height, int textured,
     rg64_vertex *out, size_t capacity);
 
-/* MK64 handheld upload types verified in the pinned Miyoo64 donor.
+/* Handheld upload types verified in pinned SM64 and MK64 donors.
  * 5551 is little-endian A1B5G5R5, NOT big-endian N64 RGBA5551.
  * 8888 is RGBA bytes. Rows are tightly packed; no reswizzle or flip.
  * For 5551 provide nonoverlapping reusable RGBA8 scratch (4 bytes/texel);
@@ -32,7 +32,12 @@ rg64_hh_result rg64_hh_convert(const void *bytes, size_t len, size_t triangles,
  * *texture is zero to create, or an existing same-sized texture to update.
  * The caller owns the texture ID. This helper never deletes it.
  * Returns zero for bad inputs, unsupported formats or renderer failure. */
-enum { RG64_MK64_PSM_5551 = 1, RG64_MK64_PSM_8888 = 3 };
+enum { RG64_HH_PSM_5551 = 1, RG64_HH_PSM_8888 = 3,
+       RG64_MK64_PSM_5551 = RG64_HH_PSM_5551, RG64_MK64_PSM_8888 = RG64_HH_PSM_8888 };
+int rg64_hh_upload(rg64 *r, uint32_t *texture, unsigned format,
+    const void *source, size_t len, int width, int height,
+    uint8_t *scratch, size_t scratch_len);
+/* Compatibility name from the first experimental MK64-only commit. */
 int rg64_hh_mk64_upload(rg64 *r, uint32_t *texture, unsigned format,
     const void *source, size_t len, int width, int height,
     uint8_t *scratch, size_t scratch_len);
