@@ -80,6 +80,34 @@ int main(int argc,char **argv){
             else {CHECK(words[i]==(get16(z+p)&0xfffcu));CHECK(got==want);}
         }
     }
+    /* OoT's viewport Z maxima are 0..1023, the donor converts that
+     * to 18-bit sample units with 1023*256, not the D24 range max. A
+     * half-depth decal on a CPU-restored floor must not be pushed behind
+     * the floor by the conversion itself. Test both sides of the limit. */
+    if(!legacy){
+        CHECK(oot_gpu_live_invalidate(FB,320*240*2));
+        CHECK(oot_gpu_live_invalidate(Z,320*240*2));
+        const int z18=(int)(.5f*GX_Z18_SCALE);
+        for(int y=0;y<240;y++)for(int x=0;x<320;x++){
+            unsigned i=pixel(x,y);
+            unsigned z14=gx_zcomp((unsigned)(z18+(x<160?-128:64)));
+            set16(z+i,z14<<2);
+            set16(fb+i,0x003f);set16(ref+i,0x003f);
+        }
+        gx.omL=GX_RM_Z_CMP|GX_RM_ZMODE_DEC;
+        select_fb(REF);gx_pipe_begin();
+        for(unsigned i=0;i<4;i++)gx_pipe_px(xy[i][0],xy[i][1],z18,1,16,shade,0,0);
+        select_fb(FB);CHECK(oot_gpu_live_begin_task());
+        oot_gpu_tri(&v[0],&v[1],&v[2]);oot_gpu_tri(&v[0],&v[2],&v[3]);
+        CHECK(oot_gpu_live_end_task());
+        uint32_t addresses[16];unsigned count=0;
+        CHECK(oot_gpu_live_sync(FB,320*240*2,addresses,16,&count)&&count==1);
+        for(unsigned i=0;i<4;i++){
+            unsigned p=pixel(xy[i][0],xy[i][1]);
+            CHECK(get16(ref+p)==(xy[i][0]<160?0x003f:0xf801));
+            CHECK(get16(fb+p)==get16(ref+p));
+        }
+    }
     puts(legacy?"Legacy far-depth mismatch reproduced against software reference":
                 "Imported depth matches donor occlusion and CPU depth queries across invalidation");
     rc=0;

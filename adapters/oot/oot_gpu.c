@@ -506,7 +506,12 @@ void oot_gpu_tri(const GxVtx *p,const GxVtx *q,const GxVtx *r){
            !isfinite(x->b)||!isfinite(x->a)||x->w<=0.f){fail("invalid triangle vertex");return;}
         uint8_t col[4]={byte(x->r),byte(x->g),byte(x->b),byte(x->a)};
         float w=(gx.omH&GX_OMH_PERSP)?x->w:1.f;
-        float z=fmaxf(0.f,fminf(1.f,x->sz));
+        /* RSP screen Z is in viewport units (0..1023). Both CPU depth
+         * import and depth queries normalize the full unsigned Z18 range.
+         * Use the same units for draw depth: otherwise a .5 decal lands
+         * about 128 Z18 units behind its original CPU-restored surface. */
+        const float z_scale=(s.depth_test||s.depth_write)?GX_Z18_SCALE/262143.f:1.f;
+        float z=fmaxf(0.f,fminf(1.f,x->sz*z_scale));
         /* Match the donor's quarter-pixel RDP edge grid. Shared edges
            quantize identically; retain perspective correction for UV. */
         float sx=a.legacy_raster?x->sx:floorf(x->sx*4.f+0.5f)*0.25f;
@@ -518,7 +523,8 @@ void oot_gpu_tri(const GxVtx *p,const GxVtx *q,const GxVtx *r){
         float bias=decal_tolerance(p,q,r);
         if(bias>0.f){
             for(int i=0;i<3;++i){
-                float z=fmaxf(0.f,fminf(1.f,in[i]->sz))-bias;
+                float z=fmaxf(0.f,fminf(1.f,in[i]->sz*(GX_Z18_SCALE/262143.f)));
+                z-=bias*(GX_Z18_SCALE/262143.f);
                 v[i].position[2]=(2.f*fmaxf(0.f,z)-1.f)*v[i].position[3];
             }
             a.experiment_changes++;
