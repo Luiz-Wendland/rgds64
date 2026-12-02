@@ -355,13 +355,22 @@ static int material(rg64_state *s,rg64_material *m,int kind,int copy){
     s->depth_write=!is_rect&&(gx.geom&GX_G_ZBUFFER)&&(gx.omL&GX_RM_Z_UPD)&&gx.zimgRaw;
     s->blend=!copy&&!!(gx.omL&GX_RM_FORCE_BL);
     if(s->blend)a.approx_blend++;
-    if(!is_rect&&(gx.geom&GX_G_FOG))a.approx_fog++;
     if((gx.omL&GX_RM_ZMODE_MASK)==GX_RM_ZMODE_DEC)a.approx_depth++;
     m->combine_w0=gx.combW0;m->combine_w1=gx.combW1;m->cycles=cyc==GX_CYC_2?2:1;
     memcpy(m->primitive,gx.prim,4);memcpy(m->environment,gx.env,4);
     m->lod_fraction=GX_LODF_SEM_LOD;m->primitive_lod_fraction=gx.primLodFrac;
     m->alpha_compare=(gx.omL&3)==3?3:(gx.omL&3)==1;m->alpha_threshold=gx.blendc[3];
     m->coverage_times_alpha=!!(gx.omL&GX_RM_CVG_X_ALPHA);
+    /* The pinned donor's two-cycle blender consumes the final combiner
+     * output. Only recognize the exact common fog + input selector pair.
+     * Other framebuffer-dependent blender modes remain approximations. */
+    if(!copy&&cyc==GX_CYC_2&&((gx.omL>>30)&3u)==3u&&
+       ((gx.omL>>26)&3u)==2u&&((gx.omL>>22)&3u)==0u&&
+       ((gx.omL>>18)&3u)==0u&&((gx.omL>>28)&3u)==0u&&
+       (!s->blend||(((gx.omL>>24)&3u)==0u&&((gx.omL>>20)&3u)==1u&&((gx.omL>>16)&3u)==0u))){
+        m->fog_blend=1;memcpy(m->fog_color,gx.fogc,4);
+    }
+    if(!is_rect&&(gx.geom&GX_G_FOG)&&!m->fog_blend)a.approx_fog++;
     if(copy){
         /* D=TEXEL0 in cycle 1. COPY uses point sampling, opaque surviving pixels
            (current preview keeps the sampled alpha rather than N64 coverage). */

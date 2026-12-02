@@ -15,7 +15,7 @@
 typedef struct {
     uint32_t w0,w1,cycles,modes;
     GLuint program;
-    GLint tex0,tex1,prim,envc,lod,plod,alpha_ref,alpha_mode,coverage_alpha,affine_shade,target_height;
+    GLint tex0,tex1,prim,envc,lod,plod,alpha_ref,alpha_mode,coverage_alpha,affine_shade,target_height,fog_blend,fog_color;
     GLint transform[2],cm[2],clipwh[2];
     uint64_t age;
     unsigned textures;
@@ -191,7 +191,7 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m){
         .age=++r->shader_age,.textures=rg64_combiner_textures(&c,m->cycles)};
 #define LOC(name) slot->name=glGetUniformLocation(program,#name)
     LOC(tex0);LOC(tex1);LOC(prim);LOC(envc);LOC(lod);LOC(plod);
-    LOC(alpha_ref);LOC(alpha_mode);LOC(coverage_alpha);LOC(affine_shade);LOC(target_height);
+    LOC(alpha_ref);LOC(alpha_mode);LOC(coverage_alpha);LOC(affine_shade);LOC(target_height);LOC(fog_blend);LOC(fog_color);
 #undef LOC
     slot->transform[0]=glGetUniformLocation(program,"transform0");
     slot->transform[1]=glGetUniformLocation(program,"transform1");
@@ -849,6 +849,8 @@ static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
         if(!p->uniforms_valid||p->last_target_height!=r->height){
             uniform1(r,p->target_height,r->height);p->last_target_height=r->height;
         }
+        if(!p->uniforms_valid||p->last.fog_blend!=m->fog_blend)uniform1(r,p->fog_blend,m->fog_blend);
+        if(!p->uniforms_valid||memcmp(p->last.fog_color,m->fog_color,4))uniform_color(r,p->fog_color,m->fog_color);
         tile_uniforms(r,p,m);
         p->last=*m;p->last_affine=affine;p->uniforms_valid=1;
         if(p->textures&1)sample_texture(r,0,s->texture?s->texture:r->black);
@@ -898,6 +900,7 @@ static int material_equal(const rg64_material *a,const rg64_material *b){
            a->lod_fraction==b->lod_fraction&&a->primitive_lod_fraction==b->primitive_lod_fraction&&
            a->alpha_compare==b->alpha_compare&&a->alpha_threshold==b->alpha_threshold&&
            a->coverage_times_alpha==b->coverage_times_alpha&&
+           a->fog_blend==b->fog_blend&&!memcmp(a->fog_color,b->fog_color,4)&&
            tile_equal(&a->tile[0],&b->tile[0])&&tile_equal(&a->tile[1],&b->tile[1]);
 }
 static int flush_pending(rg64 *r,int reason){

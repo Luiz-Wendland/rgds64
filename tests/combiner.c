@@ -87,7 +87,13 @@ int main(void){
     m.environment[0]=120;m.environment[1]=70;m.environment[2]=25;
     const uint8_t neg[4]={20,20,0,255};
     ok=ok&&test(r,&s,&m,t0,t1,neg,0);
-    ok=ok&&test_dither(r);
+    /* Fog uses shade alpha; existing test vertices use alpha 255.
+       Fully fogged RGB is exact and combiner alpha is unchanged. */
+    m.fog_blend=1;m.fog_color[0]=16;m.fog_color[1]=64;m.fog_color[2]=128;
+    const uint8_t fogged[4]={16,64,128,255};
+    ok=ok&&test(r,&s,&m,t0,t1,fogged,0);
+    m.fog_blend=0;
+    ok=ok&&test(r,&s,&m,t0,t1,neg,0)&&test_dither(r);
     rg64_texture_delete(r,a);rg64_texture_delete(r,b);rg64_destroy(r);
     if(ok)puts("N64 selector, dual-cycle remap, alpha threshold, uniform reuse and signed math passed");
     return ok?0:1;
