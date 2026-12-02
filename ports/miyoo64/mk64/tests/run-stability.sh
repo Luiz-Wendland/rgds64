@@ -19,8 +19,11 @@ gcc "${flags[@]}" -fsanitize=undefined -fno-sanitize-recover=undefined "$mk/test
 gcc "${flags[@]}" "$mk/tests/test_skin_touch.c" "$common/rgds_oot_skin.c" -lm -o "$tmp/touch-test"
 "$tmp/touch-test"
 read -r -a sdl <<< "$(pkg-config --cflags --libs sdl2 glesv2)"
-gcc "${flags[@]}" "$mk/tests/test_gles_panel.c" "$common/rgds_gles_panels.c" "$common/rgds_pixel_panel.c" "${sdl[@]}" -lm -o "$tmp/panel-test"
-gcc "${flags[@]}" "$mk/tests/test_banana_menu.c" "$mk/src/mk64_banana.c" "$mk/src/mk64_race_panel.c" "$mk/src/mk64_fault.c" "$common/rgds_gles_panels.c" "$common/rgds_pixel_panel.c" "$common/rgds_menu.c" "$common/rgds_menu_draw.c" "$common/rgds_oot_skin.c" "$common/rgds_sdl_menu_input.c" "$common/rgds_present_clock.c" "${sdl[@]}" -lm -o "$tmp/menu-test"
+# Both fixtures use the same compositor, including its HUD draw dependency.
+# Keep this source group together so a new dependency cannot break only one lane.
+panel_sources=("$common/rgds_gles_panels.c" "$common/rgds_pixel_panel.c" "$common/rgds_menu_draw.c")
+gcc "${flags[@]}" "$mk/tests/test_gles_panel.c" "${panel_sources[@]}" "${sdl[@]}" -lm -o "$tmp/panel-test"
+gcc "${flags[@]}" "$mk/tests/test_banana_menu.c" "$mk/src/mk64_banana.c" "$mk/src/mk64_race_panel.c" "$mk/src/mk64_fault.c" "${panel_sources[@]}" "$common/rgds_menu.c" "$common/rgds_oot_skin.c" "$common/rgds_sdl_menu_input.c" "$common/rgds_present_clock.c" "${sdl[@]}" -lm -o "$tmp/menu-test"
 export SDL_VIDEODRIVER=x11 SDL_VIDEO_X11_FORCE_EGL=1 LIBGL_ALWAYS_SOFTWARE=1
 xvfb-run -a -s "-screen 0 1280x1600x24" "$tmp/panel-test"
 MK64_RGDS_STACK=1 MK64_TEST_SETTINGS="$tmp/settings" xvfb-run -a -s "-screen 0 1280x1600x24" "$tmp/menu-test"
