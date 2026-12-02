@@ -108,6 +108,54 @@ int main(int argc,char **argv){
             CHECK(get16(fb+p)==get16(ref+p));
         }
     }
+    if(!legacy){
+        /* SETUPDL_44 uses FOG_SHADE_A + ZB_OVL_SURF2 for actor shadows.
+         * Substitute a constant source alpha for the shadow texture; this
+         * tests visibility and the two-cycle blend, not TMEM or coverage.
+         * Eight Z18 units of movement must not toggle the shadow. A closer
+         * foreground surface must still occlude it in both frames. */
+        const unsigned zbase=gx_zdecomp(gx_zcomp((unsigned)(.5f*GX_Z18_SCALE)));
+        const uint32_t shadow_mode=(3u<<30)|(2u<<26)|(1u<<20)|
+                                   0x0340u| /* IM_RD | CVG_DST_SAVE */
+                                   GX_RM_FORCE_BL|GX_RM_Z_CMP|GX_RM_ZMODE_DEC;
+        gx.omH=GX_CYC_2<<GX_CYC_SHIFT;
+        gx.omL=shadow_mode;
+        /* RGB black with alpha 128 from primitive in both cycles. */
+        gx.combW0=(15u<<20)|(31u<<15)|(7u<<12)|(7u<<9)|(15u<<5)|31u;
+        gx.combW1=(15u<<28)|(15u<<24)|(7u<<21)|(7u<<18)|(3u<<15)|
+                  (7u<<12)|(3u<<9)|(3u<<6)|(7u<<3)|3u;
+        memset(gx.prim,0,4);gx.prim[3]=128;
+        gx.fogc[0]=64;gx.fogc[1]=gx.fogc[2]=0;
+        const int shadow_shade[4]={255,255,255,128};
+        for(int bias=0;bias<=1;bias++)for(int delta=-8;delta<=8;delta+=16){
+            CHECK(oot_gpu_diagnostics(0,0,bias?OOT_DIAG_DECAL_TOLERANCE:OOT_DIAG_NORMAL));
+            CHECK(oot_gpu_live_invalidate(FB,320*240*2));
+            CHECK(oot_gpu_live_invalidate(Z,320*240*2));
+            for(int y=0;y<240;y++)for(int x=0;x<320;x++){
+                unsigned i=pixel(x,y);
+                set16(z+i,gx_zcomp(x<160?zbase-512:zbase)<<2);
+                set16(fb+i,0x003f);set16(ref+i,0x003f);
+            }
+            const int z18=(int)zbase+delta;
+            for(unsigned i=0;i<4;i++){v[i].sz=(float)z18/GX_Z18_SCALE;v[i].a=128;}
+            select_fb(REF);gx_pipe_begin();
+            for(unsigned i=0;i<4;i++)gx_pipe_px(xy[i][0],xy[i][1],z18,1,16,shadow_shade,0,0);
+            select_fb(FB);CHECK(oot_gpu_live_begin_task());
+            oot_gpu_tri(&v[0],&v[1],&v[2]);oot_gpu_tri(&v[0],&v[2],&v[3]);
+            CHECK(oot_gpu_live_end_task());
+            uint32_t addresses[16];unsigned count=0;
+            CHECK(oot_gpu_live_sync(FB,320*240*2,addresses,16,&count)&&count==1);
+            uint32_t depths[4];CHECK(oot_gpu_live_depth_many(Z,xy,4,depths));
+            for(unsigned i=0;i<4;i++){
+                const int occluded=xy[i][0]<160;
+                const unsigned p=pixel(xy[i][0],xy[i][1]);
+                const uint16_t want=get16(ref+p)&0xfffeu,got=get16(fb+p)&0xfffeu;
+                CHECK(want==(occluded?0x003eu:0x101eu));
+                CHECK(got==(!bias&&delta>0?0x003eu:want));
+                CHECK(depths[i]==get16(z+p)); /* Read-only decal: unchanged depth. */
+            }
+        }
+    }
     puts(legacy?"Legacy far-depth mismatch reproduced against software reference":
                 "Imported depth matches donor occlusion and CPU depth queries across invalidation");
     rc=0;

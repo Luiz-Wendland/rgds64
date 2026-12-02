@@ -275,7 +275,7 @@ replacement for the original private captures.
 applying the wrong fog to Link outside the Temple of Time.
 [GLideN64's fix](https://github.com/gonetz/GLideN64/commit/7aa360c9007d5b5f8c020d68341585e1f5b24b03)
 and [libultraship's fix](https://github.com/HarbourMasters/libultraship/commit/cb246e5e94f04656067b548fbadd15b370c0dec0)
-both reset both fog coefficients on the microcode command. Zelda
+both clear the two fog coefficients on the microcode command. Zelda
 issues the S2DEX2/F3DZEX switch when drawing some room backgrounds and the
 pause map. The pinned donor counted the command but carried its old range over.
 
@@ -285,3 +285,23 @@ display-list regression fails before the change (a newly loaded vertex retains
 fog alpha 160 rather than zero), then checks a fresh fog command and non-fog
 vertex alpha. This does not establish which fog path is wrong in the reported
 RG DS gameplay or validate the draw sequence of a real room.
+
+### Shadow visibility is not the same as an opaque road decal
+
+The stock [actor shadow](https://github.com/zeldaret/oot/blob/62a67e2fecc66386f054973d9557dc327da90e30/src/code/z_actor.c#L79)
+uses [SETUPDL_44](https://github.com/zeldaret/oot/blob/62a67e2fecc66386f054973d9557dc327da90e30/src/code/z_rcp.c#L511):
+read-only decal depth, with per-vertex fog in the first blender pass
+and source-alpha composition over the floor in the second. Treating it
+as an opaque decal can hide a blend regression. Removing depth can
+paint through foreground geometry.
+
+The ROM-free depth fixture now also uses those selector and render mode
+bits with constant source alpha in place of the shadow texture. Across
+two frames at −8/+8 Z18 units relative to the stored floor, the donor's
+16-unit flat tolerance preserves the same fogged shadow in both frames;
+unbiased GLES loses it in the +8 frame. The existing opt-in tolerance
+matches both RGB results and still rejects the nearer occluder, without
+writing depth. The fixture imports CPU-owned depth explicitly and does
+not cover actual shadow alpha textures, coverage, depth already resident
+from preceding GPU tasks, or flicker on Mali. It does not enable the
+tolerance in gameplay.
