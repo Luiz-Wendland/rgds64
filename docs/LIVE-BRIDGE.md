@@ -190,3 +190,84 @@ Next device checkpoint is a scene-labeled run from file selection
 through movement, pause/inventory and transition; capture first visible
 flicker and correlate monotonic timestamps, VI generation and swaps.
 Do not report a root cause or gameplay FPS without that evidence.
+
+## Live follow-up 3: gameplay, raster fidelity and performance diagnostics
+
+Issue #3 documents real outdoor gameplay on the mixed ARMHF/AArch64
+build, 3993 tasks/presents, normal exit, 10532 readbacks and 11861 depth
+samples. The unsynchronized top DRM captures cannot establish physical
+tearing. Do not equate host swap calls with CRTC flip completions or game
+simulation FPS.
+
+The donor's `tri_setup` computes affine RGBA gradients and quantizes
+triangle screen vertices to quarter pixels. The adapter now does the
+same, retaining perspective UVs. `RG64_ZC_LEGACY_RASTER=1` selects the
+previous live behavior; `RG64_ZC_DECAL_TOLERANCE=1` is a separate
+experimental decal bias, off by default. Neither is a claim of complete
+RDP blender/coverage/fog fidelity or proof of the observed bands.
+
+Protocol v3 adds up to 32 actual depth sample coordinates/words in the
+control page, synchronized by one locked request. Known-far and cached
+samples still bypass readback; all misses use one packed GPU draw/read.
+The game batches point-light samples in the original callback. It does
+not skip visibility checks or replace scene depth with a guess.
+Old clients/workers must not be mixed. `RGDS_ZC_DEPTH_BATCH=0` is the
+scalar comparison mode.
+
+### Diagnostic presentation
+
+`RG64_ZC_OVERLAY=1` draws an independent 512x384 HUD into the lower
+panel in the SAME context and swap as the game. Samples at 1 Hz, with a
+small CPU-generated bitmap upload, never reads the game image or
+takes ownership of DRM. System CPU and per-process CPU are separate
+metrics (process 100% = one logical core). GPU utilization uses the
+read-only devfreq load if available, otherwise Panfrost client engine
+max when exported by fdinfo; unavailable metrics are N/A. Frequency
+is never used as a proxy for utilization. RSS values can overlap due
+to shared mappings and must not be summed. HUD measures host swaps,
+task time, depth/readbacks, process memory, static mirror and cadence.
+Disable overlay and tracing when measuring an unbiased baseline.
+
+Opt-in synchronized paired capture (private local tmpfs directory):
+
+```sh
+export RG64_ZC_CAPTURE_DIR="$(mktemp -d /tmp/rgds64-capture.XXXXXX)"
+export RG64_ZC_CAPTURE_AT=400,800
+# While running, from SSH, trigger one next nonblack presentation:
+touch "$RG64_ZC_CAPTURE_DIR/request"
+```
+
+The worker writes the 320x240 GPU color target and top drawable before
+swap with the same task/presentation/generation timestamp. Both reads
+are synchronized and exceptional; at most eight pairs per run, no
+automatic upload. Normal presentation still does no readback. A
+capture cannot prove what the physical panel actually scanned out.
+
+Separate one-variable presentation comparisons:
+- Default GBM, `RG64_ZC_SWAP_INTERVAL=0`.
+- `RG64_ZC_SWAP_INTERVAL=1` requests interval 1 and logs what SDL
+  reports; this is not a confirmed physical page-flip fence.
+- `RG64_ZC_FINISH_BEFORE_SWAP=1` forces GPU completion, diagnostic only.
+- `SDL_BANANA_TRACE=1` enables the firmware's GBM diagnostics.
+- `SDL_BANANA_READBACK=1` selects the firmware's CPU readback fallback
+  for an isolated comparison ONLY; unset it to return to zero-copy.
+  It can change timing substantially and is not the target architecture.
+
+The public BananaLinux SDL patch waits on pending flip events and can
+clear its pending count after a timeout; page-flip errors may only be
+logged when tracing. This is a potential ownership/visibility issue
+outside this renderer, not proven on the installed release. No
+firmware or SDL library is replaced. Compare synchronized captures
+against a physical recording before attributing the bands.
+
+Local reporting:
+
+```sh
+python3 tools/analyze-zc-session.py zc-session.log \
+  --baseline old-session.log --out private-analysis
+```
+
+Markdown, JSON, swap and delta CSVs preserve scene/task labels,
+deduplicate history and avoid inferring intervals across bounded trace
+gaps. Missing metrics are not zero. Capture filenames and raw guest
+addresses are excluded from the summary. Keep session files private.

@@ -35,7 +35,8 @@ typedef struct {
     int last_valid,profile,pending,trace;
     struct {uint64_t ns,generation,ready_task;uint32_t seq,requested_task,tasks,addr,presents;const char *kind;} history[256];
     unsigned history_next,history_count,trace_lines;
-    rg64_timing task_time,decode_time,flush_time,present_time,swap_time,depth_time,sync_time;
+    rg64_timing task_time,decode_time,flush_time,present_time,swap_time,depth_time,sync_time,frame_time;
+    uint64_t last_swap_ns;
 } Worker;
 static void log_sdl(void *user,int category,SDL_LogPriority priority,const char *message){
     Worker *w=user;
@@ -154,7 +155,7 @@ static int present(Worker *w,uint32_t address,int mailbox){
             .batches=w->depth_batches,.known_far=oot_gpu_depth_far_hits(),.cache_hits=oot_gpu_depth_cache_hits(),
             .diagnostic_reads=w->capture.reads,.vi_deferred=w->vi_deferred,.vi_newer=w->vi_newer,
             .swap_interval=w->swap_interval,.finish_before_swap=w->finish_before_swap,
-            .task=&w->task_time,.depth=&w->depth_time,.swap=&w->swap_time};
+            .task=&w->task_time,.depth=&w->depth_time,.swap=&w->swap_time,.frame=&w->frame_time};
         if(!zc_overlay_draw(&w->overlay,w->r,w->control,&s,rw,rh,w->height-rh,rg64_now_ns()))return 0;
     }
     if(address&&zc_capture_wanted(&w->capture,w->presents+1,rg64_now_ns()))
@@ -167,6 +168,10 @@ static int present(Worker *w,uint32_t address,int mailbox){
         const char *err=SDL_GetError();
         if(w->swap_error||(err&&*err)){fprintf(stderr,"zero-copy SDL swap: %s\n",err);return 0;}
         if(!rg64_refresh_drawable(w->r,&w->width,&w->height))return 0;
+    }
+    if(w->profile){
+        if(w->last_swap_ns)rg64_timing_add(&w->frame_time,w->last_swap_ns);
+        w->last_swap_ns=rg64_now_ns();
     }
     w->presents++;w->last_valid=1;w->last_address=address;w->last_generation=generation;
     if(mailbox&&ready_task>w->pending_task)w->vi_newer++;
@@ -356,7 +361,7 @@ done:
             (unsigned long long)oot_gpu_resident_copies(),(unsigned long long)oot_gpu_depth_far_hits());
         rg64_timing_log("worker","task",&w.task_time);rg64_timing_log("worker","interpret",&w.decode_time);
         rg64_timing_log("worker","flush",&w.flush_time);rg64_timing_log("worker","present",&w.present_time);
-        rg64_timing_log("worker","swap",&w.swap_time);rg64_timing_log("worker","depth",&w.depth_time);
+        rg64_timing_log("worker","swap",&w.swap_time);rg64_timing_log("worker","host_present_interval",&w.frame_time);rg64_timing_log("worker","depth",&w.depth_time);
         rg64_timing_log("worker","color_sync",&w.sync_time);
         fprintf(stderr,"[zc-depth] batch_requests=%u samples=%u\n",w.depth_batches,w.depth_queries);
         fprintf(stderr,"[zc-capture-summary] pairs=%u diagnostic_reads=%llu\n",w.capture.done,(unsigned long long)w.capture.reads);

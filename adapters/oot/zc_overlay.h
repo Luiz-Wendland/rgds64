@@ -25,7 +25,7 @@ typedef struct {
     uint32_t tasks,presents,queries,batches;
     uint64_t known_far,cache_hits,diagnostic_reads,vi_deferred,vi_newer;
     int swap_interval,finish_before_swap;
-    const rg64_timing *task,*depth,*swap;
+    const rg64_timing *task,*depth,*swap,*frame;
 } ZcHudStats;
 void zc_overlay_init(ZcOverlay *h,int enabled);
 void zc_overlay_close(ZcOverlay *h);

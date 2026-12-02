@@ -234,7 +234,7 @@ int zc_overlay_draw(ZcOverlay *h,rg64 *r,const rg64_zc_control *c,const ZcHudSta
         line(h,9,0x9ee5db,"RGDS64  LIVE DIAGNOSTICS");
         line(h,43,0xffffff,"PRESENT/S %s  TASK/S %s",num(a,fps,""),num(b,tps,""));
         line(h,65,0xc3d1d8,"HOST TASK %s  P95 %s MS",num(a,mean(s->task),""),num(b,s->task->n?rg64_quantile(s->task,95):-1,""));
-        line(h,85,0xc3d1d8,"DEPTH %s MS  SWAP %s MS",num(a,mean(s->depth),""),num(b,mean(s->swap),""));
+        line(h,85,0xc3d1d8,"DEPTH %s  SWAP %s MS",num(a,mean(s->depth),""),num(b,mean(s->swap),""));
         rect(h,12,106,488,1,0x45606a);
         line(h,117,0x9ee5db,"CPU %s  GPU%s %s",num(a,cpu,"%"),h->gpu_source==2?" ENG":"",num(b,gpu,"%"));
         line(h,138,0xc3d1d8,"GAME CPU %s  WORKER %s",num(a,game,"%"),num(b,worker,"%"));
@@ -247,8 +247,8 @@ int zc_overlay_draw(ZcOverlay *h,rg64 *r,const rg64_zc_control *c,const ZcHudSta
         line(h,271,0xc3d1d8,"STATIC %s MIB/S  SHARE %u MIB",num(a,copied,""),shared/1024);
         line(h,291,0xc3d1d8,"TASK %u  SWAP %u",s->tasks,s->presents);
         line(h,311,0xc3d1d8,"CAP READ %llu  VI DEFER %llu",(unsigned long long)s->diagnostic_reads,(unsigned long long)s->vi_deferred);
-        line(h,331,0xc3d1d8,"INTERVAL %d  FINISH %d",s->swap_interval,s->finish_before_swap);
-        line(h,355,0xe8b86d,"HOST SWAPS ONLY / CPU 100%=1 CORE");
+        line(h,331,0xc3d1d8,"PRESENT P95 %s MS  VS %d",num(a,s->frame&&s->frame->n?rg64_quantile(s->frame,95):-1,""),s->swap_interval);
+        line(h,355,0xe8b86d,"HOST SWAPS ONLY / PROC 100%=1 CORE");
         fprintf(stderr,"[zc-hud] ns=%llu tasks=%u presents=%u present_s=%.3f task_s=%.3f cpu_pct=%.2f game_cpu_pct=%.2f worker_cpu_pct=%.2f gpu_pct=%.2f gpu_source=%s gpu_mhz=%.1f cpu_max_mhz=%.1f cpu_temp_c=%.1f ram_pct=%.2f game_rss_mib=%.2f worker_rss_mib=%.2f readbacks=%llu depth_queries=%u depth_batches=%u known_far=%llu cache_hits=%llu static_copied_kib=%llu static_scanned_kib=%llu static_shared_kib=%u diagnostic_reads=%llu task_mean_ms=%.3f task_p95_ms=%.2f depth_mean_ms=%.3f swap_mean_ms=%.3f\n",
             (unsigned long long)now,s->tasks,s->presents,fps,tps,cpu,game,worker,gpu,h->gpu_source==1?"devfreq":h->gpu_source==2?"client_engine_max":"unavailable",gpu_freq,freq,temp,ram,gm,wm,
             (unsigned long long)rs.readbacks,s->queries,s->batches,(unsigned long long)s->known_far,(unsigned long long)s->cache_hits,
