@@ -14,7 +14,8 @@
     "0005-bananaos-frame-diagnostics.patch",
     "0006-guard-aarch64-native-abi.patch",
     "0007-interpolate-gameplay-poses.patch",
-    "0008-present-interpolated-frames.patch"
+    "0008-present-interpolated-frames.patch",
+    "0009-rgds-pause-menu.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -53,7 +54,10 @@
         "src/pc/audio/audio_sdl.c",
         "src/pc/gfx/gfx_pc.c",
         "src/pc/audio/rgds_pcm.c",
-        "src/pc/gfx/rgds_perf.c"
+        "src/pc/gfx/rgds_perf.c",
+        "src/pc/gfx/rgds_menu.c",
+        "src/pc/gfx/rgds_menu_draw.c",
+        "src/pc/controller/controller_sdl.c"
       ]
     },
     "audit_aarch64_runtime": true
@@ -68,12 +72,18 @@
     "controller input",
     "reach a playable level",
     "audible audio",
-    "clean return to Ports"
+    "clean return to Ports",
+    "F alone never exits",
+    "F+START opens the lower-panel menu",
+    "pause stops simulation and silences audio",
+    "resume restores input and audio",
+    "30/60 switch applies without relaunch",
+    "settings persist across launches"
   ],
   "distribution": "source-and-patches-only",
   "stage": {
-    "launcher": "SM64-GLES-60-exp.sh",
-    "directory": "sm64-gles-60-exp",
+    "launcher": "SM64-GLES-Menu-exp.sh",
+    "directory": "sm64-gles-menu-exp",
     "binary_name": "sm64"
   },
   "overlays": [
@@ -92,6 +102,22 @@
     {
       "common": "rgds_perf.h",
       "target": "port/src/pc/gfx/rgds_perf.h"
+    },
+    {
+      "common": "rgds_menu.c",
+      "target": "port/src/pc/gfx/rgds_menu.c"
+    },
+    {
+      "common": "rgds_menu.h",
+      "target": "port/src/pc/gfx/rgds_menu.h"
+    },
+    {
+      "common": "rgds_menu_draw.c",
+      "target": "port/src/pc/gfx/rgds_menu_draw.c"
+    },
+    {
+      "common": "rgds_menu_draw.h",
+      "target": "port/src/pc/gfx/rgds_menu_draw.h"
     }
   ]
 }

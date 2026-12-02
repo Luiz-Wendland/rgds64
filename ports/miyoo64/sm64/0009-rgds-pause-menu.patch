@@ -1,0 +1,538 @@
+--- a/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
+@@ -2,6 +2,7 @@
+ #include <stdint.h>
+ #include <stdio.h>
+ #include <stdlib.h>
++#include <string.h>
+ 
+ #if ((!defined(__linux__) && !defined(__BSD__)) || defined(RGDS_BANANAOS)) && defined(ENABLE_OPENGL)
+ 
+@@ -21,6 +22,10 @@
+ #define GL_GLEXT_PROTOTYPES 1
+ #ifdef RGDS_BANANAOS
+ #include <GLES3/gl3.h>
++#include <fcntl.h>
++#include <linux/input.h>
++#include <sys/ioctl.h>
++#include <unistd.h>
+ #else
+ #include <SDL2/SDL_opengles2.h>
+ #endif
+@@ -37,8 +42,117 @@
+ static SDL_GLContext banana_context;
+ static GLuint banana_fbo, banana_color, banana_depth;
+ static int banana_stack;
++#include <ultra64.h>
+ #include "rgds_perf.h"
++#include "rgds_menu.h"
++#include "rgds_menu_draw.h"
++#include "../audio/audio_sdl.h"
+ static uint64_t perf_start;
++/* The lower panel is unused by gameplay. A single display falls back to an
++ * overlay on the last top frame, without modifying the actual game FBO. */
++static RgdsMenu banana_menu;
++static SDL_GameController *menu_pad;
++static SDL_GameControllerButton menu_f_button = SDL_CONTROLLER_BUTTON_GUIDE;
++static int menu_evdev = -1;
++static bool menu_map_override;
++static bool menu_on_top;
++static Uint32 next_pad_probe;
++static uint16_t keyboard_held;
++static uint64_t pace_deadline, pace_remainder;
++static uint64_t hud_start, hud_prev, hud_max;
++static unsigned hud_frames;
++static char hud_label[64] = "SWAPS/S --";
++
++int rgds_sm64_fps(void) { return (int)banana_menu.fps; }
++void rgds_sm64_mask_menu_pad(OSContPad *pad, SDL_GameController *cntrl) {
++    if (cntrl != menu_pad)
++        return;
++    uint16_t blocked = rgds_menu_blocked(&banana_menu, 1);
++    if (blocked & RGDS_START) pad->button &= ~START_BUTTON;
++    if (blocked & RGDS_BACK) pad->button &= ~A_BUTTON;
++}
++
++static void banana_timing_reset(void) {
++    pace_deadline = pace_remainder = 0;
++    hud_start = hud_prev = hud_max = hud_frames = 0;
++    strcpy(hud_label, "SWAPS/S --");
++    rgds_perf_reset_window();
++}
++
++static void banana_hud_sample(void) {
++    if (!banana_menu.hud)
++        return;
++    uint64_t hz = SDL_GetPerformanceFrequency();
++    if (!hz)
++        return;
++    uint64_t now = SDL_GetPerformanceCounter();
++    if (!hud_start) {
++        hud_start = hud_prev = now;
++        return;
++    }
++    if (now - hud_prev > hud_max)
++        hud_max = now - hud_prev;
++    hud_prev = now;
++    ++hud_frames;
++    if (now - hud_start >= hz) {
++        snprintf(hud_label, sizeof hud_label, "SWAPS/S %.1f  MAX %.1f MS",
++                 (double)hud_frames * hz / (now - hud_start),
++                 1000.0 * hud_max / hz);
++        hud_frames = 0;
++        hud_max = 0;
++        hud_start = now;
++    }
++}
++
++static void banana_menu_rect(void *ctx, int x, int y, int w, int h, unsigned rgb) {
++    const int top_y = *(const int *)ctx;
++    glScissor(x, top_y - y - h, w, h);
++    glClearColor(((rgb >> 16) & 255) / 255.0f, ((rgb >> 8) & 255) / 255.0f,
++                 (rgb & 255) / 255.0f, 1);
++    glClear(GL_COLOR_BUFFER_BIT);
++}
++
++static void banana_draw_menu(int width, int panel_h, int drawable_h) {
++    if (banana_menu.page == RGDS_CLOSED && !banana_menu.hud)
++        return;
++    GLint previous_box[4];
++    GLfloat previous_color[4];
++    GLboolean previous_mask[4];
++    glGetIntegerv(GL_SCISSOR_BOX, previous_box);
++    glGetFloatv(GL_COLOR_CLEAR_VALUE, previous_color);
++    glGetBooleanv(GL_COLOR_WRITEMASK, previous_mask);
++    glEnable(GL_SCISSOR_TEST);
++    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++    int top_y = menu_on_top ? drawable_h : panel_h;
++    if (banana_stack && !menu_on_top && banana_menu.page != RGDS_CLOSED)
++        rgds_menu_hud(banana_menu_rect, &drawable_h, width, panel_h, "PORT MENU   F + START TO CLOSE");
++    if (banana_menu.page == RGDS_CLOSED) {
++        rgds_menu_hud(banana_menu_rect, &top_y, width, panel_h, hud_label);
++    } else if (banana_menu.page == RGDS_CONTROLS) {
++        const char *rows[] = {"LEFT STICK   MOVE", "RIGHT STICK   CAMERA",
++            "SOUTH   JUMP   WEST   ATTACK", "L   CROUCH   R   CAMERA MODE",
++            "START   GAME PAUSE", "F + START   PORT MENU"};
++        rgds_menu_draw(banana_menu_rect, &top_y, width, panel_h, "CONTROLS", rows,
++            sizeof rows / sizeof *rows, -1, "B / ESC   BACK");
++    } else if (banana_menu.page == RGDS_CONFIRM_EXIT) {
++        const char *rows[] = {"KEEP PLAYING", "RETURN TO PORTS"};
++        rgds_menu_draw(banana_menu_rect, &top_y, width, panel_h, "EXIT SUPER MARIO 64?",
++            rows, 2, banana_menu.selected, "A / START   CONFIRM");
++    } else {
++        char fps[40];
++        snprintf(fps, sizeof fps, "%u FPS (%s)", banana_menu.fps,
++                 banana_menu.fps == 60 ? "INTERPOLATED" : "ORIGINAL RATE");
++        const char *rows[] = {"RESUME", fps, banana_menu.hud ? "PERFORMANCE HUD   ON" :
++            "PERFORMANCE HUD   OFF", "CONTROLS", "EXIT"};
++        rgds_menu_draw(banana_menu_rect, &top_y, width, panel_h, "SUPER MARIO 64",
++            rows, RGDS_ROWS, banana_menu.selected, "DPAD   MOVE   A   SELECT   B   BACK");
++    }
++    glColorMask(previous_mask[0], previous_mask[1], previous_mask[2], previous_mask[3]);
++    glScissor(previous_box[0], previous_box[1], previous_box[2], previous_box[3]);
++    glClearColor(previous_color[0], previous_color[1], previous_color[2], previous_color[3]);
++    glDisable(GL_SCISSOR_TEST); /* caller restores game state */
++}
++
+ 
+ static void banana_fail(const char *where) {
+     fprintf(stderr, "SM64 BananaOS: %s (%s)\n", where, SDL_GetError());
+@@ -46,6 +160,10 @@
+ }
+ 
+ static void banana_shutdown(void) {
++    if (menu_evdev >= 0)
++        close(menu_evdev);
++    if (menu_pad)
++        SDL_GameControllerClose(menu_pad);
+     if (banana_context) {
+         glDeleteFramebuffers(1, &banana_fbo);
+         glDeleteRenderbuffers(1, &banana_depth);
+@@ -77,11 +195,13 @@
+     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE ||
+         glGetError() != GL_NO_ERROR)
+         banana_fail("could not allocate 320x240 framebuffer");
++    glClearColor(0, 0, 0, 1);
++    glClear(GL_COLOR_BUFFER_BIT);
+     glBindRenderbuffer(GL_RENDERBUFFER, 0);
+     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+ }
+ 
+-static void banana_present(uint64_t drawn, uint64_t paced) {
++static void banana_present(uint64_t drawn, uint64_t paced, bool gameplay) {
+     int w = 0, h = 0;
+     SDL_GL_GetDrawableSize(wnd, &w, &h);
+     if (w <= 0 || h <= 0)
+@@ -106,6 +226,7 @@
+     glBlitFramebuffer(0, 0, SM64_W, SM64_H, x, y,
+         x + viewport_w, y + viewport_h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+     glBindFramebuffer(GL_FRAMEBUFFER, 0);
++    banana_draw_menu(w, panel_h, h);
+     if (scissor)
+         glEnable(GL_SCISSOR_TEST);
+     if (glGetError() != GL_NO_ERROR)
+@@ -117,32 +238,33 @@
+     const char *error = SDL_GetError();
+     if (*error)
+         banana_fail("SDL GL swap");
+-    rgds_perf_present(perf_start, drawn, paced, start_swap, done_swap);
++    if (gameplay) {
++        rgds_perf_present(perf_start, drawn, paced, start_swap, done_swap);
++        banana_hud_sample();
++    }
+ }
+ 
+ static void banana_pace(void) {
+-    static uint64_t deadline, remainder;
+     const uint64_t hz = SDL_GetPerformanceFrequency();
+ #ifdef VERSION_EU
+     const uint64_t fps = 25;
+ #else
+-    extern int rgds_sm64_fps(void);
+     const uint64_t fps = (uint64_t)rgds_sm64_fps();
+ #endif
+     if (hz < fps)
+         return;
+     const uint64_t now = SDL_GetPerformanceCounter();
+-    if (!deadline || (now > deadline && now - deadline > hz / 4)) {
+-        deadline = now;
+-        remainder = 0;
+-    }
+-    if (now < deadline)
+-        SDL_Delay((Uint32)((deadline - now) * 1000 / hz));
+-    deadline += hz / fps;
+-    remainder += hz % fps;
+-    if (remainder >= fps) {
+-        deadline++;
+-        remainder -= fps;
++    if (!pace_deadline || (now > pace_deadline && now - pace_deadline > hz / 4)) {
++        pace_deadline = now;
++        pace_remainder = 0;
++    }
++    if (now < pace_deadline)
++        SDL_Delay((Uint32)((pace_deadline - now) * 1000 / hz));
++    pace_deadline += hz / fps;
++    pace_remainder += hz % fps;
++    if (pace_remainder >= fps) {
++        pace_deadline++;
++        pace_remainder -= fps;
+     }
+ }
+ #endif
+@@ -326,6 +448,24 @@
+     banana_setup_framebuffer();
+     SDL_GL_SetSwapInterval(0);
+     rgds_perf_init();
++    const char *fps = SDL_getenv("RGDS_SM64_FPS");
++    unsigned override = fps && !strcmp(fps, "30") ? 30 : fps && !strcmp(fps, "60") ? 60 : 0;
++#ifdef VERSION_EU
++    rgds_menu_init(&banana_menu, "rgds-menu.cfg", 25, 25, 0);
++#else
++    rgds_menu_init(&banana_menu, "rgds-menu.cfg", 30, 60, override);
++#endif
++    const char *panel = SDL_getenv("RGDS_MENU_PANEL");
++    menu_on_top = panel && !strcmp(panel, "top");
++    const char *f_button = SDL_getenv("RGDS_MENU_F_BUTTON");
++    if (f_button && *f_button) {
++        SDL_GameControllerButton mapped = SDL_GameControllerGetButtonFromString(f_button);
++        if (mapped == SDL_CONTROLLER_BUTTON_BACK || mapped == SDL_CONTROLLER_BUTTON_GUIDE ||
++            mapped == SDL_CONTROLLER_BUTTON_MISC1) {
++            menu_f_button = mapped;
++            menu_map_override = true;
++        }
++    }
+ #else
+     SDL_GL_CreateContext(wnd);
+ 
+@@ -344,8 +484,8 @@
+     }
+ 
+     for (size_t i = 0; i < sizeof(scancode_rmapping_nonextended) / sizeof(scancode_rmapping_nonextended[0]); i++) {
+-        inverted_scancode_table[scancode_rmapping_extended[i][0]] = inverted_scancode_table[scancode_rmapping_extended[i][1]];
+-        inverted_scancode_table[scancode_rmapping_extended[i][1]] += 0x100;
++        inverted_scancode_table[scancode_rmapping_nonextended[i][0]] = inverted_scancode_table[scancode_rmapping_nonextended[i][1]];
++        inverted_scancode_table[scancode_rmapping_nonextended[i][1]] += 0x100;
+     }
+ }
+ 
+@@ -363,8 +503,126 @@
+     on_all_keys_up_callback = on_all_keys_up;
+ }
+ 
++#ifdef RGDS_BANANAOS
++static uint16_t banana_key(SDL_Scancode key) {
++    switch (key) {
++    case SDL_SCANCODE_F: return RGDS_F;
++    case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: return RGDS_START;
++    case SDL_SCANCODE_UP: return RGDS_UP;
++    case SDL_SCANCODE_DOWN: return RGDS_DOWN;
++    case SDL_SCANCODE_LEFT: return RGDS_LEFT;
++    case SDL_SCANCODE_RIGHT: return RGDS_RIGHT;
++    case SDL_SCANCODE_SPACE: return RGDS_OK;
++    case SDL_SCANCODE_BACKSPACE: return RGDS_BACK;
++    case SDL_SCANCODE_ESCAPE: return RGDS_MENU;
++    default: return 0;
++    }
++}
++
++static void banana_menu_input(unsigned source, uint16_t held) {
++    const bool was_open = banana_menu.page != RGDS_CLOSED;
++    const unsigned effects = rgds_menu_input(&banana_menu, source, held);
++    if (effects & RGDS_EXIT)
++        exit(0);
++    if ((effects & RGDS_CHANGED) && !rgds_menu_store(&banana_menu))
++        fputs("[rgds-menu] could not persist port settings\n", stderr);
++    const bool open = banana_menu.page != RGDS_CLOSED;
++    if (open != was_open) {
++        if (on_all_keys_up_callback)
++            on_all_keys_up_callback();
++        rgds_sm64_audio_pause(open);
++        banana_timing_reset();
++    }
++}
++
++static bool banana_evdev_key(const unsigned long *bits, unsigned key) {
++    const unsigned n = 8 * sizeof(unsigned long);
++    return (bits[key / n] >> (key % n)) & 1;
++}
++
++static void banana_pad_evdev(void) {
++    if (menu_map_override)
++        return;
++    const char *path = SDL_GameControllerPath(menu_pad);
++    const char prefix[] = "/dev/input/event";
++    if (!path || strncmp(path, prefix, sizeof prefix - 1))
++        return;
++    const char *index = path + sizeof prefix - 1;
++    if (!*index || strspn(index, "0123456789") != strlen(index))
++        return;
++    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
++    if (fd < 0)
++        return;
++    unsigned long support[(KEY_MAX / (8 * sizeof(unsigned long))) + 1] = {0};
++    if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof support), support) >= 0 &&
++        banana_evdev_key(support, BTN_MODE) && banana_evdev_key(support, BTN_START))
++        menu_evdev = fd;
++    else
++        close(fd);
++}
++
++static void banana_poll_pad(void) {
++    if (menu_pad && !SDL_GameControllerGetAttached(menu_pad)) {
++        if (menu_evdev >= 0) {
++            close(menu_evdev);
++            menu_evdev = -1;
++        }
++        SDL_GameControllerClose(menu_pad);
++        menu_pad = NULL;
++        next_pad_probe = 0;
++        banana_menu_input(1, 0);
++    }
++    const Uint32 now = SDL_GetTicks();
++    if (!menu_pad && (!next_pad_probe || SDL_TICKS_PASSED(now, next_pad_probe))) {
++        next_pad_probe = now + 500;
++        for (int i = 0; i < SDL_NumJoysticks() && !menu_pad; ++i)
++            if (SDL_IsGameController(i))
++                menu_pad = SDL_GameControllerOpen(i);
++        if (menu_pad)
++            banana_pad_evdev();
++    }
++    uint16_t held = 0;
++    if (menu_pad) {
++#define PAD(button, flag) if (SDL_GameControllerGetButton(menu_pad, (button))) held |= (flag)
++        unsigned long keys[(KEY_MAX / (8 * sizeof(unsigned long))) + 1] = {0};
++        if (menu_evdev >= 0 && ioctl(menu_evdev, EVIOCGKEY(sizeof keys), keys) >= 0) {
++            /* RG DS Plus F is BTN_MODE; never grab the device from bananad. */
++            if (banana_evdev_key(keys, BTN_MODE)) held |= RGDS_F;
++            if (banana_evdev_key(keys, BTN_START)) held |= RGDS_START;
++        } else {
++            PAD(menu_f_button, RGDS_F);
++            PAD(SDL_CONTROLLER_BUTTON_START, RGDS_START);
++        }
++        PAD(SDL_CONTROLLER_BUTTON_DPAD_UP, RGDS_UP);
++        PAD(SDL_CONTROLLER_BUTTON_DPAD_DOWN, RGDS_DOWN);
++        PAD(SDL_CONTROLLER_BUTTON_DPAD_LEFT, RGDS_LEFT);
++        PAD(SDL_CONTROLLER_BUTTON_DPAD_RIGHT, RGDS_RIGHT);
++        PAD(SDL_CONTROLLER_BUTTON_B, RGDS_OK); /* east: physical Nintendo A */
++        PAD(SDL_CONTROLLER_BUTTON_A, RGDS_BACK); /* south: physical Nintendo B */
++#undef PAD
++    }
++    banana_menu_input(1, held);
++}
++#endif
++
++static void gfx_sdl_poll_events(void);
++
+ static void gfx_sdl_main_loop(void (*run_one_game_iter)(void)) {
+     while (1) {
++#ifdef RGDS_BANANAOS
++        enum rgds_menu_page page = banana_menu.page;
++        unsigned selected = banana_menu.selected, fps = banana_menu.fps;
++        bool hud = banana_menu.hud;
++        gfx_sdl_poll_events();
++        banana_poll_pad();
++        if (banana_menu.page != RGDS_CLOSED) {
++            if (page != banana_menu.page || selected != banana_menu.selected ||
++                fps != banana_menu.fps || hud != banana_menu.hud)
++                banana_present(0, 0, false);
++            SDL_Delay(12);
++            continue;
++        }
++#endif
+         run_one_game_iter();
+     }
+ }
+@@ -401,7 +659,7 @@
+     }
+ }
+ 
+-static void gfx_sdl_handle_events(void) {
++static void gfx_sdl_poll_events(void) {
+     SDL_Event event;
+     while (SDL_PollEvent(&event)) {
+         switch (event.type) {
+@@ -409,8 +667,14 @@
+             // Scancodes are broken in Emscripten SDL2: https://bugzilla.libsdl.org/show_bug.cgi?id=3259
+             case SDL_KEYDOWN:
+ #ifdef RGDS_BANANAOS
+-                if (event.key.keysym.sym == SDLK_ESCAPE)
+-                    exit(0);
++                {
++                    const uint16_t key = banana_key(event.key.keysym.scancode);
++                    const bool blocked = (rgds_menu_blocked(&banana_menu, 0) & key) != 0;
++                    banana_menu_input(0, keyboard_held |= key);
++                    if (key == RGDS_MENU || key == RGDS_F || blocked ||
++                        banana_menu.page != RGDS_CLOSED)
++                        break;
++                }
+ #endif
+                 if (event.key.keysym.sym == SDLK_F10) {
+                     set_fullscreen(!fullscreen_state, true);
+@@ -419,25 +683,39 @@
+                 gfx_sdl_onkeydown(event.key.keysym.scancode);
+                 break;
+             case SDL_KEYUP:
++#ifdef RGDS_BANANAOS
++                banana_menu_input(0, keyboard_held &= ~banana_key(event.key.keysym.scancode));
++#endif
+                 gfx_sdl_onkeyup(event.key.keysym.scancode);
+                 break;
+ #endif
+             case SDL_WINDOWEVENT:
++#ifdef RGDS_BANANAOS
++                if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
++                    banana_menu_input(0, keyboard_held = 0);
++                    if (on_all_keys_up_callback)
++                        on_all_keys_up_callback();
++                } else if (event.window.event == SDL_WINDOWEVENT_EXPOSED &&
++                           banana_menu.page != RGDS_CLOSED) {
++                    banana_present(0, 0, false);
++                }
++#endif
+                 if (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
+                     window_width = event.window.data1;
+                     window_height = event.window.data2;
+                 }
+                 break;
+-#ifdef RGDS_BANANAOS
+-            case SDL_CONTROLLERBUTTONDOWN:
+-                if (event.cbutton.button == SDL_CONTROLLER_BUTTON_BACK)
+-                    exit(0);
+-                break;
+-#endif
+             case SDL_QUIT:
+                 exit(0);
+         }
+     }
++}
++
++static void gfx_sdl_handle_events(void) {
++#ifndef RGDS_BANANAOS
++    gfx_sdl_poll_events();
++#endif
++    /* BananaOS pumps once between full simulation ticks, never mid-tick. */
+ }
+ 
+ static bool gfx_sdl_start_frame(void) {
+@@ -463,7 +741,7 @@
+ #ifdef RGDS_BANANAOS
+     const uint64_t drawn = rgds_perf_now();
+     banana_pace();
+-    banana_present(drawn, rgds_perf_now());
++    banana_present(drawn, rgds_perf_now(), true);
+ #else
+     if (!vsync_enabled) {
+         sync_framerate_with_timer();
+--- a/super-mario-64/port/src/pc/pc_main.c
++++ b/super-mario-64/port/src/pc/pc_main.c
+@@ -62,18 +62,11 @@
+ static uint8_t inited = 0;
+ static Gfx *rgds_tick_commands;
+ 
+-int rgds_sm64_fps(void) {
+-#ifdef RGDS_BANANAOS
+-    static int fps;
+-    if (!fps) {
+-        const char *mode = getenv("RGDS_SM64_FPS");
+-        fps = mode && strcmp(mode, "30") == 0 ? 30 : 60;
+-    }
+-    return fps;
+-#else
+-    return 30;
+-#endif
+-}
++#ifdef RGDS_BANANAOS
++extern int rgds_sm64_fps(void);
++#else
++static int rgds_sm64_fps(void) { return 30; }
++#endif
+ 
+ static void patch_interpolations(void);
+ 
+--- a/super-mario-64/port/src/pc/controller/controller_sdl.c
++++ b/super-mario-64/port/src/pc/controller/controller_sdl.c
+@@ -12,6 +12,10 @@
+ #include "controller_api.h"
+ 
+ #define DEADZONE 4960
++
++#ifdef RGDS_BANANAOS
++extern void rgds_sm64_mask_menu_pad(OSContPad *pad, SDL_GameController *cntrl);
++#endif
+ 
+ static bool init_ok;
+ static SDL_GameController *sdl_cntrl;
+@@ -93,6 +97,9 @@
+         pad->stick_x = leftx / 409;
+         pad->stick_y = -lefty / 409;
+     }
++#ifdef RGDS_BANANAOS
++    rgds_sm64_mask_menu_pad(pad, sdl_cntrl);
++#endif
+ }
+ 
+ struct ControllerAPI controller_sdl = {
+--- a/super-mario-64/port/src/pc/audio/audio_sdl.c
++++ b/super-mario-64/port/src/pc/audio/audio_sdl.c
+@@ -14,6 +14,9 @@
+ #include "rgds_pcm.h"
+ 
+ static rgds_pcm audio;
++void rgds_sm64_audio_pause(bool paused) {
++    rgds_pcm_pause(&audio, paused);
++}
+ static void audio_sdl_shutdown(void) {
+     rgds_pcm_close(&audio);
+     SDL_AudioQuit();
+--- a/super-mario-64/port/src/pc/audio/audio_sdl.h
++++ b/super-mario-64/port/src/pc/audio/audio_sdl.h
+@@ -2,5 +2,9 @@
+ #define AUDIO_SDL_H
+ 
+ extern struct AudioAPI audio_sdl;
++#ifdef RGDS_BANANAOS
++#include <stdbool.h>
++void rgds_sm64_audio_pause(bool paused);
++#endif
+ 
+ #endif

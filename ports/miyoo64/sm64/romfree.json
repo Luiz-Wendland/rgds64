@@ -31,7 +31,11 @@
       "libGLESv2.so.2"
     ],
     "additional_units": [
-      "src/pc/gfx/rgds_perf.c"
+      "src/pc/gfx/rgds_perf.c",
+      "src/pc/gfx/rgds_menu.c",
+      "src/pc/gfx/rgds_menu_draw.c",
+      "src/pc/audio/audio_sdl.c",
+      "src/pc/audio/rgds_pcm.c"
     ]
   }
 }
