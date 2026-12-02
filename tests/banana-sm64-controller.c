@@ -7,6 +7,8 @@
 
 extern struct ControllerAPI controller_sdl;
 static SDL_Joystick *stick;
+static SDL_GameController *pad_handle;
+SDL_GameController *rgds_sm64_game_pad(void) { return pad_handle; }
 
 void rgds_sm64_mask_menu_pad(OSContPad *pad, SDL_GameController *controller)
 {
@@ -19,6 +21,7 @@ static void button(SDL_GameControllerButton id, Uint8 pressed)
 }
 static OSContPad read_controller(void)
 {
+    SDL_GameControllerUpdate(); /* substitutes the real window loop in this unit test */
     OSContPad pad = {0};
     controller_sdl.read(&pad);
     return pad;
@@ -26,12 +29,14 @@ static OSContPad read_controller(void)
 
 int main(void)
 {
+    assert(SDL_Init(SDL_INIT_GAMECONTROLLER) == 0);
     controller_sdl.init();
     const int dev = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,
         SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0);
     assert(dev >= 0 && SDL_IsGameController(dev));
     stick = SDL_JoystickOpen(dev);
-    assert(stick);
+    pad_handle = SDL_GameControllerOpen(dev);
+    assert(stick && pad_handle);
     const Uint16 camera = L_CBUTTONS | R_CBUTTONS | U_CBUTTONS | D_CBUTTONS;
 
     assert(SDL_JoystickSetVirtualAxis(stick, SDL_CONTROLLER_AXIS_LEFTX, 26000) == 0);
@@ -56,6 +61,8 @@ int main(void)
     button(SDL_CONTROLLER_BUTTON_B, 0);
     button(SDL_CONTROLLER_BUTTON_A, 1);  /* physical south/B */
     assert((read_controller().button & (A_BUTTON | B_BUTTON)) == B_BUTTON);
+    SDL_GameControllerClose(pad_handle);
+    pad_handle = NULL;
     SDL_JoystickClose(stick);
     assert(!SDL_JoystickDetachVirtual(dev));
     p = read_controller();

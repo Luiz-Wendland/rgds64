@@ -1,0 +1,58 @@
+--- a/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
+@@ -54,6 +54,9 @@
+ static RgdsPresentClock present_clock;
+ static RgdsSwapWindow hud_clock;
+ static char hud_label[64] = "SWAPS/S --";
++
++/* One SDL controller instance feeds both the menu and the gameplay mapper. */
++SDL_GameController *rgds_sm64_game_pad(void) { return menu_input.pad; }
+ 
+ int rgds_sm64_fps(void) { return (int)banana_menu.fps; }
+ void rgds_sm64_mask_menu_pad(OSContPad *pad, SDL_GameController *cntrl) {
+--- a/super-mario-64/port/src/pc/controller/controller_sdl.c
++++ b/super-mario-64/port/src/pc/controller/controller_sdl.c
+@@ -14,22 +14,34 @@
+ #define DEADZONE 4960
+ 
+ #ifdef RGDS_BANANAOS
++extern SDL_GameController *rgds_sm64_game_pad(void);
+ extern void rgds_sm64_mask_menu_pad(OSContPad *pad, SDL_GameController *cntrl);
+ #endif
+ 
++#ifndef RGDS_BANANAOS
+ static bool init_ok;
+ static SDL_GameController *sdl_cntrl;
++#endif
+ 
+ static void controller_sdl_init(void) {
++#ifndef RGDS_BANANAOS
+     if (SDL_Init(SDL_INIT_GAMECONTROLLER) != 0) {
+         fprintf(stderr, "SDL init error: %s\n", SDL_GetError());
+         return;
+     }
+ 
+     init_ok = true;
++#endif
+ }
+ 
+ static void controller_sdl_read(OSContPad *pad) {
++#ifdef RGDS_BANANAOS
++    /* The window loop pumps and normalizes input before the game tick. Do
++     * not open a second handle or refresh hardware between menu and game. */
++    SDL_GameController *sdl_cntrl = rgds_sm64_game_pad();
++    if (!sdl_cntrl)
++        return;
++#else
+     if (!init_ok) {
+         return;
+     }
+@@ -57,6 +69,8 @@
+     if (SDL_GameControllerGetButton(sdl_cntrl, SDL_CONTROLLER_BUTTON_START)) pad->button |= START_BUTTON;
+     if (SDL_GameControllerGetButton(sdl_cntrl, SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) pad->button |= Z_TRIG;
+     if (SDL_GameControllerGetButton(sdl_cntrl, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) pad->button |= R_TRIG;
++#endif
++
+ #ifdef RGDS_BANANAOS
+     /* SDL face buttons are positional: east/south are physical A/B on RG DS.
+      * Feed the N64 camera's digital C buttons, not a second analog camera. */

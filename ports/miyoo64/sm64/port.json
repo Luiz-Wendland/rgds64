@@ -17,7 +17,9 @@
     "0008-present-interpolated-frames.patch",
     "0009-rgds-pause-menu.patch",
     "0010-use-shared-present-clock.patch",
-    "0011-rgds-classic-pad.patch"
+    "0011-rgds-classic-pad.patch",
+    "0012-share-bananaos-input-and-panels.patch",
+    "0013-use-single-sdl-controller-owner.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -60,7 +62,9 @@
         "src/pc/gfx/rgds_menu.c",
         "src/pc/gfx/rgds_menu_draw.c",
         "src/pc/controller/controller_sdl.c",
-        "src/pc/gfx/rgds_present_clock.c"
+        "src/pc/gfx/rgds_present_clock.c",
+        "src/pc/gfx/rgds_sdl_menu_input.c",
+        "src/pc/gfx/rgds_gles_panels.c"
       ]
     },
     "audit_aarch64_runtime": true
@@ -130,6 +134,22 @@
     {
       "common": "rgds_present_clock.h",
       "target": "port/src/pc/gfx/rgds_present_clock.h"
+    },
+    {
+      "common": "rgds_sdl_menu_input.c",
+      "target": "port/src/pc/gfx/rgds_sdl_menu_input.c"
+    },
+    {
+      "common": "rgds_sdl_menu_input.h",
+      "target": "port/src/pc/gfx/rgds_sdl_menu_input.h"
+    },
+    {
+      "common": "rgds_gles_panels.c",
+      "target": "port/src/pc/gfx/rgds_gles_panels.c"
+    },
+    {
+      "common": "rgds_gles_panels.h",
+      "target": "port/src/pc/gfx/rgds_gles_panels.h"
     }
   ],
   "stage_support": [
