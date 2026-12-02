@@ -72,7 +72,8 @@ int main(int argc,char **argv){
     int legacy=argc==2&&!strcmp(argv[1],"--legacy"),rc=1,started=0;
     const int region=argc==2&&!strcmp(argv[1],"--region-cache");
     const int verify=argc==2&&!strcmp(argv[1],"--depth-verify");
-    const int tilecache=region||verify||(argc==2&&!strcmp(argv[1],"--tile-cache"));
+    const int adaptive=argc==2&&!strcmp(argv[1],"--region-adaptive");
+    const int tilecache=region||verify||adaptive||(argc==2&&!strcmp(argv[1],"--tile-cache"));
     const int texture_mask=argc==2&&!strcmp(argv[1],"--texture-mask");
     const int texture_reuse=argc==2&&!strcmp(argv[1],"--texture-reuse");
     const int texture_cache=texture_reuse||(argc==2&&!strcmp(argv[1],"--texture-cache"));
@@ -174,6 +175,16 @@ int main(int argc,char **argv){
         uint32_t initial=words[0];
         const unsigned oracle=verify?1u:0u;
         CHECK(rg64_get_stats(r,&after)&&after.readbacks==before.readbacks+1+oracle);
+        if(adaptive){
+            const int nearby[3][2]={{241,71},{242,78},{243,72}};
+            before=after;
+            CHECK(oot_gpu_live_depth_many(Z,nearby,3,words)&&words[0]==initial&&words[1]==initial&&words[2]==initial);
+            CHECK(rg64_get_stats(r,&after)&&after.readbacks==before.readbacks+1);
+            const int hit[1][2]={{245,73}};
+            before=after;
+            CHECK(oot_gpu_live_depth_many(Z,hit,1,words)&&words[0]==initial);
+            CHECK(rg64_get_stats(r,&after)&&after.readbacks==before.readbacks);
+        }
         if(region){
             /* Same stamp, new point in the same tile. No new readback. */
             const int nearby[2][2]={{241,71},{242,78}};
@@ -209,7 +220,7 @@ int main(int argc,char **argv){
         CHECK(oot_gpu_live_depth_many(Z,probe,3,words)&&words[0]==(gx_zcomp(65536u)<<2));
         CHECK(rg64_get_stats(r,&before)&&before.readbacks==after.readbacks+1+oracle);
         CHECK(oot_gpu_depth_cache_hits()>=3);
-        if(region||verify){
+        if(region||verify||adaptive){
             /* Import nonuniform depth with distinct rows inside one tile.
              * The region path must preserve top-down point coordinates. */
             CHECK(oot_gpu_live_invalidate(Z,320*240*2));

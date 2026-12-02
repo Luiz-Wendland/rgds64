@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "oot_gpu_hooks.h"
+#include "rgds_tex_index.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,10 +45,12 @@ typedef struct {
  * belong to a task; storage slots have no persistent address identity. */
 typedef struct {
     Tex tex[MAX_TEX];
-    uint64_t age;
+    RgdsTexIndex index;
+    uint64_t age,lookups,steps,misses;
     uint32_t color[MAX_IMAGES],depth[MAX_IMAGES],scratch,bg_scratch;
     BgTex bg[MAX_BG];
 } AdapterResources;
+_Static_assert((int)MAX_TEX==(int)RGDS_TEX_SLOTS,"texture index capacity");
 static AdapterResources resources,fi_resources;
 /* Share only content-keyed textures across isolated read-only poses. */
 static AdapterResources *fi_texture_owner;
@@ -76,6 +79,9 @@ typedef struct {
     uint64_t depth_cache_hits,depth_far_hits,resident_copies,live_epoch;
     uint64_t depth_duplicate_hits,depth_tile_hits,depth_probe_calls,depth_probe_samples;
     int depth_tile_cache,depth_region_cache,depth_verify,fog_trace,texture_reuse,texture_mask_enabled;
+    unsigned depth_region_min;
+    uint64_t depth_region_sparse;
+    int texture_index;
     uint64_t depth_region_reads,depth_region_hits,depth_region_samples,depth_verify_calls,depth_probe_ns;
     unsigned depth_region_next;
     struct {uint32_t address;unsigned tx,ty;uint64_t generation;uint16_t words[256];} depth_regions[16];
@@ -105,9 +111,12 @@ typedef struct {
     uint64_t texture_hits,texture_evictions,texture_resolves;
     double resolve_ms;
     ModeCount modes[STATE_LIMIT];
-    uint8_t pixels[W*H*4];
 } AdapterState;
 static AdapterState a,fi_saved;
+/* Temporary transfer storage is not renderer state. Keep separate buffers
+ * so no 300 KiB scratch copy occurs on either side of every FI replay. */
+static uint8_t canonical_pixels[W*H*4],fi_pixels[W*H*4];
+static uint8_t *pixel_scratch(void){return a.fi_pass?fi_pixels:canonical_pixels;}
 static uint32_t fi_color_pending,fi_depth_pending;
 static int fi_lazy;
 static const char *fi_last_reason;
@@ -208,8 +217,8 @@ static int load_color(Img *im){
     if(im->initialized)return 1;
     const uint8_t *src=(const uint8_t *)im->addr;
     for(int y=0;y<H;++y)for(int x=0;x<W;++x)
-        rgba16(be16(src+2*(y*W+x)),a.pixels+4*((H-1-y)*W+x));
-    if(!rg64_color_upload(a.r,im->id,a.pixels,sizeof a.pixels))return fail("initial color upload");
+        rgba16(be16(src+2*(y*W+x)),pixel_scratch()+4*((H-1-y)*W+x));
+    if(!rg64_color_upload(a.r,im->id,pixel_scratch(),sizeof canonical_pixels))return fail("initial color upload");
     im->initialized=1;im->dirty=0;im->generation=++a.generation;return 1;
 }
 static Img *image_ex(uintptr_t addr,int depth,int initialize){
@@ -418,14 +427,25 @@ static uint32_t texture(const GxTex *t){
     if(!t||!t->px)return 0;
     if(t->w<=0||t->h<=0||t->w>4096||t->h>4096){fail("texture dimensions");return 0;}
     AdapterResources *cache=texture_resources();
-    Tex *slot=&cache->tex[0];
-    for(unsigned i=0;i<MAX_TEX;++i){
+    Tex *slot=&cache->tex[0],*hit=NULL;
+    unsigned steps=0;
+    cache->lookups++;
+    if(a.texture_index){
+        int found=rgds_tex_find(&cache->index,t->key,(unsigned)t->w,(unsigned)t->h,&steps);
+        if(found>=0)hit=&cache->tex[found];
+    }else for(unsigned i=0;i<MAX_TEX;i++){
+        Tex *e=&cache->tex[i];steps++;
+        if(e->id&&e->key==t->key&&e->w==t->w&&e->h==t->h){hit=e;break;}
+    }
+    cache->steps+=steps;
+    if(hit){
+        if(a.profile)a.texture_hits++;
+        if(a.fi_read_only)fi_metrics.texture_hits++;
+        hit->age=++cache->age;return hit->id;
+    }
+    cache->misses++;
+    for(unsigned i=0;i<MAX_TEX;i++){
         Tex *e=&cache->tex[i];
-        if(e->id&&e->key==t->key&&e->w==t->w&&e->h==t->h){
-            if(a.profile)a.texture_hits++;
-            if(a.fi_read_only)fi_metrics.texture_hits++;
-            e->age=++cache->age;return e->id;
-        }
         if(!e->id||(slot->id&&e->age<slot->age))slot=e;
     }
     if(a.fi_read_only)fi_metrics.texture_misses++;
@@ -452,7 +472,9 @@ static uint32_t texture(const GxTex *t){
     }
     if(a.fi_read_only)fi_metrics.texture_upload_bytes+=(uint64_t)t->w*t->h*4u;
     a.texture_upload_bytes+=(uint64_t)t->w*t->h*4u;
-    *slot=(Tex){t->key,++cache->age,t->w,t->h,id};a.uploads++;
+    *slot=(Tex){t->key,++cache->age,t->w,t->h,id};
+    rgds_tex_set(&cache->index,(unsigned)(slot-cache->tex),t->key,(unsigned)t->w,(unsigned)t->h);
+    a.uploads++;
     return id;
 }
 static void tile(rg64_tile *out,const GxTile *t,const GxTex *tex,int filter){
@@ -1083,12 +1105,12 @@ static int export_color(Img *c){
      * the existing target/depth/scissor without two target transitions.
      * The required synchronous CPU export itself is NOT eliminated. */
     if(a.export_direct){
-        if(!rg64_read_color_rgba(a.r,c->id,a.pixels,sizeof a.pixels))return fail("direct bridge RGBA16 readback");
+        if(!rg64_read_color_rgba(a.r,c->id,pixel_scratch(),sizeof canonical_pixels))return fail("direct bridge RGBA16 readback");
         a.color_export_direct++;
-    }else if(!bind(c->id,0)||!rg64_read_rgba(a.r,a.pixels,sizeof a.pixels))return fail("bridge RGBA16 readback");
+    }else if(!bind(c->id,0)||!rg64_read_rgba(a.r,pixel_scratch(),sizeof canonical_pixels))return fail("bridge RGBA16 readback");
     uint8_t *dst=(uint8_t*)c->addr;
     for(int y=0;y<H;y++)for(int x=0;x<W;x++){
-        const uint8_t *p=a.pixels+4*((H-1-y)*W+x);
+        const uint8_t *p=pixel_scratch()+4*((H-1-y)*W+x);
         uint16_t v=(uint16_t)(((p[0]>>3)<<11)|((p[1]>>3)<<6)|((p[2]>>3)<<1)|(p[3]>=128));
         dst[2*(y*W+x)]=(uint8_t)(v>>8);dst[2*(y*W+x)+1]=(uint8_t)v;
     }
@@ -1170,7 +1192,7 @@ int oot_gpu_reading_range(const void *p,size_t bytes){
 void oot_gpu_reading(const void *p){(void)oot_gpu_reading_range(p,1);}
 int oot_gpu_start(rg64 *r){
     if(!r||(a.r&&a.r!=r))return 0;
-    memset(&a,0,sizeof a);a.r=r;a.sc[0]=-1;a.probe_x=-1;a.bound_w=W;a.bound_h=H;
+    memset(&a,0,sizeof a);memset(canonical_pixels,0,sizeof canonical_pixels);a.r=r;a.sc[0]=-1;a.probe_x=-1;a.bound_w=W;a.bound_h=H;
     const char *selectors=getenv("RG64_OOT_BLEND_SELECTORS");
     a.selector_blender=selectors&&!strcmp(selectors,"1");
     const char *memory=getenv("RG64_OOT_MEMORY_BLEND");
@@ -1185,6 +1207,8 @@ int oot_gpu_start(rg64 *r){
         fprintf(stderr,"[oot-memory-blend] requires RG64_OOT_BLEND_SELECTORS=1\n");
     if(a.color_quantize&&!a.selector_blender)
         fprintf(stderr,"[oot-color-quantize] requires RG64_OOT_BLEND_SELECTORS=1 for supported draws\n");
+    const char *idx=getenv("RG64_OOT_TEXTURE_INDEX");
+    a.texture_index=!idx||strcmp(idx,"0");
     const char *mask=getenv("RG64_OOT_TEXTURE_MASK");
     a.texture_mask_enabled=mask&&!strcmp(mask,"1");
     return 1;
@@ -1206,6 +1230,9 @@ int oot_gpu_live_start(rg64 *r){
     a.depth_tile_cache=tiles&&!strcmp(tiles,"1");
     const char *regions=getenv("RG64_OOT_DEPTH_REGION_CACHE");
     a.depth_region_cache=a.depth_tile_cache&&regions&&!strcmp(regions,"1");
+    const char *minimum=getenv("RG64_OOT_DEPTH_REGION_MIN");
+    char *end=NULL;long threshold=minimum?strtol(minimum,&end,10):3;
+    a.depth_region_min=threshold>=1&&threshold<=256&&(!minimum||(end&&!*end))?(unsigned)threshold:3;
     const char *verify=getenv("RG64_OOT_DEPTH_VERIFY");
     a.depth_verify=verify&&!strcmp(verify,"1");
     const char *reuse=getenv("RG64_OOT_TEXTURE_REUSE");
@@ -1311,11 +1338,11 @@ static int preview_command(uint32_t tag,uint32_t word){
             a.depth[i].addr-addr<PW*PH*2u:addr-a.depth[i].addr<W*H*2u)
             return fail("preview export aliases main depth");
         uint32_t old_c=a.bound_c,old_d=a.bound_d;int old_sc[4];memcpy(old_sc,a.sc,sizeof old_sc);
-        if(!bind(a.preview.color,0)||!rg64_read_rgba(a.r,a.pixels,sizeof a.pixels))
+        if(!bind(a.preview.color,0)||!rg64_read_rgba(a.r,pixel_scratch(),sizeof canonical_pixels))
             return fail("preview texture readback");
         uint8_t *dst=(uint8_t*)(uintptr_t)addr;
         for(int y=0;y<PH;y++)for(int x=0;x<PW;x++){
-            const uint8_t *p=a.pixels+4*((PH-1-y)*PW+x);
+            const uint8_t *p=pixel_scratch()+4*((PH-1-y)*PW+x);
             uint16_t v=(uint16_t)(((p[0]>>3)<<11)|((p[1]>>3)<<6)|((p[2]>>3)<<1)|(p[3]>=128));
             dst[2*(y*PW+x)]=(uint8_t)(v>>8);dst[2*(y*PW+x)+1]=(uint8_t)v;
         }
@@ -1474,7 +1501,7 @@ int oot_gpu_live_depth_many(uint32_t address,const int xy[][2],unsigned count,ui
             /* Use a rectangular fetch only when every miss is in one tile:
              * one synchronization, exactly as the original point batch.
              * Mixed tiles keep the original sparse batched probe. */
-            int region=a.depth_region_cache;
+            int region=a.depth_region_cache&&n>=a.depth_region_min;
             unsigned tx=(unsigned)miss[0][0]/16,ty=(unsigned)miss[0][1]/16;
             for(unsigned k=1;k<n;k++)if((unsigned)miss[k][0]/16!=tx||
                 (unsigned)miss[k][1]/16!=ty||generation[k]!=generation[0])region=0;
@@ -1492,8 +1519,10 @@ int oot_gpu_live_depth_many(uint32_t address,const int xy[][2],unsigned count,ui
                 for(unsigned k=0;k<n;k++)
                     values[k]=tile[(15-miss[k][1]%16)*16+miss[k][0]%16];
                 a.depth_region_reads++;a.depth_region_samples+=256;
-            }else if(!rg64_read_depth18_many(a.r,a.depth[i].id,(const int (*)[2])miss,n,values))
-                return fail("live depth batch");
+            }else{
+                if(a.depth_region_cache)a.depth_region_sparse++;
+                if(!rg64_read_depth18_many(a.r,a.depth[i].id,(const int (*)[2])miss,n,values))return fail("live depth batch");
+            }
             double elapsed=oot_gpu_now_ms()-started;
             if(elapsed>=0)a.depth_probe_ns+=(uint64_t)(elapsed*1000000.0);
             a.depth_probe_calls++;a.depth_probe_samples+=n;
@@ -1587,7 +1616,7 @@ int oot_gpu_release_frame(int keep_resources){
 }
 const uint8_t *oot_gpu_frame(size_t *size,uint32_t *target){
     if(a.failed||!a.output_addr||!size||!target)return NULL;
-    *size=sizeof a.pixels;*target=a.output_addr;return a.pixels;
+    *size=sizeof canonical_pixels;*target=a.output_addr;return pixel_scratch();
 }
 int oot_gpu_write_ppm(const char *path){
     if(a.failed||!a.output_addr||!path)return fail("no completed image");
@@ -1595,7 +1624,7 @@ int oot_gpu_write_ppm(const char *path){
     if(!f)return fail("open PPM");
     if(fprintf(f,"P6\n%d %d\n255\n",W,H)<0){fclose(f);return fail("write PPM header");}
     for(int y=H-1;y>=0;--y)for(int x=0;x<W;++x)
-        if(fwrite(a.pixels+4*(y*W+x),1,3,f)!=3){fclose(f);return fail("write PPM");}
+        if(fwrite(pixel_scratch()+4*(y*W+x),1,3,f)!=3){fclose(f);return fail("write PPM");}
     if(fclose(f)!=0)return fail("close PPM");
     return 1;
 }
@@ -1617,10 +1646,10 @@ int oot_gpu_export_colors(uint32_t *addresses,unsigned capacity,uint32_t *count,
     for(unsigned i=0;i<a.nc;i++){
         Img *c=&a.color[i];
         if(!valid_range(c->addr,W*H*2u)||!bind(c->id,0)||
-           !rg64_read_rgba(a.r,a.pixels,sizeof a.pixels))return fail("bridge RGBA16 readback");
+           !rg64_read_rgba(a.r,pixel_scratch(),sizeof canonical_pixels))return fail("bridge RGBA16 readback");
         uint8_t *dst=(uint8_t*)c->addr;
         for(int y=0;y<H;y++)for(int x=0;x<W;x++){
-            const uint8_t *p=a.pixels+4*((H-1-y)*W+x);
+            const uint8_t *p=pixel_scratch()+4*((H-1-y)*W+x);
             uint16_t v=(uint16_t)(((p[0]>>3)<<11)|((p[1]>>3)<<6)|((p[2]>>3)<<1)|(p[3]>=128));
             dst[2*(y*W+x)]=(uint8_t)(v>>8);dst[2*(y*W+x)+1]=(uint8_t)v;
         }
@@ -1638,7 +1667,7 @@ int oot_gpu_finish(const char *path,oot_gpu_timing *timing){
         if(!rg64_wait_idle(a.r))return fail("GPU wait");
         timing->wait_ms=oot_gpu_now_ms()-t;t=oot_gpu_now_ms();
     }
-    if(!rg64_read_rgba(a.r,a.pixels,sizeof a.pixels))return fail("output read");
+    if(!rg64_read_rgba(a.r,pixel_scratch(),sizeof canonical_pixels))return fail("output read");
     if(timing){timing->readback_ms=oot_gpu_now_ms()-t;t=oot_gpu_now_ms();}
     a.output_addr=address;
     if(a.profile){
@@ -1830,6 +1859,10 @@ void oot_gpu_stop(void){
         (unsigned long long)a.depth_tile_hits,(unsigned long long)a.depth_far_hits,
         (unsigned long long)a.depth_duplicate_hits,(unsigned long long)a.depth_probe_calls,
         (unsigned long long)a.depth_probe_samples);
+    if(a.live)fprintf(stderr,"[oot-texture-index] indexed=%d lookups=%llu steps=%llu misses=%llu separate_fi_lookups=%llu separate_fi_steps=%llu separate_fi_misses=%llu\n",a.texture_index,
+        (unsigned long long)resources.lookups,(unsigned long long)resources.steps,(unsigned long long)resources.misses,
+        (unsigned long long)fi_resources.lookups,(unsigned long long)fi_resources.steps,(unsigned long long)fi_resources.misses);
+    if(a.live)fprintf(stderr,"[oot-depth-policy] region_min=%u sparse_calls=%llu\n",a.depth_region_min,(unsigned long long)a.depth_region_sparse);
     if(a.live)fprintf(stderr,"[oot-depth-cost] region_cache=%d region_reads=%llu region_hits=%llu region_samples=%llu verify_calls=%llu probe_wall_ms=%.3f\n",
         a.depth_region_cache,(unsigned long long)a.depth_region_reads,(unsigned long long)a.depth_region_hits,
         (unsigned long long)a.depth_region_samples,(unsigned long long)a.depth_verify_calls,a.depth_probe_ns/1e6);
