@@ -68,11 +68,12 @@ struct rg64 {
     rg64_stats stats;
     rg64_profile profile;
     int profiling, failed;
-    int shader_metrics, receiver_dz;
+    int shader_metrics, receiver_dz, decal_direct;
     uint64_t vertex_compiles, fragment_compiles, program_links;
     uint64_t compile_failures, link_failures, vertex_ns, fragment_ns, link_ns;
     uint64_t material_evictions, depth_blits, depth_readbacks, depth_samples;
     uint64_t depth_blit_ns, depth_readback_ns, receiver_dz_blits, receiver_dz_blit_ns;
+    uint64_t direct_decal_batches, direct_decal_attach_ns, decal_snapshot_bytes;
 };
 static int flush_pending(rg64 *r, int reason);
 static int tile_equal(const rg64_tile *a,const rg64_tile *b);
@@ -284,6 +285,10 @@ static rg64 *allocate_renderer(int w,int h,char *out,size_t n){
     r->shader_metrics=metrics&&strcmp(metrics,"1")==0;
     const char *receiver=getenv("RG64_RECEIVER_DZ");
     r->receiver_dz=receiver&&strcmp(receiver,"1")==0;
+    const char *direct=getenv("RG64_DECAL_DIRECT");
+    r->decal_direct=direct&&strcmp(direct,"1")==0;
+    if(r->receiver_dz||r->decal_direct)
+        fprintf(stderr,"[rg64-decal-config] receiver_dz=%d direct=%d\n",r->receiver_dz,r->decal_direct);
     r->display=EGL_NO_DISPLAY;r->surface=EGL_NO_SURFACE;r->context=EGL_NO_CONTEXT;
     r->width=r->surface_width=w;r->height=r->surface_height=h;
     r->depth_enabled=r->depth_write=r->depth_func=r->blend_enabled=r->basic_affine=-1;
@@ -422,7 +427,7 @@ void rg64_destroy(rg64 *r) {
     }
     free_images(r->colors,0,0);free_images(r->depths,1,0);free_images(r->textures,0,0);
     if(r->shader_metrics){
-        fprintf(stderr,"[rg64-renderer-metrics] vertex_compiles=%llu fragment_compiles=%llu program_links=%llu compile_failures=%llu link_failures=%llu vertex_ns=%llu fragment_ns=%llu link_ns=%llu cache_hits=%llu cache_misses=%llu evictions=%llu depth_blits=%llu depth_readbacks=%llu depth_samples=%llu depth_blit_ns=%llu depth_readback_ns=%llu receiver_dz_blits=%llu receiver_dz_blit_ns=%llu\n",
+        fprintf(stderr,"[rg64-renderer-metrics] vertex_compiles=%llu fragment_compiles=%llu program_links=%llu compile_failures=%llu link_failures=%llu vertex_ns=%llu fragment_ns=%llu link_ns=%llu cache_hits=%llu cache_misses=%llu evictions=%llu depth_blits=%llu depth_readbacks=%llu depth_samples=%llu depth_blit_ns=%llu depth_readback_ns=%llu receiver_dz_blits=%llu receiver_dz_blit_ns=%llu direct_decal_batches=%llu direct_decal_attach_ns=%llu decal_snapshot_bytes=%llu\n",
             (unsigned long long)r->vertex_compiles,(unsigned long long)r->fragment_compiles,
             (unsigned long long)r->program_links,(unsigned long long)r->compile_failures,
             (unsigned long long)r->link_failures,(unsigned long long)r->vertex_ns,
@@ -431,7 +436,9 @@ void rg64_destroy(rg64 *r) {
             (unsigned long long)r->material_evictions,(unsigned long long)r->depth_blits,
             (unsigned long long)r->depth_readbacks,(unsigned long long)r->depth_samples,
             (unsigned long long)r->depth_blit_ns,(unsigned long long)r->depth_readback_ns,
-            (unsigned long long)r->receiver_dz_blits,(unsigned long long)r->receiver_dz_blit_ns);
+            (unsigned long long)r->receiver_dz_blits,(unsigned long long)r->receiver_dz_blit_ns,
+            (unsigned long long)r->direct_decal_batches,(unsigned long long)r->direct_decal_attach_ns,
+            (unsigned long long)r->decal_snapshot_bytes);
     }
     free(r);
 }
@@ -985,6 +992,12 @@ static int valid_draw(const rg64 *r,const rg64_state *s,const rg64_material *m,c
 static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count,int resident_decal){
     if(!valid_draw(r,s,m,v,count))return 0;
     size_t bytes=count*sizeof *v;
+    int direct=r->decal_direct&&resident_decal;
+    /* The direct path is strictly read-only, with a real sampled depth
+     * texture and a color FBO. Never sample an attached depth image. */
+    if(direct&&(!r->sampled_depth||!r->active_depth||!r->active_color||
+                s->depth_test||s->depth_write))return 0;
+    uint32_t source=direct?r->active_depth:r->decal_scratch;
     Image *receiver=r->receiver_dz&&s->depth_write&&r->active_depth?
         find_image(r->depths,r->active_depth):NULL;
     GLuint dz=receiver?receiver->receiver_dz:0;
@@ -1018,9 +1031,9 @@ static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
         p->last=*m;p->last_affine=affine;p->uniforms_valid=1;
         if(p->textures&1)sample_texture(r,0,s->texture?s->texture:r->black);
         if(p->textures&2)sample_texture(r,1,m->texture1?m->texture1:r->black);
-        if(resident_decal)sample_texture(r,2,r->decal_scratch);
+        if(resident_decal)sample_texture(r,2,source);
         if(resident_decal==RG64_DEPTH_RECEIVER_DECAL){
-            Image *scratch=find_image(r->depths,r->decal_scratch);
+            Image *scratch=find_image(r->depths,source);
             if(!scratch||!scratch->receiver_dz)return 0;
             sample_texture(r,3,scratch->receiver_dz);
         }
@@ -1047,7 +1060,7 @@ static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
     apply_draw_state(r,s);
     /* A second output is enabled only on real depth-writing draws. The
      * same fragment/depth tests therefore govern both Z and its DZ code.
-     * RGBA8 metadata has alpha=1, so ordinary SRC_ALPHA blending replaces
+     * R8 metadata output has alpha=1, so ordinary SRC_ALPHA blending replaces
      * its value even when the visible color is translucent. */
     const GLenum buffers[2]={GL_COLOR_ATTACHMENT0,GL_COLOR_ATTACHMENT1};
     if(dz){
@@ -1059,7 +1072,33 @@ static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
             return 0;
         }
     }
+    /* Draw on the same color target, viewport and scissor. Removing the
+     * depth attachment (rather than merely disabling the depth test)
+     * avoids the GLES texture/framebuffer feedback loop. Ordered commands
+     * make the preceding depth writes visible without a CPU wait. */
+    if(direct){
+        uint64_t ts=r->shader_metrics?profile_clock():0;
+        glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,0,0);
+        GLenum status=glCheckFramebufferStatus(GL_FRAMEBUFFER);
+        int valid=gl_ok("detach direct decal depth");
+        if(r->shader_metrics)r->direct_decal_attach_ns+=profile_elapsed(ts);
+        if(status!=GL_FRAMEBUFFER_COMPLETE||!valid){
+            glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,r->active_depth,0);
+            r->failed=1;return 0;
+        }
+    }
     glDrawArrays(GL_TRIANGLES,(GLint)(r->stream_used/sizeof *v),(GLsizei)count);
+    if(direct){
+        uint64_t ts=r->shader_metrics?profile_clock():0;
+        glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,r->active_depth,0);
+        GLenum status=glCheckFramebufferStatus(GL_FRAMEBUFFER);
+        int valid=gl_ok("restore direct decal depth");
+        if(r->shader_metrics){
+            r->direct_decal_attach_ns+=profile_elapsed(ts);
+            r->direct_decal_batches++;
+        }
+        if(status!=GL_FRAMEBUFFER_COMPLETE||!valid){r->failed=1;return 0;}
+    }
     if(dz){
         glDrawBuffers(1,buffers);
         glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT1,GL_TEXTURE_2D,0,0);
@@ -1141,7 +1180,7 @@ int rg64_submit_resident_decal(rg64 *r,const rg64_state *s,const rg64_material *
     /* A queued depth-writing batch may not have invalidated the snapshot
        yet. Flush it before testing the cached source; preserve decal runs. */
     if(r->batch_count&&r->batch_state.depth_write&&!rg64_flush(r))return 0;
-    if(r->decal_source!=r->active_depth){
+    if(!r->decal_direct&&r->decal_source!=r->active_depth){
         Image *scratch=find_image(r->depths,r->decal_scratch);
         if(scratch&&(scratch->width!=r->width||scratch->height!=r->height)){
             if(!rg64_depth_delete(r,r->decal_scratch))return 0;
@@ -1151,6 +1190,7 @@ int rg64_submit_resident_decal(rg64 *r,const rg64_state *s,const rg64_material *
         if(!r->decal_scratch||!rg64_copy_depth(r,r->decal_scratch,r->active_depth))return 0;
         r->decal_source=r->active_depth;
         r->decal_depth_blits++;
+        if(r->shader_metrics)r->decal_snapshot_bytes+=(uint64_t)r->width*r->height*(r->receiver_dz?4u:3u);
     }
     rg64_state candidate=*s;candidate.depth_test=0;
     return submit(r,&candidate,m,v,count,r->receiver_dz?RG64_DEPTH_RECEIVER_DECAL:RG64_DEPTH_RESIDENT);

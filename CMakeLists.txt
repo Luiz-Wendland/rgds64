@@ -94,6 +94,11 @@ add_test(NAME receiver-dz-legacy COMMAND rgds64-targets --legacy-dz)
 set_tests_properties(receiver-dz-legacy PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1;RG64_RECEIVER_DZ=0")
 add_test(NAME receiver-dz-candidate COMMAND rgds64-targets --receiver-dz)
 set_tests_properties(receiver-dz-candidate PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1;RG64_RECEIVER_DZ=1")
+add_test(NAME decal-direct-rgba COMMAND "${CMAKE_COMMAND}"
+    "-DTEST=$<TARGET_FILE:rgds64-targets>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/decal-direct.cmake")
+set_tests_properties(decal-direct-rgba PROPERTIES TIMEOUT 60)
+
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     add_executable(rgds64-shader-reuse tests/shader-reuse.c)

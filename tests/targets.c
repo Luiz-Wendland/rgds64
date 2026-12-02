@@ -3,7 +3,12 @@
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+static FILE *dump;
+static int direct_mode(void){const char *v=getenv("RG64_DECAL_DIRECT");return v&&!strcmp(v,"1");}
+static uint64_t expected_blits(unsigned n){return direct_mode()?0:n;}
 
 #define CHECK(x) do {if(!(x)){fprintf(stderr,"failed at %d: %s\n",__LINE__,#x);goto done;}}while(0)
 static void triangle(rg64_vertex v[3],float z,const uint8_t color[4]){
@@ -16,6 +21,7 @@ static void triangle(rg64_vertex v[3],float z,const uint8_t color[4]){
 static int pixel(rg64 *r,int width,int height,int x,int y,const uint8_t want[4]){
     uint8_t p[8*8*4];
     if(width*height>64||!rg64_read_rgba(r,p,sizeof p))return 0;
+    if(dump&&fwrite(p,4,(size_t)width*height,dump)!=(size_t)width*height)return 0;
     const uint8_t *got=p+(y*width+x)*4;
     if(memcmp(got,want,4)){
         fprintf(stderr,"pixel %d,%d got %u,%u,%u,%u expected %u,%u,%u,%u\n",
@@ -126,33 +132,33 @@ static int resident_decal_lifetime(void){
     /* Cleared Z is not a receiver. */
     triangle(v,0.f,red);
     CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
-    CHECK(pixel(r,4,4,1,1,blue)&&rg64_decal_depth_blits(r)==1);
+    CHECK(pixel(r,4,4,1,1,blue)&&rg64_decal_depth_blits(r)==expected_blits(1));
     /* New queued receiver invalidates the snapshot before the next decal,
        even across no target bind or explicit caller flush. */
     triangle(v,.25f,blue);CHECK(rg64_submit(r,&receiver,v,3));
     triangle(v,.25f,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
-    CHECK(pixel(r,4,4,1,1,red)&&rg64_decal_depth_blits(r)==2);
+    CHECK(pixel(r,4,4,1,1,red)&&rg64_decal_depth_blits(r)==expected_blits(2));
     triangle(v,-.25f,blue);CHECK(rg64_submit(r,&receiver,v,3));
     triangle(v,.25f,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
     CHECK(pixel(r,4,4,1,1,blue));
     triangle(v,-.25f,green);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
-    CHECK(pixel(r,4,4,1,1,green)&&rg64_decal_depth_blits(r)==3);
+    CHECK(pixel(r,4,4,1,1,green)&&rg64_decal_depth_blits(r)==expected_blits(3));
     /* A depth-only clear must invalidate even though color is untouched. */
     CHECK(rg64_clear(r,RG64_CLEAR_DEPTH,NULL,1.f));
     triangle(v,-.25f,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
-    CHECK(pixel(r,4,4,1,1,green)&&rg64_decal_depth_blits(r)==4);
+    CHECK(pixel(r,4,4,1,1,green)&&rg64_decal_depth_blits(r)==expected_blits(4));
     /* CPU-owned depth upload and a GPU copy must also refresh the snapshot. */
     uint32_t at_half[16];for(unsigned i=0;i<16;i++)at_half[i]=0x80000000u;
     CHECK(rg64_depth_upload(r,z,at_half,16));
     triangle(v,0.f,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
-    CHECK(pixel(r,4,4,1,1,red)&&rg64_decal_depth_blits(r)==5);
+    CHECK(pixel(r,4,4,1,1,red)&&rg64_decal_depth_blits(r)==expected_blits(5));
     uint32_t other_z=rg64_depth_create(r,4,4);
     for(unsigned i=0;i<16;i++)at_half[i]=0x40000000u;
     CHECK(other_z&&rg64_depth_upload(r,other_z,at_half,16)&&rg64_copy_depth(r,z,other_z));
     triangle(v,0.f,blue);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
-    CHECK(pixel(r,4,4,1,1,red)&&rg64_decal_depth_blits(r)==6);
+    CHECK(pixel(r,4,4,1,1,red)&&rg64_decal_depth_blits(r)==expected_blits(6));
     triangle(v,-.5f,green);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
-    CHECK(pixel(r,4,4,1,1,green)&&rg64_decal_depth_blits(r)==6);
+    CHECK(pixel(r,4,4,1,1,green)&&rg64_decal_depth_blits(r)==expected_blits(6));
     rc=0;
 done:
     rg64_destroy(r);
@@ -228,8 +234,12 @@ done:
     rg64_destroy(r);return rc==0;
 }
 int main(int argc,char **argv){
-    if(argc==2&&!strcmp(argv[1],"--receiver-dz"))return receiver_dz_semantics(1)?0:1;
-    if(argc==2&&!strcmp(argv[1],"--legacy-dz"))return receiver_dz_semantics(0)?0:1;
+    if(argc>=2&&(!strcmp(argv[1],"--receiver-dz")||!strcmp(argv[1],"--legacy-dz"))){
+        if(argc==3){dump=fopen(argv[2],"wb");if(!dump)return 1;}
+        int ok=resident_decal_lifetime()&&receiver_dz_semantics(!strcmp(argv[1],"--receiver-dz"));
+        if(dump&&fclose(dump))ok=0;
+        return ok?0:1;
+    }
     char err[1024];
     rg64 *r=rg64_create(4,4,err,sizeof err);
     if(!r){fprintf(stderr,"%s\n",err);return 1;}
