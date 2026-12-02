@@ -20,7 +20,8 @@
     "0011-rgds-classic-pad.patch",
     "0012-share-bananaos-input-and-panels.patch",
     "0013-use-single-sdl-controller-owner.patch",
-    "0014-claim-native-play-session.patch"
+    "0014-claim-native-play-session.patch",
+    "0015-describe-sm64-overlay-options.patch"
   ],
   "build": {
     "kind": "make-bananaos",

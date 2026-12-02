@@ -10,18 +10,20 @@ static void panel_rect(void *ctx, int x, int y, int w, int h, unsigned rgb)
     glClear(GL_COLOR_BUFFER_BIT);
 }
 
-enum rgds_compose_result rgds_gles_compose_panels(GLuint source,
+enum rgds_compose_result rgds_gles_compose_scaled(GLuint source,
     int sw, int sh, int w, int h, bool stacked, bool ui_on_top,
-    RgdsPanelDraw draw, void *user, const char *top_hint)
+    RgdsPanelDraw draw, void *user, const char *top_hint, bool smooth, bool integer)
 {
     if (sw <= 0 || sh <= 0 || w <= 0 || h <= 0)
         return RGDS_COMPOSE_SKIPPED;
     if (stacked && (w != 1024 || h != 1536))
         return RGDS_COMPOSE_BAD_STACK;
     const int panel_h = stacked ? h / 2 : h;
-    const int viewport_w = (int64_t)w * sh > (int64_t)panel_h * sw ?
+    const int mx = w / sw, my = panel_h / sh;
+    const int multiple = integer ? (mx < my ? mx : my) : 0;
+    const int viewport_w = multiple > 0 ? sw * multiple : (int64_t)w * sh > (int64_t)panel_h * sw ?
         (int)((int64_t)panel_h * sw / sh) : w;
-    const int viewport_h = (int)((int64_t)viewport_w * sh / sw);
+    const int viewport_h = multiple > 0 ? sh * multiple : (int)((int64_t)viewport_w * sh / sw);
     if (viewport_w <= 0 || viewport_h <= 0)
         return RGDS_COMPOSE_SKIPPED;
     const int x = (w - viewport_w) / 2;
@@ -41,7 +43,7 @@ enum rgds_compose_result rgds_gles_compose_panels(GLuint source,
     glClear(GL_COLOR_BUFFER_BIT);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, source);
     glBlitFramebuffer(0, 0, sw, sh, x, y,
-        x + viewport_w, y + viewport_h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        x + viewport_w, y + viewport_h, GL_COLOR_BUFFER_BIT, smooth ? GL_LINEAR : GL_NEAREST);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (draw) {
         glEnable(GL_SCISSOR_TEST);
@@ -58,4 +60,13 @@ enum rgds_compose_result rgds_gles_compose_panels(GLuint source,
     else
         glDisable(GL_SCISSOR_TEST);
     return RGDS_COMPOSE_OK;
+}
+
+
+enum rgds_compose_result rgds_gles_compose_panels(GLuint source,
+    int sw, int sh, int w, int h, bool stacked, bool ui_on_top,
+    RgdsPanelDraw draw, void *user, const char *top_hint)
+{
+    return rgds_gles_compose_scaled(source, sw, sh, w, h, stacked, ui_on_top,
+                                    draw, user, top_hint, false, false);
 }

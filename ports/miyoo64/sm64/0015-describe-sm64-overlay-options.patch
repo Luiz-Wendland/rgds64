@@ -1,0 +1,101 @@
+--- a/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
+@@ -95,23 +95,45 @@
+     if (banana_menu.page == RGDS_CLOSED) {
+         rgds_menu_hud(fill, ctx, width, panel_h, hud_label);
+     } else if (banana_menu.page == RGDS_CONTROLS) {
+-        const char *rows[] = {"LEFT STICK   MOVE", "DPAD   CLASSIC CAMERA",
+-            "A   JUMP   B   ATTACK", "L   CROUCH   R   CAMERA MODE",
+-            "START   GAME PAUSE", "F + START   PORT MENU"};
+-        rgds_menu_draw(fill, ctx, width, panel_h, "CONTROLS", rows,
+-            sizeof rows / sizeof *rows, -1, "B / ESC   BACK");
++        const char *rows[] = {"STICK  MOVE MARIO", "D-PAD  CAMERA (C)", "A  JUMP  B  ATTACK",
++            "L  CROUCH  R  CAMERA", "START  GAME PAUSE", "F+START  PORT MENU"};
++        rgds_menu_draw_details(fill, ctx, width, panel_h, "CLASSIC CONTROLS", rows,
++            sizeof rows / sizeof *rows, -1, "B: BACK",
++            "THE STICK DOES NOT SEND C BUTTONS.",
++            "USE THE D-PAD WHILE MOVING MARIO.");
++    } else if (banana_menu.page == RGDS_VIDEO) {
++        const char *rows[] = {banana_menu.smooth_scale ? "FILTER: SMOOTH" : "FILTER: SHARP",
++            banana_menu.integer_scale ? "SCALE: INTEGER" : "SCALE: FIT 4:3"};
++        const bool scale = banana_menu.selected == 1;
++        rgds_menu_draw_details(fill, ctx, width, panel_h, "MARIO / VIDEO", rows,
++            2, banana_menu.selected, "A: CHANGE  B: BACK",
++            scale ? "INTEGER KEEPS EACH PIXEL THE SAME SIZE." :
++                    "SHARP KEEPS PIXELS CRISP. SMOOTH BLENDS.",
++            "INTERNAL RESOLUTION STAYS AT 320X240.");
+     } else if (banana_menu.page == RGDS_CONFIRM_EXIT) {
+         const char *rows[] = {"KEEP PLAYING", "RETURN TO PORTS"};
+-        rgds_menu_draw(fill, ctx, width, panel_h, "EXIT SUPER MARIO 64?",
+-            rows, 2, banana_menu.selected, "A / START   CONFIRM");
++        rgds_menu_draw_details(fill, ctx, width, panel_h, "EXIT SUPER MARIO 64?", rows,
++            2, banana_menu.selected, "A: OK  B: BACK", "RETURNS TO BANANAOS PORTS.",
++            "SAVE PROGRESS IN-GAME FIRST.");
+     } else {
+-        char fps[40];
+-        snprintf(fps, sizeof fps, "%u FPS (%s)", banana_menu.fps,
+-                 banana_menu.fps == 60 ? "INTERPOLATED" : "ORIGINAL RATE");
+-        const char *rows[] = {"RESUME", fps, banana_menu.hud ? "PERFORMANCE HUD   ON" :
+-            "PERFORMANCE HUD   OFF", "CONTROLS", "EXIT"};
+-        rgds_menu_draw(fill, ctx, width, panel_h, "SUPER MARIO 64",
+-            rows, RGDS_ROWS, banana_menu.selected, "DPAD   MOVE   A   SELECT   B   BACK");
++        char fps[32];
++        snprintf(fps, sizeof fps, "DISPLAY RATE  %u FPS", banana_menu.fps);
++        const char *rows[] = {"RESUME", fps, banana_menu.hud ? "PERF HUD  ON" :
++            "PERF HUD  OFF", "CLASSIC CONTROLS", "VIDEO OPTIONS", "EXIT"};
++        const char *const hints[RGDS_ROWS + 1] = {
++            [RGDS_RESUME] = "RETURN TO THE GAME.",
++            [RGDS_FPS] = "30 ORIGINAL / 60 INTERPOLATED",
++            [RGDS_HUD] = "SHOW SWAP RATE AND WORST FRAME TIME.",
++            [RGDS_HELP] = "SEE CAMERA, MOVEMENT AND BUTTONS.",
++            [RGDS_QUIT] = "FILTER AND SCALE THE 4:3 GAME IMAGE.",
++            [RGDS_QUIT + 1] = "LEAVE THE GAME AND RETURN TO PORTS."
++        };
++        const unsigned sel = banana_menu.selected;
++        rgds_menu_draw_details(fill, ctx, width, panel_h, "SUPER MARIO 64", rows,
++            RGDS_ROWS + 1, sel, "A: OK  B: BACK", sel < RGDS_ROWS + 1 ? hints[sel] : NULL,
++            sel == RGDS_FPS ? "GAME: 30 HZ. LEFT/RIGHT TO CHANGE." :
++            sel == RGDS_HUD ? "SWAPS ARE NOT A COUNT OF UNIQUE FRAMES." :
++            "F+START TO CLOSE THIS MENU.");
+     }
+
+ }
+@@ -165,10 +187,11 @@
+     int w = 0, h = 0;
+     SDL_GL_GetDrawableSize(wnd, &w, &h);
+     const bool menu_open = banana_menu.page != RGDS_CLOSED;
+-    const enum rgds_compose_result composed = rgds_gles_compose_panels(
++    const enum rgds_compose_result composed = rgds_gles_compose_scaled(
+         banana_fbo, SM64_W, SM64_H, w, h, banana_stack, menu_on_top,
+         menu_open || banana_menu.hud ? banana_draw_menu : NULL, NULL,
+-        menu_open ? "PORT MENU   F + START TO CLOSE" : NULL);
++        menu_open ? "PORT MENU   F + START TO CLOSE" : NULL,
++        banana_menu.smooth_scale, banana_menu.integer_scale);
+     if (composed == RGDS_COMPOSE_BAD_STACK)
+         banana_fail("unexpected RG DS Plus stacked drawable (expected 1024x1536)");
+     if (composed == RGDS_COMPOSE_SKIPPED)
+@@ -388,6 +411,7 @@
+ #else
+     rgds_menu_init(&banana_menu, "rgds-menu.cfg", 30, 60, override);
+ #endif
++    rgds_menu_enable_video(&banana_menu);
+     const char *panel = SDL_getenv("RGDS_MENU_PANEL");
+     menu_on_top = panel && !strcmp(panel, "top");
+     rgds_sdl_menu_input_init(&menu_input, SDL_getenv("RGDS_MENU_F_BUTTON"));
+@@ -461,12 +485,14 @@
+ #ifdef RGDS_BANANAOS
+         enum rgds_menu_page page = banana_menu.page;
+         unsigned selected = banana_menu.selected, fps = banana_menu.fps;
+-        bool hud = banana_menu.hud;
++        bool hud = banana_menu.hud, smooth = banana_menu.smooth_scale;
++        bool integer = banana_menu.integer_scale;
+         gfx_sdl_poll_events();
+         banana_poll_pad();
+         if (banana_menu.page != RGDS_CLOSED) {
+             if (page != banana_menu.page || selected != banana_menu.selected ||
+-                fps != banana_menu.fps || hud != banana_menu.hud)
++                fps != banana_menu.fps || hud != banana_menu.hud ||
++                smooth != banana_menu.smooth_scale || integer != banana_menu.integer_scale)
+                 banana_present(0, 0, false);
+             SDL_Delay(12);
+             continue;

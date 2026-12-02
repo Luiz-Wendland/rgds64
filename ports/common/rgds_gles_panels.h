@@ -20,6 +20,11 @@ enum rgds_compose_result rgds_gles_compose_panels(GLuint source,
     int source_w, int source_h, int drawable_w, int drawable_h,
     bool stacked, bool ui_on_top, RgdsPanelDraw draw, void *user,
     const char *top_hint);
+/* Optional final-display scaling only; never changes the game FBO size. */
+enum rgds_compose_result rgds_gles_compose_scaled(GLuint source,
+    int source_w, int source_h, int drawable_w, int drawable_h,
+    bool stacked, bool ui_on_top, RgdsPanelDraw draw, void *user,
+    const char *top_hint, bool smooth, bool integer);
 #ifdef __cplusplus
 }
 #endif

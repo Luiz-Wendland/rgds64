@@ -52,6 +52,24 @@ void rgds_menu_init(RgdsMenu *m,const char *path,unsigned normal_fps,
         memset(m,0,sizeof *m);
 }
 
+void rgds_menu_enable_video(RgdsMenu *m)
+{
+    m->video_options = true;
+    FILE *f = m->settings_path ? fopen(m->settings_path, "r") : NULL;
+    if (!f) return;
+    char line[64], extra;
+    unsigned smooth, integer;
+    /* Keep the original FPS/HUD record readable by older ports. */
+    if (fgets(line, sizeof line, f) && strchr(line, '\n') &&
+        fgets(line, sizeof line, f) &&
+        sscanf(line, "RGDSV1 %1u %1u %c", &smooth, &integer, &extra) == 2 &&
+        smooth <= 1 && integer <= 1) {
+        m->smooth_scale = smooth != 0;
+        m->integer_scale = integer != 0;
+    }
+    fclose(f);
+}
+
 bool rgds_menu_store(const RgdsMenu *m)
 {
     const char *path = m->settings_path;
@@ -70,8 +88,11 @@ bool rgds_menu_store(const RgdsMenu *m)
         unlink(tmp);
         return false;
     }
-    bool ok = fprintf(f, "RGDSM1 %u %u\n", m->preferred_fps, (unsigned)m->hud) > 0 &&
-              fflush(f) == 0 && fsync(fd) == 0;
+    bool ok = fprintf(f, "RGDSM1 %u %u\n", m->preferred_fps, (unsigned)m->hud) > 0;
+    if (ok && m->video_options)
+        ok = fprintf(f, "RGDSV1 %u %u\n", (unsigned)m->smooth_scale,
+                     (unsigned)m->integer_scale) > 0;
+    ok = ok && fflush(f) == 0 && fsync(fd) == 0;
     if (fclose(f) != 0)
         ok = false;
     if (ok)
@@ -117,14 +138,15 @@ unsigned rgds_menu_input(RgdsMenu *m, unsigned source, uint16_t held)
         if (m->page == RGDS_MAIN)
             close_menu(m);
         else {
-            m->selected = m->page == RGDS_CONTROLS ? RGDS_HELP : RGDS_QUIT;
+            m->selected = m->page == RGDS_CONTROLS ? RGDS_HELP :
+                (m->page == RGDS_VIDEO ? RGDS_QUIT : RGDS_QUIT + m->video_options);
             m->page = RGDS_MAIN;
         }
         return 0;
     }
     if (m->page == RGDS_CONTROLS)
         return 0;
-    unsigned rows = m->page == RGDS_CONFIRM_EXIT ? 2 : RGDS_ROWS;
+    unsigned rows = m->page == RGDS_MAIN ? RGDS_ROWS + m->video_options : 2;
     if (down & RGDS_UP)
         m->selected = (m->selected + rows - 1) % rows;
     if (down & RGDS_DOWN)
@@ -136,13 +158,27 @@ unsigned rgds_menu_input(RgdsMenu *m, unsigned source, uint16_t held)
             if (m->selected)
                 return RGDS_EXIT;
             m->page = RGDS_MAIN;
-            m->selected = RGDS_QUIT;
+            m->selected = RGDS_QUIT + m->video_options;
         }
         return 0;
     }
     bool select = down & (RGDS_OK|RGDS_START);
     bool adjust = select || (down & (RGDS_LEFT|RGDS_RIGHT));
-    switch (m->selected) {
+    if (m->page == RGDS_VIDEO) {
+        if (!adjust) return 0;
+        if (m->selected == 0) m->smooth_scale = !m->smooth_scale;
+        else m->integer_scale = !m->integer_scale;
+        return RGDS_CHANGED;
+    }
+    if (m->video_options && m->selected == RGDS_QUIT) {
+        if (select) {
+            m->page = RGDS_VIDEO;
+            m->selected = 0;
+        }
+        return 0;
+    }
+    const unsigned item = m->selected == RGDS_QUIT + 1 ? RGDS_QUIT : m->selected;
+    switch (item) {
     case RGDS_RESUME: if (select) close_menu(m); break;
     case RGDS_FPS:
         if(adjust&&m->fps_count>1){

@@ -126,9 +126,10 @@ static void label(const struct Panel *p, int x, int y, int width, int scale,
     }
 }
 
-void rgds_menu_draw(RgdsMenuRect rect, void *ctx, int width, int height,
-                    const char *title, const char *const *rows, int row_count,
-                    int selected, const char *footer)
+void rgds_menu_draw_details(RgdsMenuRect rect, void *ctx, int width, int height,
+                            const char *title, const char *const *rows,
+                            int row_count, int selected, const char *footer,
+                            const char *detail, const char *note)
 {
     if (!rect || width < 56 || height < 50)
         return;
@@ -136,13 +137,17 @@ void rgds_menu_draw(RgdsMenuRect rect, void *ctx, int width, int height,
     const struct Panel p = {rect, ctx, width, height};
     const int s = scale_for(width, height), pitch = 12 * s, pad = 5 * s;
     const int header = 17 * s, foot = footer && *footer ? 13 * s : 4 * s;
+    const int small = max_i(1, s / 2);
+    /* Very short fallback surfaces keep room for navigation. */
+    const int extra = (detail || note) && height >= header + foot + 3 * pitch + 20 * small
+        ? 20 * small : 0;
     const int count = rows && row_count > 0 ? row_count : 0;
-    const int visible = min_i(count, max_i(0, (height - 4 * s - header - foot) / pitch));
+    const int visible = min_i(count, max_i(0, (height - 4 * s - header - foot - extra) / pitch));
     const int chosen = count > 0 && selected >= 0 && selected < count ? selected : -1;
     const int first = visible > 0 && chosen >= 0
         ? min_i(max_i(0, chosen - visible / 2), count - visible) : 0;
     const int w = width - width / 8;
-    const int h = header + visible * pitch + foot;
+    const int h = header + visible * pitch + foot + extra;
     const int x = (width - w) / 2, y = (height - h) / 2;
 
     box(&p, x + 2 * s, y + 2 * s, w, h, SHADOW);
@@ -169,7 +174,23 @@ void rgds_menu_draw(RgdsMenuRect rect, void *ctx, int width, int height,
         box(&p, tx, ty, s, track, OUTLINE);
         box(&p, tx, ty + offset, s, thumb, ACCENT);
     }
+    if (extra) {
+        const int dy = y + header + visible * pitch;
+        box(&p, x + pad, dy, w - 2 * pad, extra, SHADOW);
+        label(&p, x + pad + 2 * small, dy + 2 * small, w - 2 * pad - 4 * small,
+              small, detail, INK);
+        label(&p, x + pad + 2 * small, dy + 11 * small, w - 2 * pad - 4 * small,
+              small, note, MUTED);
+    }
     label(&p, x + pad, y + h - 10 * s, w - 2 * pad, s, footer, MUTED);
+}
+
+void rgds_menu_draw(RgdsMenuRect rect, void *ctx, int width, int height,
+                    const char *title, const char *const *rows, int row_count,
+                    int selected, const char *footer)
+{
+    rgds_menu_draw_details(rect, ctx, width, height, title, rows, row_count,
+                           selected, footer, NULL, NULL);
 }
 
 void rgds_menu_hud(RgdsMenuRect rect, void *ctx, int width, int height,

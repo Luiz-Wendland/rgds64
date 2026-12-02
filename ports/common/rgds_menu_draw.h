@@ -15,6 +15,13 @@ void rgds_menu_draw(RgdsMenuRect rect, void *ctx, int width, int height,
                     const char *title, const char *const *rows, int row_count,
                     int selected, const char *footer);
 
+/* Optional title-specific context. The detail area has two fixed lines, so
+ * changing selection does not shift the menu. NULL strings leave blank lines. */
+void rgds_menu_draw_details(RgdsMenuRect rect, void *ctx, int width, int height,
+                            const char *title, const char *const *rows,
+                            int row_count, int selected, const char *footer,
+                            const char *detail, const char *note);
+
 /* Draw a label at the upper-left of the panel; NULL/empty labels draw nothing. */
 void rgds_menu_hud(RgdsMenuRect rect, void *ctx, int width, int height,
                    const char *label);

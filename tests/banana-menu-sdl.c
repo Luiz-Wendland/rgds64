@@ -17,7 +17,7 @@ extern struct GfxWindowManagerAPI gfx_sdl;
 extern int rgds_sm64_fps(void);
 extern struct ControllerAPI controller_sdl;
 extern void __real_SDL_GL_SwapWindow(SDL_Window *window);
-static SDL_atomic_t phase, ticks, timer_checks, menu_visible, hud_visible;
+static SDL_atomic_t phase, ticks, timer_checks, menu_visible, hud_visible, integer_border;
 static bool keyboard_start, expect_top, virtual_test;
 static SDL_Joystick *joystick;
 static int virtual_device = -1;
@@ -112,11 +112,14 @@ static void reset_keys(void) { keyboard_start = false; }
 void __wrap_SDL_GL_SwapWindow(SDL_Window *window)
 {
     /* Bottom center is inside the menu card; top center is the game FBO. */
-    unsigned char bottom[4], top[4], hud[4];
+    unsigned char bottom[4], top[4], hud[4], border[4];
     glReadPixels(512, 384, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, bottom);
     glReadPixels(512, 1152, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, top);
     glReadPixels(24, expect_top ? 1515 : 747, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, hud);
+    glReadPixels(2, 1152, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, border);
     assert(glGetError() == GL_NO_ERROR);
+    if (top[1] == 255 && !border[0] && !border[1] && !border[2])
+        SDL_AtomicSet(&integer_border, 1);
     bool upper_game = top[1] == 255 && top[0] == 0;
     bool lower_black = !(bottom[0] || bottom[1] || bottom[2]);
     if (expect_top ? !upper_game : !lower_black) {
@@ -176,6 +179,15 @@ static Uint32 drive(Uint32 interval, void *unused)
         tap(SDL_SCANCODE_SPACE); /* Controls */
         break;
     case 5:
+        assert(n == frozen);
+        tap(SDL_SCANCODE_BACKSPACE);
+        tap(SDL_SCANCODE_DOWN);
+        tap(SDL_SCANCODE_SPACE); /* Video */
+        tap(SDL_SCANCODE_SPACE); /* Smooth filter */
+        tap(SDL_SCANCODE_DOWN);
+        tap(SDL_SCANCODE_SPACE); /* Integer scale */
+        break;
+    case 6:
         assert(n == frozen);
         tap(SDL_SCANCODE_BACKSPACE);
         key(SDL_SCANCODE_F, true);
@@ -360,8 +372,11 @@ static void check_at_exit(void)
     assert(SDL_AtomicGet(&phase) == (virtual_test ? PAD_DONE : 2));
     assert(SDL_AtomicGet(&hud_visible) && SDL_AtomicGet(&menu_visible));
     FILE *f = fopen("rgds-menu.cfg", "r");
-    unsigned fps, hud;
-    assert(f && fscanf(f, "RGDSM1 %u %u", &fps, &hud) == 2 && fps == 30 && hud == 1);
+    unsigned fps, hud, smooth, integer;
+    assert(f && fscanf(f, "RGDSM1 %u %u RGDSV1 %u %u", &fps, &hud, &smooth, &integer) == 4);
+    assert(fps == 30 && hud == 1);
+    assert(smooth == !virtual_test && integer == !virtual_test);
+    if (!virtual_test) assert(SDL_AtomicGet(&integer_border));
     assert(!fclose(f));
     if (virtual_test) {
         assert(SDL_AtomicGet(&audio_pauses) == 1 && SDL_AtomicGet(&audio_resumes) == 1);

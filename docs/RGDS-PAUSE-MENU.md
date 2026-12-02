@@ -203,3 +203,31 @@ no other failures**, and a linked but unexecuted SDL/GLES/PCM platform probe.
 
 [banana-one-panel]: https://github.com/JorreFog/BananaLinux/blob/v0.5.3.6/system/rootfs/usr/libexec/banana/one-panel
 [zelda-launcher]: https://github.com/Luiz-Wendland/zelda3-rgds/blob/2400d086412e062d6963b5cace9bd14265c5c6bd/packaging/bananaos/Zelda3.sh
+
+### Title-specific descriptions
+
+The SM64 adapter adds a two-line context area below the selected row, a classic
+controls page, and a reminder to use the game's normal save before exiting.
+The display-rate row distinguishes 30 FPS original presentation from 60 FPS
+interpolation; either keeps the 30 Hz game update. The performance HUD describes
+swaps and the worst swap interval, not unique frames. The shared draw helper
+has no knowledge of Mario, Zelda, camera policy, save formats, or simulation
+rate. Existing users of the compact menu do not need to opt in. This change
+does not add save-state or fast-forward support.
+
+The SM64 Video page offers sharp/smooth output and fit-4:3/integer scaling.
+These apply immediately at the final GLES blit; they do not alter texture
+sampling inside the game, the 320x240 render target, or the simulation.
+Integer mode falls back to aspect fit if the target panel is smaller than
+one source frame. Previous settings files are accepted; the optional RGDSV1 line preserves
+backward compatibility with the original FPS/HUD record. Save states, full remapping and Mario-specific gameplay assists
+are separate capabilities, not inactive menu entries.
+
+UI reference: [OoT Miyoo Mini's options menu][oot-miyoo-options] for grouping
+and per-option descriptions; [sm64ex][sm64ex-options] and [OMM][omm-options]
+for comparison of presentation, control and scaling options. These references
+do not imply that their code, camera behavior, or gameplay changes were ported.
+
+[oot-miyoo-options]: https://github.com/cacuracaptors/oot-miyoomini#in-game-options-menu-menustart
+[sm64ex-options]: https://github.com/sm64pc/sm64ex
+[omm-options]: https://github.com/PeachyPeachSM64/sm64ex-omm/blob/master/options.md

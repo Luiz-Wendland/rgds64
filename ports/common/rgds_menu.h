@@ -8,14 +8,14 @@ enum rgds_menu_button {
     RGDS_LEFT=1u<<4, RGDS_RIGHT=1u<<5, RGDS_OK=1u<<6, RGDS_BACK=1u<<7,
     RGDS_MENU=1u<<8
 };
-enum rgds_menu_page { RGDS_CLOSED, RGDS_MAIN, RGDS_CONTROLS, RGDS_CONFIRM_EXIT };
+enum rgds_menu_page { RGDS_CLOSED, RGDS_MAIN, RGDS_CONTROLS, RGDS_CONFIRM_EXIT, RGDS_VIDEO };
 enum rgds_menu_effect { RGDS_CHANGED=1, RGDS_EXIT=2 };
 enum rgds_menu_row { RGDS_RESUME, RGDS_FPS, RGDS_HUD, RGDS_HELP, RGDS_QUIT, RGDS_ROWS };
 enum { RGDS_MENU_SOURCES=2 };
 typedef struct {
     unsigned fps, preferred_fps, normal_fps, smooth_fps;
     unsigned fps_count, fps_modes[3];
-    bool hud;
+    bool hud, video_options, smooth_scale, integer_scale;
     enum rgds_menu_page page;
     unsigned selected;
     uint16_t held[RGDS_MENU_SOURCES], release[RGDS_MENU_SOURCES];
@@ -28,6 +28,8 @@ void rgds_menu_init(RgdsMenu *m, const char *path, unsigned normal_fps,
  * Invalid mode lists are rejected without modifying m. */
 bool rgds_menu_init_modes(RgdsMenu *m,const char *path,const unsigned *modes,
                          unsigned count,unsigned default_fps,unsigned override_fps);
+/* Opt in only when the port applies both compositor options. */
+void rgds_menu_enable_video(RgdsMenu *m);
 bool rgds_menu_store(const RgdsMenu *m);
 /* Feed complete snapshots for each source, including on loss of focus/disconnect.
  * An F+START chord is recognized within one source only. */

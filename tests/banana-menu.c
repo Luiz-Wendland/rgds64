@@ -100,6 +100,28 @@ int main(void)
     assert(!rgds_menu_init_modes(&m,path,invalid,3,20,0)&&m.fps==60);
     assert(!rgds_menu_init_modes(&m,path,zelda,4,20,0)&&m.fps==60);
     assert(!rgds_menu_init_modes(&m,path,zelda,3,40,0)&&m.fps==60);
+    rgds_menu_init(&m, path, 30, 60, 0);
+    rgds_menu_enable_video(&m);
+    tap(&m, 1, RGDS_MENU, 0);
+    tap(&m, 1, RGDS_UP, 0); /* Exit stays one press up */
+    assert(m.selected == RGDS_QUIT + 1);
+    tap(&m, 1, RGDS_UP, 0);
+    tap(&m, 1, RGDS_OK, 0);
+    assert(m.page == RGDS_VIDEO);
+    tap(&m, 1, RGDS_OK, RGDS_CHANGED);
+    tap(&m, 1, RGDS_DOWN, 0);
+    tap(&m, 1, RGDS_RIGHT, RGDS_CHANGED);
+    assert(m.smooth_scale && m.integer_scale);
+    tap(&m, 1, RGDS_BACK, 0);
+    assert(m.page == RGDS_MAIN && m.selected == RGDS_QUIT);
+    m.preferred_fps = 30;
+    assert(rgds_menu_store(&m));
+    rgds_menu_init(&m, path, 30, 60, 60);
+    rgds_menu_enable_video(&m);
+    assert(m.fps == 60 && m.preferred_fps == 30 && m.smooth_scale && m.integer_scale);
+    rgds_menu_init(&m, path, 30, 60, 0);
+    rgds_menu_enable_video(&m);
+    assert(m.fps == 30 && m.smooth_scale && m.integer_scale);
     assert(!unlink(path) && !rmdir(dir));
 
     const char *rows[] = {"Resume","30 FPS","HUD","Controls","Exit", NULL, "Test"};
@@ -114,6 +136,20 @@ int main(void)
                 assert(img.fills && img.focus == (picked >= 0));
             rgds_menu_hud(box, &img, img.w, img.h, "SWAPS/S 60.0 | MAX 16.7 MS");
         }
+    }
+    for (unsigned n = 0; n < sizeof sizes / sizeof *sizes; ++n) {
+        struct image old = {sizes[n][0], sizes[n][1], 0, 0}, detailed = old, next = old;
+        rgds_menu_draw(box, &old, old.w, old.h, "SUPER MARIO 64",
+                       rows, 5, 1, "A: OK  B: BACK");
+        rgds_menu_draw_details(box, &detailed, detailed.w, detailed.h, "SUPER MARIO 64",
+                               rows, 5, 1, "A: OK  B: BACK",
+                               "30 ORIGINAL / 60 INTERPOLATED", "GAME: 30 HZ");
+        rgds_menu_draw_details(box, &next, next.w, next.h, "SUPER MARIO 64",
+                               rows, 5, 3, "A: OK  B: BACK",
+                               "D-PAD: CLASSIC CAMERA", "STICK: MOVE MARIO");
+        assert(detailed.focus == old.focus && next.focus == old.focus);
+        if (n < 2) assert(detailed.fills == old.fills);
+        else assert(detailed.fills > old.fills);
     }
     puts("menu chord, settings, exit confirmation and panel layout passed");
     return 0;
