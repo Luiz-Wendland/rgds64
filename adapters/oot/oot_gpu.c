@@ -59,6 +59,8 @@ typedef struct {
     uint64_t opaque_blend_draws;
     int selector_blender,color_quantize,export_direct,memory_blend,export_metrics;
     uint64_t memory_blend_draws;
+    int rdp_raster;
+    uint64_t rdp_triangles,rdp_fallback;
     uint64_t quantized_draws,dithered_draws;
     uint64_t selector_supported,selector_unsupported;
     uint64_t depth_imports,depth_import_skipped;
@@ -690,7 +692,13 @@ void oot_gpu_tri(const GxVtx *p,const GxVtx *q,const GxVtx *r){
         float sy=a.legacy_raster?x->sy:floorf(x->sy*4.f+0.5f)*0.25f;
         v[i]=vertex(sx,sy,z,w,x->s,x->t,col);
     }
-    if(a.experiment==OOT_DIAG_DECAL_TOLERANCE&&s.depth_test&&!s.depth_write&&
+    /* Separate hardware-semantics experiment, not a change to Normal/Next.
+     * Stochastic modes and non-RGBA16 targets retain the normal path. */
+    int use_rdp=a.rdp_raster&&a.live&&!a.preview.phase&&!a.legacy_raster&&
+        gx.cimg.siz==2&&gx.cimg.fmt==0&&((gx.omH>>6)&3u)!=2&&
+        ((gx.omH>>4)&3u)!=2&&(gx.omL&3u)<2;
+    if(a.rdp_raster&&!use_rdp)a.rdp_fallback++;
+    if(!use_rdp&&a.experiment==OOT_DIAG_DECAL_TOLERANCE&&s.depth_test&&!s.depth_write&&
        (gx.omL&GX_RM_ZMODE_MASK)==GX_RM_ZMODE_DEC){
         float bias=decal_tolerance(p,q,r);
         if(bias>0.f){
@@ -710,9 +718,15 @@ void oot_gpu_tri(const GxVtx *p,const GxVtx *q,const GxVtx *r){
         zmin=fminf(p->sz,fminf(q->sz,r->sz));zmax=fmaxf(p->sz,fmaxf(q->sz,r->sz));
         if(!probe_begin(&probe,x0,y0,x1,y1))return;
     }
-    const int resident_decal=a.experiment==OOT_DIAG_DECAL_RESIDENT&&s.depth_test&&!s.depth_write&&
+    const int resident_decal=!use_rdp&&a.experiment==OOT_DIAG_DECAL_RESIDENT&&s.depth_test&&!s.depth_write&&
                              (gx.omL&GX_RM_ZMODE_MASK)==GX_RM_ZMODE_DEC;
-    if(!(resident_decal?rg64_submit_resident_decal(a.r,&s,&m,v,3):
+    if(use_rdp){
+        memcpy(m.fog_color,gx.fogc,4);
+        if(!rg64_draw_rdp_triangle(a.r,&s,&m,v,gx.omH,gx.omL,gx.blendc)){
+            fail("projected RDP triangle");return;
+        }
+        a.rdp_triangles++;
+    }else if(!(resident_decal?rg64_submit_resident_decal(a.r,&s,&m,v,3):
                          rg64_submit_material(a.r,&s,&m,v,3))){
         fail(resident_decal?"resident decal submission":"triangle submission");return;
     }
@@ -1058,6 +1072,10 @@ int oot_gpu_replay_depth(uint32_t address,int keep){
 int oot_gpu_live_start(rg64 *r){
     if(!r||a.r||!rg64_enable_sampled_depth(r)||!oot_gpu_start(r))return 0;
     a.live=1;const char *trace=getenv("RG64_ZC_TRACE");a.trace=trace&&strcmp(trace,"0");
+    const char *rdp=getenv("RG64_OOT_RDP_RASTER"),*coverage=getenv("RG64_RDP_COVERAGE");
+    a.rdp_raster=rdp&&!strcmp(rdp,"1")&&coverage&&!strcmp(coverage,"1");
+    if(rdp&&!strcmp(rdp,"1")&&!a.rdp_raster)
+        fprintf(stderr,"[oot-rdp-raster] requires RG64_RDP_COVERAGE=1 before renderer creation\n");
     const char *tiles=getenv("RG64_OOT_DEPTH_TILE_CACHE");
     a.depth_tile_cache=tiles&&!strcmp(tiles,"1");
     const char *reuse=getenv("RG64_OOT_TEXTURE_REUSE");
@@ -1512,6 +1530,8 @@ int oot_gpu_live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr){
     return ok?1:0;
 }
 void oot_gpu_stop(void){
+    if(a.rdp_raster)fprintf(stderr,"[oot-rdp-raster] triangles=%llu fallback=%llu (projected diagnostic)\n",
+        (unsigned long long)a.rdp_triangles,(unsigned long long)a.rdp_fallback);
     if(a.memory_blend)fprintf(stderr,"[oot-memory-blend] draws=%llu (diagnostic per-primitive copy)\n",
         (unsigned long long)a.memory_blend_draws);
     if(a.color_quantize||a.memory_blend)fprintf(stderr,"[oot-color-quantize] quantized=%llu dithered=%llu\n",

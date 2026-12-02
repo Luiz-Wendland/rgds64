@@ -649,7 +649,7 @@ int rg64_clear(rg64 *r,unsigned mask,const float rgba[4],float depth){
         Image *d=find_image(r->depths,r->active_depth);
         ok=d&&clear_receiver_dz(r,d->receiver_dz,0);
     }
-    if(ok&&(mask&RG64_CLEAR_COLOR)&&r->active_color){
+    if(ok&&r->coverage_enabled&&(mask&RG64_CLEAR_COLOR)&&r->active_color){
         Image *c=find_image(r->colors,r->active_color);
         if(c&&c->coverage)ok=clear_receiver_dz(r,c->coverage,0);
     }
@@ -946,6 +946,7 @@ static int ensure_coverage(rg64 *r,Image *im){
 }
 int rg64_copy_color(rg64 *r,uint32_t dst,uint32_t src){
     if(!copy_color_rect(r,dst,src,NULL))return 0;
+    if(!r->coverage_enabled)return 1;
     Image *d=find_image(r->colors,dst),*s=find_image(r->colors,src);
     if(!s->coverage){
         if(d->coverage&&!clear_receiver_dz(r,d->coverage,1)){r->failed=1;return 0;}
@@ -1110,6 +1111,7 @@ static int attach_aux(rg64 *r,GLuint dz,GLuint cv){
     if(!ok||!valid){detach_aux(dz,cv);return 0;}return 1;
 }
 static GLuint active_coverage(rg64 *r){
+    if(!r->coverage_enabled)return 0;
     Image *c=r->active_color?find_image(r->colors,r->active_color):NULL;
     return c?c->coverage:0;
 }
