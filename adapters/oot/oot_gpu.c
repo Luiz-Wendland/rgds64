@@ -45,7 +45,7 @@ static struct {
     unsigned nc,nd;
     uint32_t bound_c,bound_d;
     int bound_w,bound_h;
-    unsigned trace_binds;int trace,legacy_raster;
+    unsigned trace_binds;int trace,legacy_raster,legacy_blender;
     struct {uint32_t color_addr,depth_addr,color,depth,scratch;int phase,color_clear,depth_clear,valid;uint64_t draws,exports;} preview;
     int sc[4],failed,live,approx_blend,approx_depth,approx_fog,approx_alpha;
     uint64_t triangles,rectangles,uploads,bg_draws,bg_uploads,bg_hits,bg_resident,generation;
@@ -359,12 +359,12 @@ static int material(rg64_state *s,rg64_material *m,int kind,int copy){
     m->combine_w0=gx.combW0;m->combine_w1=gx.combW1;m->cycles=cyc==GX_CYC_2?2:1;
     memcpy(m->primitive,gx.prim,4);memcpy(m->environment,gx.env,4);
     m->lod_fraction=GX_LODF_SEM_LOD;m->primitive_lod_fraction=gx.primLodFrac;
-    m->alpha_compare=(gx.omL&3)==3?3:(gx.omL&3)==1;m->alpha_threshold=gx.blendc[3];
+    m->alpha_compare=!a.legacy_blender&&(gx.omL&3)==3?3:(gx.omL&3)==1;m->alpha_threshold=gx.blendc[3];
     m->coverage_times_alpha=!!(gx.omL&GX_RM_CVG_X_ALPHA);
     /* The pinned donor's two-cycle blender consumes the final combiner
      * output. Only recognize the exact common fog + input selector pair.
      * Other framebuffer-dependent blender modes remain approximations. */
-    if(!copy&&cyc==GX_CYC_2&&((gx.omL>>30)&3u)==3u&&
+    if(!a.legacy_blender&&!copy&&cyc==GX_CYC_2&&((gx.omL>>30)&3u)==3u&&
        ((gx.omL>>26)&3u)==2u&&((gx.omL>>22)&3u)==0u&&
        ((gx.omL>>18)&3u)==0u&&((gx.omL>>28)&3u)==0u&&
        (!s->blend||(((gx.omL>>24)&3u)==0u&&((gx.omL>>20)&3u)==1u&&((gx.omL>>16)&3u)==0u))){
@@ -769,6 +769,8 @@ int oot_gpu_live_start(rg64 *r){
     a.live=1;const char *trace=getenv("RG64_ZC_TRACE");a.trace=trace&&strcmp(trace,"0");
     const char *legacy=getenv("RG64_ZC_LEGACY_RASTER");
     a.legacy_raster=legacy&&!strcmp(legacy,"1");
+    const char *blend=getenv("RG64_ZC_LEGACY_BLEND");a.legacy_blender=blend&&!strcmp(blend,"1");
+    fprintf(stderr,"[zc-blend] donor_fog_and_dither=%d\n",!a.legacy_blender);
     const char *decal=getenv("RG64_ZC_DECAL_TOLERANCE");
     if(decal&&!strcmp(decal,"1"))a.experiment=OOT_DIAG_DECAL_TOLERANCE;
     fprintf(stderr,"[zc-raster] affine_shade=%d quarter_pixel=%d decal_experiment=%d\n",

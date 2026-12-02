@@ -119,7 +119,24 @@ static void gpu_discover(ZcOverlay *h){
 /* Some Panfrost kernels export per-client drm-engine-* nanoseconds in
    fdinfo instead of devfreq load. Deduplicate GEM clients; show the busiest
    individual engine, not a misleading sum or whole-GPU utilization. */
+static int cmp_id(const void *a,const void *b){
+    uint64_t x=*(const uint64_t*)a,y=*(const uint64_t*)b;
+    return x<y?-1:x>y;
+}
+static int engine_ns(const char *line,const char *key,uint64_t *value){
+    size_t n=strlen(key);
+    if(strncmp(line,key,n))return 0;
+    const char *p=line+n;while(isspace((unsigned char)*p))p++;
+    if(!isdigit((unsigned char)*p))return 0;
+    char *end;unsigned long long x=strtoull(p,&end,10);
+    while(isspace((unsigned char)*end))end++;
+    if(strncmp(end,"ns",2))return 0;
+    end+=2;while(isspace((unsigned char)*end))end++;
+    if(*end)return 0;
+    *value=(uint64_t)x;return 1;
+}
 static double gpu_engines(ZcOverlay *h,uint64_t now){
+    for(unsigned i=0;i<4;i++)h->engine_pct[i]=-1;
     DIR *d=opendir("/proc/self/fdinfo");if(!d)return -1;
     struct dirent *e;uint64_t sums[4]={0},seen[64];unsigned nseen=0,valid=0;
     while((e=readdir(d))){
@@ -132,10 +149,10 @@ static double gpu_engines(ZcOverlay *h,uint64_t now){
             unsigned long long x;
             if(sscanf(b,"drm-driver: %63s",driver)==1)continue;
             if(sscanf(b,"drm-client-id: %llu",&x)==1){id=x;hasid=1;continue;}
-            if(sscanf(b,"drm-engine-fragment: %llu ns",&x)==1){ns[0]=x;bits|=1;}
-            else if(sscanf(b,"drm-engine-vertex-tiler: %llu ns",&x)==1){ns[1]=x;bits|=2;}
-            else if(sscanf(b,"drm-engine-compute: %llu ns",&x)==1){ns[2]=x;bits|=4;}
-            else if(sscanf(b,"drm-engine-vertex: %llu ns",&x)==1){ns[3]=x;bits|=8;}
+            if(engine_ns(b,"drm-engine-fragment:",&ns[0]))bits|=1;
+            else if(engine_ns(b,"drm-engine-vertex-tiler:",&ns[1]))bits|=2;
+            else if(engine_ns(b,"drm-engine-compute:",&ns[2]))bits|=4;
+            else if(engine_ns(b,"drm-engine-vertex:",&ns[3]))bits|=8;
         }
         fclose(f);if(strcmp(driver,"panfrost")||!hasid||!bits||nseen==64)continue;
         int dup=0;for(unsigned i=0;i<nseen;i++)if(seen[i]==id)dup=1;
@@ -143,17 +160,26 @@ static double gpu_engines(ZcOverlay *h,uint64_t now){
         for(unsigned i=0;i<4;i++)if(bits&(1u<<i))sums[i]+=ns[i];
     }
     closedir(d);double busiest=-1;
-    if(h->engine_sample_ns&&now>h->engine_sample_ns&&valid==h->engine_valid){
+    qsort(seen,nseen,sizeof seen[0],cmp_id);
+    /* Zero counters on an unprofiled kernel are not evidence of idle.
+     * Do not compute deltas across client replacement or counter resets. */
+    int confirmed=h->panfrost.active;
+    for(unsigned i=0;i<4;i++)if(sums[i])confirmed=1;
+    if(confirmed&&h->engine_sample_ns&&now>h->engine_sample_ns&&valid==h->engine_valid&&
+       nseen==h->engine_clients&&!memcmp(seen,h->engine_ids,nseen*sizeof seen[0])){
         for(unsigned i=0;i<4;i++)if((valid&(1u<<i))&&sums[i]>=h->engine_ns[i]){
             double v=100.0*(sums[i]-h->engine_ns[i])/(now-h->engine_sample_ns);
-            if(v<=100.5&&v>busiest)busiest=v>100?100:v;
+            if(v<=100.5){h->engine_pct[i]=v>100?100:v;if(h->engine_pct[i]>busiest)busiest=h->engine_pct[i];}
         }
     }
-    h->engine_sample_ns=now;h->engine_valid=valid;memcpy(h->engine_ns,sums,sizeof sums);
+    h->engine_sample_ns=now;h->engine_valid=valid;h->engine_clients=nseen;
+    memcpy(h->engine_ids,seen,nseen*sizeof seen[0]);memcpy(h->engine_ns,sums,sizeof sums);
     return busiest;
 }
 static void gpu_sample(ZcOverlay *h,uint64_t now,double *load,double *mhz){
-    *load=*mhz=-1;h->gpu_source=0;if(!h->gpu_dir[0])gpu_discover(h);
+    *load=*mhz=-1;h->gpu_source=0;
+    for(unsigned i=0;i<4;i++)h->engine_pct[i]=-1;
+    if(!h->gpu_dir[0])gpu_discover(h);
     if(!h->gpu_dir[0]){*load=gpu_engines(h,now);h->gpu_source=*load>=0?2:0;return;}
     char p[640],b[128];
     snprintf(p,sizeof p,"%s/cur_freq",h->gpu_dir);long long hz=read_num(p);
@@ -264,6 +290,8 @@ int zc_overlay_draw(ZcOverlay *h,rg64 *r,const rg64_zc_control *c,const ZcHudSta
             (unsigned long long)rs.readbacks,s->queries,s->batches,(unsigned long long)s->known_far,(unsigned long long)s->cache_hits,
             (unsigned long long)copy,(unsigned long long)scan,shared,(unsigned long long)s->diagnostic_reads,
             mean(s->task),s->task->n?rg64_quantile(s->task,95):-1,mean(s->depth),mean(s->swap));
+        fprintf(stderr,"[zc-gpu] ns=%llu fragment_pct=%.2f vertex_tiler_pct=%.2f compute_pct=%.2f vertex_pct=%.2f profile_active=%d\n",
+                (unsigned long long)now,h->engine_pct[0],h->engine_pct[1],h->engine_pct[2],h->engine_pct[3],h->panfrost.active);
         h->prev_ns=now;h->last_tasks=s->tasks;h->last_presents=s->presents;
         h->last_draws=rs.draw_calls;h->last_reads=rs.readbacks;h->last_queries=s->queries;h->last_copy=copy;
         if(!rg64_color_upload(r,h->color,h->pixels,ZC_HUD_W*ZC_HUD_H*4u))return 0;

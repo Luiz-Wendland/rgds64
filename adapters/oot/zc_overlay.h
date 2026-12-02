@@ -19,7 +19,9 @@ typedef struct {
     ZcCpu cpu;
     char gpu_dir[512];
     uint64_t engine_ns[4],engine_sample_ns;
-    unsigned engine_valid;
+    unsigned engine_valid,engine_clients;
+    uint64_t engine_ids[64];
+    double engine_pct[4];
     int gpu_source;
     Rg64PanfrostProfile panfrost;
 } ZcOverlay;
