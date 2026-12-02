@@ -156,6 +156,10 @@ int rg64_texture_delete(rg64 *r, uint32_t texture);
 /* Replace an existing texture of identical dimensions. Flush queued users
  * first; useful for CPU-produced video/background images. */
 int rg64_texture_upload(rg64 *r,uint32_t texture,int width,int height,const void *rgba);
+/* Normalized UV sampler policy for ordinary textures only. Manual N64
+ * tile shaders have independent wrap/filter semantics. Additive API. */
+enum { RG64_WRAP_CLAMP=0, RG64_WRAP_REPEAT=1, RG64_WRAP_MIRROR=2 };
+int rg64_texture_sampling(rg64 *r,uint32_t texture,int linear,unsigned wrap_s,unsigned wrap_t);
 /* Exact integer point-sampled background rectangle. Coordinates are
  * top-left, origin/step are unsigned 10-fraction-bit texel units.
  * Source texture rows are top-down unless bottom_up is set (GPU color).

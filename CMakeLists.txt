@@ -2,7 +2,8 @@ cmake_minimum_required(VERSION 3.16)
 project(rgds64 VERSION 0.1.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
-add_library(rgds64 STATIC renderer/gles.c renderer/combiner.c)
+add_library(rgds64 STATIC renderer/gles.c renderer/combiner.c renderer/frame.c)
+add_library(RGDS64::renderer ALIAS rgds64)
 target_include_directories(rgds64 PUBLIC include)
 # A release-derived target environment uses the actual shipped DSOs and
 # matching upstream headers; never resolve host graphics libs in that mode.
@@ -122,13 +123,40 @@ endif()
 
 
 # Shared handheld vertex boundary; no game checkout or private assets needed.
-add_library(rgds64-miyoo64 STATIC adapters/miyoo64/vertices.c)
+add_library(rgds64-miyoo64 STATIC adapters/miyoo64/vertices.c adapters/miyoo64/gpu.c adapters/miyoo64/frame.c)
+add_library(RGDS64::miyoo64 ALIAS rgds64-miyoo64)
 target_link_libraries(rgds64-miyoo64 PUBLIC rgds64)
 target_compile_options(rgds64-miyoo64 PRIVATE -Wall -Wextra -Wpedantic -ffp-contract=off)
 add_executable(rgds64-miyoo64-test tests/miyoo64.c)
 target_link_libraries(rgds64-miyoo64-test PRIVATE rgds64-miyoo64 m)
 add_test(NAME miyoo64-vertices COMMAND rgds64-miyoo64-test)
 set_tests_properties(miyoo64-vertices PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
+# ROM-free adapter tests are first-class build targets, including BananaOS.
+add_executable(rgds64-sm64-handheld-smoke tests/sm64-handheld-gpu.c)
+target_link_libraries(rgds64-sm64-handheld-smoke PRIVATE rgds64-miyoo64 m)
+add_test(NAME miyoo64-handheld-frame COMMAND rgds64-sm64-handheld-smoke)
+add_library(rgds64-fast3d STATIC adapters/fast3d/pc.c)
+target_include_directories(rgds64-fast3d PUBLIC include)
+target_compile_options(rgds64-fast3d PRIVATE -Wall -Wextra -Wpedantic)
+add_library(rgds64-fast3d-queue STATIC adapters/fast3d/queue.c)
+target_link_libraries(rgds64-fast3d-queue PUBLIC rgds64-fast3d rgds64)
+add_library(RGDS64::fast3d ALIAS rgds64-fast3d-queue)
+add_executable(rgds64-fast3d-probe tools/fast3d-probe.c)
+target_link_libraries(rgds64-fast3d-probe PRIVATE rgds64-fast3d m)
+add_executable(rgds64-fast3d-test tests/fast3d-pc.c renderer/combiner.c)
+target_include_directories(rgds64-fast3d-test PRIVATE renderer)
+target_compile_options(rgds64-fast3d-test PRIVATE -UNDEBUG)
+target_link_libraries(rgds64-fast3d-test PRIVATE rgds64-fast3d m)
+add_test(NAME fast3d-pc-translation COMMAND rgds64-fast3d-test)
+add_executable(rgds64-fast3d-gpu-test tests/fast3d-pc-gpu.c)
+target_link_libraries(rgds64-fast3d-gpu-test PRIVATE rgds64-fast3d-queue m)
+add_test(NAME fast3d-pc-gpu COMMAND rgds64-fast3d-gpu-test)
+add_executable(rgds64-adapters-test tests/shared-adapters.c)
+target_link_libraries(rgds64-adapters-test PRIVATE rgds64-miyoo64 rgds64-fast3d-queue m)
+add_test(NAME shared-adapter-panels COMMAND rgds64-adapters-test)
+set_tests_properties(miyoo64-handheld-frame fast3d-pc-gpu shared-adapter-panels PROPERTIES
+    ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
+
 
 # Optional real Miyoo interpreter: use a local donor checkout. CI uses the
 # public upstream, never the user's private runtime or game files.

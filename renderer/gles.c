@@ -27,7 +27,8 @@ typedef struct {
 #define STREAM_VERTICES 32768u
 typedef struct Image {
     GLuint id, receiver_dz;
-    int width, height;
+    int width, height, linear;
+    unsigned wrap_s,wrap_t;
     struct Image *next;
 } Image;
 
@@ -570,6 +571,22 @@ int rg64_texture_upload(rg64 *r,uint32_t id,int w,int h,const void *rgba){
     int ok=gl_ok("texture update");
     if(ok&&r->shader_metrics){r->texture_updates++;r->texture_uploaded_bytes+=(uint64_t)w*h*4u;}
     return ok;
+}
+int rg64_texture_sampling(rg64 *r,uint32_t id,int linear,unsigned wrap_s,unsigned wrap_t){
+    Image *im=r?find_image(r->textures,id):NULL;
+    if(!im||r->failed||(linear!=0&&linear!=1)||wrap_s>RG64_WRAP_MIRROR||wrap_t>RG64_WRAP_MIRROR)return 0;
+    if(im->linear==linear&&im->wrap_s==wrap_s&&im->wrap_t==wrap_t)return 1;
+    if(!texture_barrier(r,id))return 0;
+    const GLint wrap[]={GL_CLAMP_TO_EDGE,GL_REPEAT,GL_MIRRORED_REPEAT};
+    bind_texture(r,0,id);
+    if(im->linear!=linear){
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,linear?GL_LINEAR:GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,linear?GL_LINEAR:GL_NEAREST);
+    }
+    if(im->wrap_s!=wrap_s)glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,wrap[wrap_s]);
+    if(im->wrap_t!=wrap_t)glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,wrap[wrap_t]);
+    if(!gl_ok("texture sampling")){r->failed=1;return 0;}
+    im->linear=linear;im->wrap_s=wrap_s;im->wrap_t=wrap_t;return 1;
 }
 int rg64_texture_delete(rg64 *r,uint32_t t){
     if(!r||!t||t==r->white||t==r->black||!texture_barrier(r,t))return 0;
