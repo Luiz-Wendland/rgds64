@@ -11,9 +11,10 @@ port from a ROM alone.
   and its full Fast3D shader backend, adapted from desktop GL/GLX to
   SDL2/EGL/GLES on BananaOS. It preserves the game loop and renders at
   320x240, then blits to the top panel of the known RG DS Plus 1024x1536
-  stacked drawable. SDL supplies input and audio. There is no game-loop
-  interpolation or requirement to use X11. This source route has not yet
-  produced a linked game or a device-confirmed boot.
+  stacked drawable. SDL supplies input and audio; there is no X11 requirement.
+  Here, the experimental 60 FPS mode inserts one interpolated visual frame
+  between original 30 Hz game ticks. This revised recipe has not been linked
+  or run as a full game. The 30 FPS reference branch is unchanged.
 - **RGDS64 renderer:** the separate handheld frontend adapter understands the
   packed Miyoo vertices, two handheld texture formats and resident color/depth
   targets. It is not wired into the game above. Its ROM-free exerciser remains
@@ -39,7 +40,10 @@ python3 tools/miyoo64-port.py build sm64 /tmp/sm64-private /path/to/banana-sdk
 python3 tools/miyoo64-port.py stage sm64 /tmp/sm64-private /tmp/sm64-ports-private
 ```
 
-For compile-only work, preflight also accepts `--compiler` and `--headers` instead\nof an SDK. It compiles six AArch64 objects; it never links or runs the game.\n\nThe SDK is the release-derived BananaOS SDK made by
+For compile-only work, preflight also accepts `--compiler` and `--headers` instead
+of an SDK. It compiles the frontend/graphics/audio units; it never links or runs the game.
+
+The SDK is the release-derived BananaOS SDK made by
 `tools/banana-sdk.sh DOWNLOAD_DIR SDK_DIR`, which requires the pinned
 firmware/toolchain downloads and extraction utilities. For linking and preflight,
 use `RG64_SDK_RUNTIME_ONLY=1 bash tools/banana-sdk.sh DOWNLOAD_DIR SDK_DIR`
@@ -51,32 +55,40 @@ receipt. The desktop-derived executable embeds assets produced by the
 local build: keep the executable, extracted game data, ROM and private
 staging output off GitHub and CI.
 
-After a successful private build, copy the staged `SM64-GLES-exp.sh`
-and `sm64-gles-exp/` to the Ports folder as a **new** entry, never on top of
+After a successful private build, copy the staged `SM64-GLES-60-exp.sh`
+and `sm64-gles-60-exp/` to the Ports folder as a **new** entry, never on top of
 an existing installation. The launcher keeps config and saves in its own
 `state/` and records `run.log`. On first acceptance, confirm the title screen,
 movement into a level, audio, and clean exit using Escape or controller
 Back (when mapped). No device install has been performed.
 
-## Verified on December 2, 2026
+## Experimental 60 FPS and verification
 
-The recipe prepared a fresh tree from the pinned Miyoo64 commit. The six
-platform/frontend C units compiled into AArch64 objects with the pinned
-Bootlin compiler, SDL 2.32.10 and Mesa headers. A separate link probe
-containing the actual SDL/GBM platform translation unit linked against
-BananaOS 0.5.3.6's SDL2 and GLES libraries with no embedded library
-search path. The probe was not executed. This verifies the front-end
-compile and platform symbol link, not the complete game. The full build
-still gates on the user's local USA ROM, with no shared binary to stage.
+The display-list interpolation is adapted from
+[sm64-port's 60 FPS enhancement](https://github.com/sm64-port/sm64-port/blob/2b17d08/enhancements/60fps.patch).
+It interpolates transforms, the camera, and effects, and presents the
+intermediate state followed by the current state. It does not run movement,
+physics, input simulation or audio mixing twice. The BananaOS path schedules
+each completed frame against a 60 Hz software deadline. Set
+`RGDS_SM64_FPS=30` **before launching** for one current-pose render per tick.
+This is not an in-game setting. Keep the original 30 FPS build for A/B testing,
+because this mode still uses code from the interpolation patch.
 
-The broader ROM-free sweep generated non-ROM text/level headers, then
-compiled **223 of 291** C translation units into AArch64 objects.
-The remaining **68** stopped on missing generated asset includes; there
-were no other compiler failures in that sweep. A separate host run
-initialized the adapted GLES backend, compiled 12 representative
-SM64 startup shaders and swapped a frame via SDL offscreen with software
-Mesa. This does not exercise the real game's draw lists, audio, controls,
-BananaOS scanout or hardware performance.
+A fresh ROM-free preparation compiled **225** AArch64 C units. The remaining
+**68** need generated game assets; there were no other compiler failures.
+The unexecuted SDL2/GLES probe linked to the BananaOS 0.5.3.6 runtime. Its
+AArch64 loader and all ten ELF objects in its dependency chain (including
+the loader and not counting the probe) passed the architecture check;
+none had RPATH/RUNPATH. Build now repeats the check on the **game** ELF
+before generating the build receipt. The check covers the loader and
+declared shared libraries, not drivers or plugins opened at runtime.
+
+For device testing, compare 30 and 60 using the same view, then capture motion
+during a level, a camera turn, a warp and a transition. Check for fewer visible
+duplicates rather than relying on the swap count, compare game speed and
+audio, and record p95/max frame intervals. At 60, 16.67 ms is the target, not
+a benchmark result. An earlier build reached the device; this exact candidate
+has no linked game, playback or stable-60 result yet.
 
 ## Recipe for another game
 
@@ -114,7 +126,7 @@ the queue stops draining, then retries with bounded cadence.
 
 The launcher preserves its environment. Start with the default route.
 If audio is still silent, set `RGDS_AUDIO_TRACE=1` for a short run and
-check `sm64-gles-exp/run.log` for `[rgds-audio]`: open/retry messages,
+check `sm64-gles-60-exp/run.log` for `[rgds-audio]`: open/retry messages,
 PCM peak, queued frames, and recovery attempts. A nonzero peak with a
 draining queue does not certify audible speaker output. A zero peak in
 a scene with music can point upstream of SDL. Only override routing
@@ -149,5 +161,4 @@ vertex/tiler percentages are read separately from Panfrost fdinfo only
 when the counters advance for a single DRM client; otherwise `gpu=N/D`.
 This code never enables profiling or writes sysfs. See
 [the Panfrost kernel documentation](https://www.kernel.org/doc/html/next/gpu/panfrost.html).
-The diagnostic is opt-in log output, not an on-screen overlay. The game
-logic and rendering rate have not been changed.
+The diagnostic is opt-in log output, not an on-screen overlay.

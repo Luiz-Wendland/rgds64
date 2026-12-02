@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-entry="$root/sm64-gles-exp"
+entry="$root/sm64-gles-60-exp"
 if [ ! -x "$entry/sm64" ]; then
     printf '%s\n' 'Missing private SM64 ARM64 executable.' >&2
     exit 1

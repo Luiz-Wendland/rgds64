@@ -1,0 +1,125 @@
+--- a/super-mario-64/port/src/pc/pc_main.c
++++ b/super-mario-64/port/src/pc/pc_main.c
+@@ -1,4 +1,5 @@
+ #include <stdlib.h>
++#include <string.h>
+ 
+ #ifdef TARGET_WEB
+ #include <emscripten.h>
+@@ -59,6 +60,22 @@
+ }
+ 
+ static uint8_t inited = 0;
++static Gfx *rgds_tick_commands;
++
++int rgds_sm64_fps(void) {
++#ifdef RGDS_BANANAOS
++    static int fps;
++    if (!fps) {
++        const char *mode = getenv("RGDS_SM64_FPS");
++        fps = mode && strcmp(mode, "30") == 0 ? 30 : 60;
++    }
++    return fps;
++#else
++    return 30;
++#endif
++}
++
++static void patch_interpolations(void);
+ 
+ #include "game/game_init.h" // for gGlobalTimer
+ #ifdef RGDS_BANANAOS
+@@ -66,13 +83,16 @@
+ #include "gfx/rgds_perf.h"
+ #endif
+ void exec_display_list(struct SPTask *spTask) {
+-    if (!inited) {
++    if (!inited || !spTask || !spTask->task.t.data_ptr) {
+         return;
+     }
+ #ifdef RGDS_BANANAOS
+     rgds_perf_scene(gCurrLevelNum, gCurrAreaIndex);
+ #endif
+-    gfx_run((Gfx *)spTask->task.t.data_ptr);
++    if (rgds_sm64_fps() == 30)
++        patch_interpolations(); /* show the current pose, not the midpoint */
++    rgds_tick_commands = (Gfx *)spTask->task.t.data_ptr;
++    gfx_run(rgds_tick_commands);
+ }
+ 
+ #define printf
+@@ -85,10 +105,30 @@
+ #define SAMPLES_LOW 528
+ #endif
+ 
++static void patch_interpolations(void) {
++    extern void mtx_patch_interpolated(void);
++    extern void patch_screen_transition_interpolated(void);
++    extern void patch_title_screen_scales(void);
++    extern void patch_interpolated_dialog(void);
++    extern void patch_interpolated_hud(void);
++    extern void patch_interpolated_paintings(void);
++    extern void patch_interpolated_bubble_particles(void);
++    extern void patch_interpolated_snow_particles(void);
++    mtx_patch_interpolated();
++    patch_screen_transition_interpolated();
++    patch_title_screen_scales();
++    patch_interpolated_dialog();
++    patch_interpolated_hud();
++    patch_interpolated_paintings();
++    patch_interpolated_bubble_particles();
++    patch_interpolated_snow_particles();
++}
++
+ void produce_one_frame(void) {
++    rgds_tick_commands = NULL;
+     gfx_start_frame();
+     game_loop_one_iteration();
+-    
++
+     int samples_left = audio_api->buffered();
+ #ifdef RGDS_BANANAOS
+     rgds_perf_audio(samples_left);
+@@ -105,8 +145,16 @@
+     }
+     //printf("Audio samples before submitting: %d\n", audio_api->buffered());
+     audio_api->play((u8 *)audio_buffer, 2 * num_audio_samples * 4);
+-    
++
+     gfx_end_frame();
++    /* Same tick, same built display list, then update it to current poses.
++     * No second game/input simulation or audio mixer call. */
++    if (rgds_sm64_fps() == 60 && rgds_tick_commands) {
++        gfx_start_frame();
++        patch_interpolations();
++        gfx_run(rgds_tick_commands);
++        gfx_end_frame();
++    }
+ }
+ 
+ #ifdef TARGET_WEB
+@@ -187,10 +235,10 @@
+ #endif
+ 
+     gfx_init(wm_api, rendering_api, "Super Mario 64 PC-Port", configFullscreen);
+-    
++
+     wm_api->set_fullscreen_changed_callback(on_fullscreen_changed);
+     wm_api->set_keyboard_callbacks(keyboard_on_key_down, keyboard_on_key_up, keyboard_on_all_keys_up);
+-    
++
+ #if HAVE_WASAPI
+     if (audio_api == NULL && audio_wasapi.init()) {
+         audio_api = &audio_wasapi;
+--- a/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
+@@ -126,7 +126,8 @@
+ #ifdef VERSION_EU
+     const uint64_t fps = 25;
+ #else
+-    const uint64_t fps = 30;
++    extern int rgds_sm64_fps(void);
++    const uint64_t fps = (uint64_t)rgds_sm64_fps();
+ #endif
+     if (hz < fps)
+         return;

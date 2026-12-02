@@ -11,7 +11,10 @@
     "0002-sdl-gbm-platform.patch",
     "0003-bananaos-pcm.patch",
     "0004-native-toolchain-fixes.patch",
-    "0005-bananaos-frame-diagnostics.patch"
+    "0005-bananaos-frame-diagnostics.patch",
+    "0006-guard-aarch64-native-abi.patch",
+    "0007-interpolate-gameplay-poses.patch",
+    "0008-present-interpolated-frames.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -52,7 +55,8 @@
         "src/pc/audio/rgds_pcm.c",
         "src/pc/gfx/rgds_perf.c"
       ]
-    }
+    },
+    "audit_aarch64_runtime": true
   },
   "private_input": {
     "path": "port/baserom.us.z64",
@@ -68,8 +72,8 @@
   ],
   "distribution": "source-and-patches-only",
   "stage": {
-    "launcher": "SM64-GLES-exp.sh",
-    "directory": "sm64-gles-exp",
+    "launcher": "SM64-GLES-60-exp.sh",
+    "directory": "sm64-gles-60-exp",
     "binary_name": "sm64"
   },
   "overlays": [
