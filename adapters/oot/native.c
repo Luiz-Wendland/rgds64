@@ -171,7 +171,10 @@ int rg64_oot_native_fi_select(rg64_oot_native *n,uintptr_t addr,const Rg64Native
 }
 int rg64_oot_native_present_fi(rg64_oot_native *n,const Rg64NativeFiBatch *b,
                                unsigned index,int x,int y,int w,int h){
-    if(!ready(n)||!b||index>=3||!(b->mask&(1u<<index))||!b->ids[index])return 0;
+    /* Selection and draw are separate operations. A later canonical task
+     * can replace the generation and reuse the same RG64 image IDs. */
+    if(!b||index>=3||!(b->mask&(1u<<index))||!b->ids[index]||
+       !rg64_oot_native_fi_matches(n,b->addr,b))return 0;
     if(n->attach&&!rg64_refresh_drawable(n->r,&n->width,&n->height))return fail(n);
     if(x<0||y<0||w<=0||h<=0||x>=n->width||y>=n->height||w>n->width-x||h>n->height-y)return 0;
     if(!rg64_present_color(n->r,b->ids[index],x,y,w,h,0)||!oot_gpu_live_default_target())return fail(n);

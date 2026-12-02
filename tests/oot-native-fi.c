@@ -34,7 +34,12 @@ int main(void){
     CHECK(rg64_oot_native_stats(n,&s,&tasks,&presents)&&tasks==1&&presents==3&&s.readbacks==0);
     CHECK(*(const unsigned char*)color==0x5a);
     /* 30 Hz A/B cadence: only one extra render per canonical task. */
+    Rg64NativeFiBatch stale=b;
     CHECK(rg64_oot_native_task_fi(n,base,&commands,30,p,NULL,sizeof *p,&b)&&b.mask==5);
+    /* The previous task used the same color address and reused the output
+     * slots. Do not submit an old descriptor even if it still names live IDs. */
+    CHECK(!rg64_oot_native_present_fi(n,&stale,0,0,0,320,240));
+    CHECK(rg64_oot_native_stats(n,&s,&tasks,&presents)&&tasks==2&&presents==3);
     CHECK(rg64_oot_native_fi_select(n,color,&b));
     CHECK(rg64_oot_native_present_fi(n,&b,0,0,0,320,240)&&rg64_oot_native_present_fi(n,&b,2,0,0,320,240));
     CHECK(rg64_oot_native_task_fi(n,base,&commands,30,NULL,p+1,sizeof *p,&b)&&b.mask==2);
