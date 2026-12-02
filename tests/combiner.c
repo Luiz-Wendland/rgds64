@@ -105,12 +105,12 @@ int main(void){
     rg64_stats cold,warm;
     ok=ok&&rg64_get_stats(r,&cold);
     for(unsigned i=0;i<80&&ok;i++){
-        Cycle unused=prim;unused.a=i&15;unused.c=(i>>4)&31;
+        Cycle unused=prim;unused.a=i&15;unused.c=(i>>4)&31;unused.b=13;
         pack(&stress,unused,prim);
         ok=test(r,&plain,&stress,t0,t1,expected,0);
     }
     ok=ok&&rg64_get_stats(r,&warm)&&warm.shader_misses-cold.shader_misses==80;
-    Cycle unused=prim;unused.a=0;unused.c=0;
+    Cycle unused=prim;unused.a=0;unused.c=0;unused.b=13;
     pack(&stress,unused,prim);
     ok=ok&&test(r,&plain,&stress,t0,t1,expected,0)&&rg64_get_stats(r,&cold)&&
        cold.shader_misses==warm.shader_misses+1;
