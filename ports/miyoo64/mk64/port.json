@@ -11,7 +11,8 @@
     "0002-arm64-asset-wire.patch",
     "0003-bananaos-dual-panels.patch",
     "0004-lp64-first-race.patch",
-    "0005-pace-native-game-loop.patch"
+    "0005-pace-native-game-loop.patch",
+    "0006-issue6-render-and-fault-logging.patch"
   ],
   "build": {
     "kind": "rom-free-only",
@@ -165,6 +166,14 @@
     {
       "common": "rgds_present_clock.h",
       "target": "base-psp/src/port/rgds/rgds_present_clock.h"
+    },
+    {
+      "recipe": "mk64_fault.c",
+      "target": "base-psp/src/port/rgds/mk64_fault.c"
+    },
+    {
+      "recipe": "mk64_fault.h",
+      "target": "base-psp/src/port/rgds/mk64_fault.h"
     }
   ]
 }

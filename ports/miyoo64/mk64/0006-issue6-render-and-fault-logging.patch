@@ -1,0 +1,119 @@
+--- a/mario-kart-64/base-psp/src/port/sdl/main.c
++++ b/mario-kart-64/base-psp/src/port/sdl/main.c
+@@ -23,6 +23,7 @@
+ #include "port_assets.h"
+ #ifdef RGDS_BANANAOS
+ #include "mk64_banana.h"
++#include "mk64_fault.h"
+ #endif
+ #include "gfx_window_manager_api.h"
+ #include "gfx_rendering_api.h"
+@@ -373,9 +374,21 @@
+  * port_audio_frame ("audio"). */
+ enum { STAGE_BOOT, STAGE_GAME, STAGE_EVENTS, STAGE_DRAW, STAGE_AUDIO, STAGE_CHECK, STAGE_END };
+ static volatile int sLoopStage SAVESTATE_EXCLUDE;
+-void port_gfx_run(Gfx *dl)        { sLoopStage = STAGE_DRAW; gfx_run(dl); }  /* pacer sleep, display list, present */
+-void port_gfx_start_frame(void)   { sLoopStage = STAGE_EVENTS; gfx_start_frame(); } /* handle_events: keys, the menu */
+-void port_gfx_end_frame(void)     { gfx_end_frame(); sLoopStage = STAGE_AUDIO; }
++void port_gfx_run(Gfx *dl)        { sLoopStage = STAGE_DRAW;
++#ifdef RGDS_BANANAOS
++    mk64_diag_phase=MK64_GFX_DL;
++#endif
++    gfx_run(dl); }  /* pacer sleep, display list, present */
++void port_gfx_start_frame(void)   { sLoopStage = STAGE_EVENTS;
++#ifdef RGDS_BANANAOS
++    mk64_diag_phase=MK64_GFX_EVENTS;
++#endif
++    gfx_start_frame(); } /* handle_events: keys, the menu */
++void port_gfx_end_frame(void)     { gfx_end_frame(); sLoopStage = STAGE_AUDIO;
++#ifdef RGDS_BANANAOS
++    mk64_diag_phase=MK64_AUDIO;
++#endif
++     }
+
+ static u32 sFrame SAVESTATE_EXCLUDE; /* port-side frame counter: restoring it re-fired the MK64_LOAD_AT hook in a loop */
+ u32 port_frame_count(void) { return sFrame; } /* the crash line's iteration (gfx_sdl12.c fatal_handler) */
+@@ -485,6 +498,14 @@
+ }
+
+ static void run_one_iteration(void) {
++#ifdef RGDS_BANANAOS
++    extern s16 gCurrentCourseId;
++    extern s32 gGamestate;
++    mk64_diag_frame=(sig_atomic_t)sFrame;
++    mk64_diag_course=gCurrentCourseId;
++    mk64_diag_mode=gGamestate;
++    mk64_diag_phase=MK64_GAME;
++#endif
+     extern u32 gfx_soft_frames_rendered;
+     extern void pmu_read(uint64_t out[3]);
+     extern int pmu_ok(void);
+@@ -516,6 +537,9 @@
+     sLoopStage = STAGE_GAME;
+     port_game_loop_one_iteration();
+     sLoopStage = STAGE_CHECK;
++#ifdef RGDS_BANANAOS
++    mk64_diag_phase=MK64_STATE_CHECK;
++#endif
+     savestate_test_hook(sFrame);
+     { const u32 ts = port_time_us();
+       savestate_check(); /* apply any queued save/load at the iteration boundary */
+@@ -608,6 +632,10 @@
+     }
+     setvbuf(stdout, NULL, _IONBF, 0); /* unbuffered: progress is visible up to any crash */
+     setvbuf(stderr, NULL, _IONBF, 0);
++#ifdef RGDS_BANANAOS
++    mk64_install_fault_log();
++    mk64_diag_phase=MK64_BOOT;
++#endif
+     port_set_save_dir(argc > 0 ? argv[0] : NULL);
+     savestate_parse_args(argc, argv); /* --loadStateFile <path> */
+     port_assets_load(argc > 0 ? argv[0] : NULL);
+--- a/mario-kart-64/base-psp/src/port/gfx/gfx_pc.c
++++ b/mario-kart-64/base-psp/src/port/gfx/gfx_pc.c
+@@ -1,3 +1,6 @@
++#ifdef RGDS_BANANAOS
++#include "mk64_fault.h"
++#endif
+ #if defined(TARGET_PSP) || defined(TARGET_HANDHELD)
+ #include <math.h>
+ #include <stdio.h>
+@@ -971,6 +974,12 @@
+ #endif
+         gfx_midframe_resets++;
+     }
++#ifdef RGDS_BANANAOS
++    const sig_atomic_t prev_phase=mk64_diag_phase;
++    mk64_diag_phase=MK64_TEXTURE_RESET;
++    mk64_diag_cache_frame=(sig_atomic_t)gfx_frame_counter;
++    tri_state.valid=false;
++#endif
+     texman_clear();
+     gfx_cache_epoch++;
+     if (gfx_epochfix_on()) {
+@@ -980,6 +989,9 @@
+     gfx_texture_cache.pool_pos = 0;
+     memset(gfx_texture_cache.pool, 0, sizeof(gfx_texture_cache.pool));
+     memset(gfx_texture_cache.hashmap, 0, sizeof(gfx_texture_cache.hashmap));
++#ifdef RGDS_BANANAOS
++    mk64_diag_phase=prev_phase;
++#endif
+ }
+
+ static uint32_t tex_bytes_per_row(uint32_t width, uint32_t siz);
+--- a/mario-kart-64/base-psp/src/port/sdl/gfx_soft.c
++++ b/mario-kart-64/base-psp/src/port/sdl/gfx_soft.c
+@@ -2048,7 +2048,12 @@
+     return sArenaUsed + (size_t) bytes * (tex32_expand(bytes / 2u) ? 2u : 1u) <= TEXARENA_SZ;
+ }
+ void texman_bind_tex(unsigned int num) { sBoundTex[sTexUploadTile] = num; }
+-void texman_clear(void) { sArenaUsed = 0; memset(sTex, 0, sizeof(sTex)); sNextTexId = 1; box_cache_clear(); }
++void texman_clear(void) {
++#ifdef RGDS_BANANAOS
++    sBoundTex[0] = sBoundTex[1] = 0;
++    sTexUploadTile = 0;
++#endif
++    sArenaUsed = 0; memset(sTex, 0, sizeof(sTex)); sNextTexId = 1; box_cache_clear(); }
+
+ /* Framebuffer readback (copy_framebuffer): the race-start wipe and the
+  * stadium TV screens ask for small patches of the PREVIOUS frame at N64

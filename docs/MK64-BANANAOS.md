@@ -76,3 +76,19 @@ The test build uses the shared monotonic deadline clock from SM64 to cap
 the game loop at the original 30 Hz. The old SDL2 desktop presenter did
 not pace the loop. Pausing the port menu resets the clock so it does not
 attempt to catch up after resuming. `MK64_NOPACE=1` is for headless tests.
+
+### Issue #6 diagnostic rebuild
+
+The first hardware test reached Luigi Raceway, then faulted after several
+texture-arena resets. Those earlier resets completed and the last line alone
+does not identify the crash site. The rebuild clears software texture bindings
+and invalidates cached triangle state whenever the arena is recycled. This
+prevents stale render state across recycle, not a confirmed fix for the report.
+
+Fatal signals emit one `MK64-FAULT` line to stderr (captured in `data/run.log`)
+without stdio, GL or cleanup calls inside the handler. It records PC/LR/SP,
+address, signal, frame, course, game state, phase and the last arena-reset
+frame. Phase numbers: 0 unclassified thread, 1 boot, 2 game, 3 graphics
+events, 4 display list, 5 texture upload, 6 compositing, 7 swap, 8 audio,
+9 state check, 10 arena reset. If the track disappears without a crash,
+note whether the karts, HUD, and companion map stay on screen.

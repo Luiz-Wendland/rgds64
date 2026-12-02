@@ -6,6 +6,7 @@
 #include "rgds_oot_skin.h"
 #include "rgds_menu.h"
 #include "rgds_present_clock.h"
+#include "mk64_fault.h"
 #include <time.h>
 #include "savestate.h"
 #include <ultra64.h>
@@ -145,10 +146,17 @@ static void draw(const Uint32 *pixels,int w,int h,const Uint32 *other,int ow,int
             stacked=false;
         }
         dual_confirmed=dual;
-        if (!pixels || !rgds_pixel_panel_upload(&top,pixels,w,h)) return;
+        mk64_diag_phase=MK64_PIXEL_UPLOAD;
+        if (!pixels || !rgds_pixel_panel_upload(&top,pixels,w,h)) {
+            static bool logged;
+            if (!logged) { logged=true; fprintf(stderr,"video: top texture upload failed\n"); }
+            return;
+        }
+        mk64_diag_phase=MK64_PANEL_COMPOSE;
         if (rgds_gles_compose_scaled(top.fbo,w,h,dw,dh,dual,false,NULL,NULL,NULL,smooth,false)!=RGDS_COMPOSE_OK) return;
         glDisable(GL_SCISSOR_TEST);
         if (dual && other && rgds_pixel_panel_upload(&lower,other,ow,oh)) rgds_pixel_panel_draw(&lower,dw,dh/2,0);
+        mk64_diag_phase=MK64_PANEL_SWAP;
         SDL_GL_SwapWindow(window);
     } else if (fallback) {
         SDL_GetRendererOutputSize(fallback,&dw,&dh);
