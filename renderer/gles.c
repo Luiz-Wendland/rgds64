@@ -72,7 +72,7 @@ struct rg64 {
     int profiling, failed, context_lost;
     int shader_metrics, receiver_dz, decal_direct, texture_batch_safe, canonical_shaders, rdp9;
     unsigned color_quantization;
-    int material_memory_blend;
+    int material_memory_blend,strict_decal;
     uint64_t memory_blend_copies,memory_blend_bytes,memory_blend_copy_ns;
     int batch_canonical;
     uint32_t dependency_w0,dependency_w1,dependency_cycles;
@@ -247,7 +247,7 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m,int resi
     rg64_combiner c;
     char fragment[8192],log[1024]="shader compile failed";
     rg64_decode_combiner(&c,w0,w1);
-    if(!rg64_combiner_fragment_mode(&c,m->cycles,tile_modes,resident_decal,r->rdp9,quantization,memory_blend,fragment,sizeof fragment))return NULL;
+    if(!rg64_combiner_fragment_mode(&c,m->cycles,tile_modes,resident_decal,r->rdp9,quantization,memory_blend,r->strict_decal,fragment,sizeof fragment))return NULL;
     GLuint f=shader(r,GL_FRAGMENT_SHADER,fragment,log,sizeof log);
     if(!f){fprintf(stderr,"rgds64: %s\n",log);return NULL;}
     GLuint program=link_program(r,r->material_vertex_shader,f,log,sizeof log);
@@ -331,6 +331,8 @@ static rg64 *allocate_renderer(int w,int h,char *out,size_t n){
     r->shader_metrics=metrics&&strcmp(metrics,"1")==0;
     const char *receiver=getenv("RG64_RECEIVER_DZ");
     r->receiver_dz=receiver&&strcmp(receiver,"1")==0;
+    const char *strict=getenv("RG64_RECEIVER_DZ_STRICT");
+    r->strict_decal=r->receiver_dz&&strict&&!strcmp(strict,"1");
     const char *direct=getenv("RG64_DECAL_DIRECT");
     r->decal_direct=direct&&strcmp(direct,"1")==0;
     const char *safe=getenv("RG64_TEXTURE_BATCH_SAFE");
@@ -342,7 +344,7 @@ static rg64 *allocate_renderer(int w,int h,char *out,size_t n){
     const char *rdp9=getenv("RG64_COMBINER_RDP9");
     r->rdp9=rdp9&&!strcmp(rdp9,"1");
     if(r->receiver_dz||r->decal_direct)
-        fprintf(stderr,"[rg64-decal-config] receiver_dz=%d direct=%d\n",r->receiver_dz,r->decal_direct);
+        fprintf(stderr,"[rg64-decal-config] receiver_dz=%d direct=%d strict=%d\n",r->receiver_dz,r->decal_direct,r->strict_decal);
     r->display=EGL_NO_DISPLAY;r->surface=EGL_NO_SURFACE;r->context=EGL_NO_CONTEXT;
     r->width=r->surface_width=w;r->height=r->surface_height=h;
     r->depth_enabled=r->depth_write=r->depth_func=r->blend_enabled=r->basic_affine=-1;

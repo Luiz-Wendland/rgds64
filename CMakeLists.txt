@@ -108,6 +108,10 @@ set_tests_properties(resident-targets PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfa
 add_test(NAME receiver-dz-legacy COMMAND rgds64-targets --legacy-dz)
 set_tests_properties(receiver-dz-legacy PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1;RG64_RECEIVER_DZ=0")
 add_test(NAME receiver-dz-candidate COMMAND rgds64-targets --receiver-dz)
+add_test(NAME receiver-dz-strict COMMAND rgds64-targets --strict-dz)
+set_tests_properties(receiver-dz-strict PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1;RG64_RECEIVER_DZ=1;RG64_RECEIVER_DZ_STRICT=1;RG64_DECAL_DIRECT=0")
+add_test(NAME receiver-dz-strict-direct COMMAND rgds64-targets --strict-dz)
+set_tests_properties(receiver-dz-strict-direct PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1;RG64_RECEIVER_DZ=1;RG64_RECEIVER_DZ_STRICT=1;RG64_DECAL_DIRECT=1")
 set_tests_properties(receiver-dz-candidate PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1;RG64_RECEIVER_DZ=1")
 add_test(NAME decal-direct-rgba COMMAND "${CMAKE_COMMAND}"
     "-DTEST=$<TARGET_FILE:rgds64-targets>" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}"

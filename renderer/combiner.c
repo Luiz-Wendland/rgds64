@@ -257,7 +257,7 @@ static void sample_source(Source *s,unsigned mask,unsigned modes,unsigned i){
     emit(s,"ivec4 t%u=sample_tile(tex%u,transform%u,cm%u,clipwh%u,%s);\n",
          i,i,i,i,i,mode==2?"true":"false");
 }
-int rg64_combiner_fragment_mode(const rg64_combiner *c,unsigned cycles,unsigned modes,int resident_decal,int rdp9,unsigned quantization,int memory_blend,char *out,size_t n){
+int rg64_combiner_fragment_mode(const rg64_combiner *c,unsigned cycles,unsigned modes,int resident_decal,int rdp9,unsigned quantization,int memory_blend,int strict_decal,char *out,size_t n){
     if(!c||!out||!n||(cycles!=1&&cycles!=2)||resident_decal<0||resident_decal>RG64_DEPTH_RECEIVER_WRITE||quantization>RG64_COLOR_DITHER_BAYER||(memory_blend&&!quantization))return 0;
     Source s={out,n,1};
     unsigned mask=rg64_combiner_textures(c,cycles);
@@ -305,9 +305,21 @@ int rg64_combiner_fragment_mode(const rg64_combiner *c,unsigned cycles,unsigned 
          "int exponent=sz>=260096?7:sz>=258048?6:sz>=253952?5:sz>=245760?4:"
          "sz>=229376?3:sz>=196608?2:sz>=131072?1:0;\n"
          "int step=1<<max(6-exponent,0);rz=float((sz/step)*step);\n"
-         "int rd=1<<(rc-1);if(exponent<3)rd=rd==32768?32768:max(rd*2,16>>exponent);\n"
-         "tol=float(min(1023,8*max(rd,1<<(incoming-1))));}\n"
-         "if(abs(z-rz)>tol)discard;\n");
+         "int rd=1<<(rc-1);\n");
+    if(resident_decal==RG64_DEPTH_RECEIVER_DECAL){
+        if(strict_decal){
+            /* Angrylion z_compare DEC: the largest bit of the OR of
+             * normalized incoming/receiver DZ; near max DZ is coplanar.
+             * Source gradients are still GLES estimates, not N64 setup. */
+            emit(&s,"bool coplanar=exponent<3&&rd==32768;\n"
+                "if(exponent<3&&!coplanar)rd=max(rd*2,16>>exponent);\n"
+                "int iz=int(floor(z+0.5));int mr=int(rz);\n"
+                "int dt=8*max(rd,1<<(incoming-1));\n"
+                "if(!coplanar&&abs(iz-mr)>dt)discard;}else if(abs(z-rz)>tol)discard;\n");
+        }else emit(&s,"if(exponent<3)rd=rd==32768?32768:max(rd*2,16>>exponent);\n"
+                "tol=float(min(1023,8*max(rd,1<<(incoming-1))));}\n"
+                "if(abs(z-rz)>tol)discard;\n");
+    }
     if(resident_decal==RG64_DEPTH_RECEIVER_WRITE)
         emit(&s,"int dz_code=receiver_code(gl_FragCoord.z*262143.0);\n");
     sample_source(&s,mask,modes,0);
@@ -348,5 +360,5 @@ int rg64_combiner_fragment_mode(const rg64_combiner *c,unsigned cycles,unsigned 
 }
 
 int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes,int resident_decal,char *out,size_t n){
-    return rg64_combiner_fragment_mode(c,cycles,modes,resident_decal,0,0,0,out,n);
+    return rg64_combiner_fragment_mode(c,cycles,modes,resident_decal,0,0,0,0,out,n);
 }

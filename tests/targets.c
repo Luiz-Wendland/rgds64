@@ -273,7 +273,55 @@ static int receiver_dz_semantics(int enhanced){
 done:
     rg64_destroy(r);return rc==0;
 }
+/* Independent DEC boundary vectors from packed Z / known normalized DZ.
+ * Flat test pixels avoid ambiguous primitive coverage; derivative values
+ * are chosen away from precision thresholds. */
+static int strict_decal_semantics(void){
+    char error[512];rg64 *r=rg64_create(4,4,error,sizeof error);
+    if(!r){fprintf(stderr,"%s\n",error);return 0;}
+    int rc=1;
+    const uint8_t blue[4]={0,0,255,255},red[4]={255,0,0,255};
+    const float bg[4]={0,0,1,1};
+    const rg64_state writer={.depth_test=1,.depth_write=1},decal={.depth_test=1};
+    const rg64_material shade={.cycles=1,.combine_w0=(15u<<5)|31u,
+        .combine_w1=(15u<<24)|(7u<<21)|(7u<<18)|(4u<<6)|(7u<<3)|4u};
+    rg64_vertex v[3];
+    CHECK(rg64_enable_sampled_depth(r));
+    uint32_t color=rg64_color_create(r,4,4),z=rg64_depth_create(r,4,4);
+    CHECK(color&&z&&rg64_bind_target(r,color,z)&&rg64_begin(r,bg));
+    /* Gradient ~180 -> normalized DZ=256. Z=200000 is exactly packed
+     * at step 16. RDP DEC tolerance=2048, not legacy cap of 1023. */
+    receiver_plane(v,200000,180,blue);CHECK(rg64_submit_material(r,&writer,&shade,v,3));
+    const unsigned incoming[]={197952,197951,202048,202049};
+    const int pass[]={1,0,1,0};
+    for(unsigned i=0;i<4;i++){
+        CHECK(rg64_clear(r,RG64_CLEAR_COLOR,bg,1.f));
+        receiver_plane(v,incoming[i],0,red);
+        CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
+        CHECK(pixel(r,4,4,1,1,pass[i]?red:blue));
+    }
+    /* Exponent zero uses minimum receiver DZ=16, hence 128 tolerance. */
+    CHECK(rg64_begin(r,bg));
+    receiver_plane(v,4096,0,blue);CHECK(rg64_submit_material(r,&writer,&shade,v,3));
+    CHECK(rg64_clear(r,RG64_CLEAR_COLOR,bg,1.f));
+    receiver_plane(v,4224,0,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
+    CHECK(pixel(r,4,4,1,1,red));
+    CHECK(rg64_clear(r,RG64_CLEAR_COLOR,bg,1.f));
+    receiver_plane(v,4225,0,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
+    CHECK(pixel(r,4,4,1,1,blue));
+    /* CPU-imported Z has no receiver metadata; preserve bounded fallback.
+     * Far clear must reject decals irrespective of the incoming slope. */
+    CHECK(rg64_clear(r,RG64_CLEAR_DEPTH,NULL,200000.f/262143.f));
+    receiver_plane(v,202000,0,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
+    CHECK(pixel(r,4,4,1,1,blue));
+    CHECK(rg64_begin(r,bg));
+    receiver_plane(v,262143,0,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
+    CHECK(pixel(r,4,4,1,1,blue));
+    puts("Known receiver DEC integer boundaries, near precision and unknown fallback passed");rc=0;
+done:rg64_destroy(r);return rc==0;
+}
 int main(int argc,char **argv){
+    if(argc==2&&!strcmp(argv[1],"--strict-dz"))return strict_decal_semantics()?0:1;
     if(argc>=2&&(!strcmp(argv[1],"--receiver-dz")||!strcmp(argv[1],"--legacy-dz"))){
         if(argc==3){dump=fopen(argv[2],"wb");if(!dump)return 1;}
         int ok=resident_decal_lifetime()&&receiver_dz_semantics(!strcmp(argv[1],"--receiver-dz"));
