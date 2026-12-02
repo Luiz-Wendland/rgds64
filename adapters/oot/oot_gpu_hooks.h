@@ -22,6 +22,10 @@ int oot_gpu_diagnostics(int profile,int inspect,int experiment);
  * emulation or a guarantee of complete game framebuffer ownership. */
 int oot_gpu_complete_task(uint32_t *color_id,uint32_t *address);
 int oot_gpu_finish(const char *ppm_path,oot_gpu_timing *timing);
+/* Experimental live bridge: export every registered RGBA16 color image
+ * into the shared guest mirror (big-endian, top-left). Depth is not
+ * exported; bit 0 of flags reports that depth targets were used. */
+int oot_gpu_export_colors(uint32_t *addresses,unsigned capacity,uint32_t *count,uint32_t *flags);
 /* Reset task bindings and logical image contents. When keep_resources is
  * nonzero, retain decoded-texture GPU copies and fixed-size target storage.
  * The next capture must call oot_gpu_start; first use reloads captured color

@@ -504,6 +504,24 @@ int oot_gpu_complete_task(uint32_t *color_id,uint32_t *address){
     *color_id=c->id;*address=(uint32_t)c->addr;
     return 1;
 }
+int oot_gpu_export_colors(uint32_t *addresses,unsigned capacity,uint32_t *count,uint32_t *flags){
+    if(!a.r||a.failed||!addresses||!count||!flags||capacity<a.nc||!rg64_flush(a.r))
+        return fail("bridge color export");
+    *count=0;*flags=a.nd?1u:0u;
+    for(unsigned i=0;i<a.nc;i++){
+        Img *c=&a.color[i];
+        if(!valid_range(c->addr,W*H*2u)||!bind(c->id,0)||
+           !rg64_read_rgba(a.r,a.pixels,sizeof a.pixels))return fail("bridge RGBA16 readback");
+        uint8_t *dst=(uint8_t*)c->addr;
+        for(int y=0;y<H;y++)for(int x=0;x<W;x++){
+            const uint8_t *p=a.pixels+4*((H-1-y)*W+x);
+            uint16_t v=(uint16_t)(((p[0]>>3)<<11)|((p[1]>>3)<<6)|((p[2]>>3)<<1)|(p[3]>=128));
+            dst[2*(y*W+x)]=(uint8_t)(v>>8);dst[2*(y*W+x)+1]=(uint8_t)v;
+        }
+        addresses[(*count)++]=(uint32_t)c->addr;
+    }
+    return 1;
+}
 int oot_gpu_finish(const char *path,oot_gpu_timing *timing){
     double t=timing?oot_gpu_now_ms():0;
     uint32_t color_id,address;
