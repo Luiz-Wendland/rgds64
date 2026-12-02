@@ -68,7 +68,21 @@ int main(void){
     for(int i=0;i<3;i++)memset(v[i].rgba,255,4);
     CHECK(rg64_draw(r,&s,v,3));CHECK(rg64_read_pixel(r,32,32,sample));
     CHECK(memcmp(sample,red,4)==0);
-    rc=0;puts("texture, triangle, depth, state cache and vertex stream smoke passed");
+    /* Full-capacity submit bypasses a redundant staging copy. Preserve
+       ordering with a pending partial batch and an immediately following draw. */
+    CHECK(rg64_begin(r,clear));
+    CHECK(rg64_get_stats(r,&before));
+    CHECK(rg64_submit(r,&s,degenerate,3072));
+    CHECK(rg64_get_stats(r,&after));
+    CHECK(after.flush_capacity==before.flush_capacity+1&&after.draw_calls==before.draw_calls+1);
+    CHECK(rg64_submit(r,&s,v,3));
+    CHECK(rg64_submit(r,&s,degenerate,3072));
+    CHECK(rg64_flush(r));
+    CHECK(rg64_get_stats(r,&after));
+    CHECK(after.draw_calls==before.draw_calls+3&&after.triangles==before.triangles+2049);
+    CHECK(rg64_read_pixel(r,32,32,sample));
+    CHECK(memcmp(sample,red,4)==0);
+    rc=0;puts("texture, triangle, depth, state cache, direct full batches and vertex stream smoke passed");
 done:
     rg64_texture_delete(r,tex);rg64_destroy(r);return rc;
 }

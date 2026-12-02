@@ -36,7 +36,7 @@ struct rg64 {
     EGLContext context;
     EGLSurface surface;
     int owns_egl;
-    GLuint program, vao, vbo, white, black;
+    GLuint program, vertex_shader, vao, vbo, white, black;
     GLuint present_program,present_sampler[2],present_vao;
     int present_mode,sampled_depth;
     GLuint depth_probe_program,depth_probe_fbo,depth_probe_color;
@@ -177,13 +177,14 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m){
     char fragment[8192],log[1024]="shader compile failed";
     rg64_decode_combiner(&c,w0,m->combine_w1);
     if(!rg64_combiner_fragment(&c,m->cycles,modes,fragment,sizeof fragment))return NULL;
-    GLuint v=shader(GL_VERTEX_SHADER,vertex_source,log,sizeof log);
-    if(!v){fprintf(stderr,"rgds64: %s\n",log);return NULL;}
+    /* The geometry shader source is identical for every material.
+       Retain one compiled vertex stage for the life of this context. */
     GLuint f=shader(GL_FRAGMENT_SHADER,fragment,log,sizeof log);
-    if(!f){fprintf(stderr,"rgds64: %s\n",log);glDeleteShader(v);return NULL;}
+    if(!f){fprintf(stderr,"rgds64: %s\n",log);return NULL;}
     GLuint program=glCreateProgram();
-    glAttachShader(program,v);glAttachShader(program,f);glLinkProgram(program);
-    glDeleteShader(v);glDeleteShader(f);
+    if(!program){glDeleteShader(f);return NULL;}
+    glAttachShader(program,r->vertex_shader);glAttachShader(program,f);glLinkProgram(program);
+    glDetachShader(program,r->vertex_shader);glDetachShader(program,f);glDeleteShader(f);
     GLint ok=0;glGetProgramiv(program,GL_LINK_STATUS,&ok);
     if(!ok){glGetProgramInfoLog(program,sizeof log,NULL,log);fprintf(stderr,"rgds64: %s\n",log);glDeleteProgram(program);return NULL;}
     if(slot->program)glDeleteProgram(slot->program);
@@ -205,13 +206,15 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m){
 }
 static int init_gl(rg64 *r, char *out, size_t n) {
     const char *fs = "#version 300 es\nprecision highp float;in vec2 t;in vec4 shade;uniform sampler2D tex;uniform highp int affine_shade;out vec4 frag;void main(){frag=texture(tex,t)*(affine_shade!=0?shade*gl_FragCoord.w:shade);}\n";
-    GLuint v=shader(GL_VERTEX_SHADER,vertex_source,out,n);
-    if (!v) return 0;
+    r->vertex_shader=shader(GL_VERTEX_SHADER,vertex_source,out,n);
+    if (!r->vertex_shader) return 0;
     GLuint f=shader(GL_FRAGMENT_SHADER,fs,out,n);
-    if (!f) {glDeleteShader(v);return 0;}
+    if (!f) return 0;
     r->program=glCreateProgram();
-    glAttachShader(r->program,v);glAttachShader(r->program,f);
-    glLinkProgram(r->program);glDeleteShader(v);glDeleteShader(f);
+    if(!r->program){glDeleteShader(f);return 0;}
+    glAttachShader(r->program,r->vertex_shader);glAttachShader(r->program,f);
+    glLinkProgram(r->program);
+    glDetachShader(r->program,r->vertex_shader);glDetachShader(r->program,f);glDeleteShader(f);
     GLint ok=0;glGetProgramiv(r->program,GL_LINK_STATUS,&ok);
     if (!ok) {char log[1024];glGetProgramInfoLog(r->program,sizeof log,NULL,log);err(out,n,log);return 0;}
     use_program(r,r->program);
@@ -364,6 +367,7 @@ void rg64_destroy(rg64 *r) {
             for(unsigned i=0;i<PROGRAM_CACHE_SIZE;++i)if(r->shaders[i].program)glDeleteProgram(r->shaders[i].program);
             glDeleteBuffers(1,&r->vbo);
             glDeleteVertexArrays(1,&r->vao);glDeleteProgram(r->program);
+            if(r->vertex_shader)glDeleteShader(r->vertex_shader);
             if(r->owns_egl)eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
         }
         if(r->owns_egl){
@@ -951,6 +955,15 @@ static int submit(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_
         if(!flush_pending(r,FLUSH_STATE))return 0;
     }
     while(count){
+        /* A full batch with no pending vertices can be submitted directly.
+           The GL upload consumes caller data before returning; do not retain
+           its pointer. Ordering, capacity boundaries and counters stay exact. */
+        if(!r->batch_count&&count>=BATCH_VERTICES){
+            r->stats.batch_flushes++;r->stats.flush_capacity++;
+            if(!draw_now(r,s,m,v,BATCH_VERTICES)){r->failed=1;return 0;}
+            v+=BATCH_VERTICES;count-=BATCH_VERTICES;
+            continue;
+        }
         if(!r->batch_count){
             r->batch_state=*s;r->batch_has_material=!!m;
             if(m)r->batch_material=*m;

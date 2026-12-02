@@ -146,3 +146,14 @@ The hardware-tested 35476c3 probe/timing build is documented in [issue #2](https
 ## Batched diagnostic suite
 
 The repeat-only commit 436b5b2 passed [native CI 46762711214](https://github.com/Luiz-Wendland/rgds64/actions/runs/46762711214). The next diagnostic package adds host-side category timers, state and opcode summaries, three explicitly experimental renderer variants, a POSIX device collector, optional software-side probe collection, and a Python summary tool. A synthetic end-to-end CTest exercises the collector and report. See [the diagnostic suite protocol](DIAGNOSTIC-SUITE.md). All new modes are opt-in; no normal rasterization fix is claimed. New suite CI and hardware results are pending at the time of this change. Consolidate future diagnostic changes into batches, then dispatch the release-derived build once after native CI passes; use the artifact and collector from that exact commit.
+
+### Renderer consolidation
+
+The GLES3 core retains one compiled vertex shader for all material programs;
+program links detach both stages and fragment objects are deleted immediately.
+This reduces repeated front-end compilation on a material cache miss without
+changing GLSL or introducing a cross-driver binary cache. A full 3072-vertex
+submission with an empty pending batch also bypasses the CPU staging memcpy;
+partial submissions retain the ordered coalescing path. The smoke fixture
+checks capacity counters, pending-tail ordering and visible output. These are
+shared RGDS64 core changes, not claims about the separate SM64 Fast3D backend.
