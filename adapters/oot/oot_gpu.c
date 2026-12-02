@@ -85,12 +85,12 @@ static int load_color(Img *im){
     if(!rg64_color_upload(a.r,im->id,a.pixels,sizeof a.pixels))return fail("initial color upload");
     im->initialized=1;im->dirty=0;im->generation=++a.generation;return 1;
 }
-static Img *image(uintptr_t addr,int depth){
+static Img *image_ex(uintptr_t addr,int depth,int initialize){
     Img *list=depth?a.depth:a.color;
     unsigned *n=depth?&a.nd:&a.nc;
     if(!valid_range(addr,W*H*2u)){fail("image outside captured RAM");return NULL;}
     for(unsigned i=0;i<*n;++i){
-        if(list[i].addr==addr)return depth||load_color(&list[i])?&list[i]:NULL;
+        if(list[i].addr==addr)return depth||!initialize||load_color(&list[i])?&list[i]:NULL;
         if(overlaps(list[i].addr,addr)){fail("overlapping image aliases are not implemented");return NULL;}
     }
     /* Exact cross-kind alias is allowed for the N64 depth-clear command, not
@@ -111,9 +111,10 @@ static Img *image(uintptr_t addr,int depth){
         pool[*n]=id;
     }
     Img *im=&list[(*n)++];*im=(Img){.addr=addr,.id=id};
-    if(!depth&&!load_color(im))return NULL;
+    if(!depth&&initialize&&!load_color(im))return NULL;
     return im;
 }
+static Img *image(uintptr_t addr,int depth){return image_ex(addr,depth,1);}
 static int clampi(int v,int max){return v<0?0:v>max?max:v;}
 static int bind(uint32_t color,uint32_t depth){
     if(a.bound_c!=color||a.bound_d!=depth){
@@ -169,7 +170,7 @@ static int target(int use_depth){
 }
 static void color_written(Img *c){
     if(!a.live)return;
-    c->dirty=1;c->generation=++a.generation;
+    c->initialized=1;c->dirty=1;c->generation=++a.generation;
     for(unsigned i=0;i<a.nd;i++)if(a.depth[i].addr==c->addr){
         a.depth[i].initialized=0;a.depth[i].generation=++a.generation;
     }
@@ -656,7 +657,7 @@ int oot_gpu_live_end_task(void){
 int oot_gpu_resident_copy(uint32_t src,uint32_t dst,int opaque){
     if(!a.live||a.failed||!valid_range(src,W*H*2u)||!valid_range(dst,W*H*2u)||
        (src!=dst&&overlaps(src,dst)))return fail("resident copy bounds/alias");
-    Img *s=image(src,0),*d=image(dst,0);
+    Img *s=image(src,0),*d=image_ex(dst,0,0);
     if(!s||!d)return 0;
     if(src==dst){
         if(!opaque)return 1;

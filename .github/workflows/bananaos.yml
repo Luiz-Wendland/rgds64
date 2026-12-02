@@ -61,6 +61,8 @@ jobs:
           readelf -h -l package/oot-zc-test-armhf | tee package/armhf-client-audit.txt
           readelf -h package/oot-zc-test-armhf | grep -q 'Machine:.*ARM'
           if readelf -l package/oot-zc-test-armhf | grep -q INTERP; then exit 1; fi
+          git rev-parse HEAD > package/renderer-commit.txt
+          (cd package && sha256sum rgds64-* oot-zc-test-armhf > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: rgds64-bananaos-0.5.3.6-diagnostics
