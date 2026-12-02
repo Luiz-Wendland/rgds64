@@ -17,6 +17,9 @@ typedef struct {
     pid_t parent;
     ZcCpu cpu;
     char gpu_dir[512];
+    uint64_t engine_ns[4],engine_sample_ns;
+    unsigned engine_valid;
+    int gpu_source;
 } ZcOverlay;
 typedef struct {
     uint32_t tasks,presents,queries,batches;

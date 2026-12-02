@@ -116,9 +116,45 @@ static void gpu_discover(ZcOverlay *h){
     }
     closedir(d);
 }
-static void gpu_sample(ZcOverlay *h,double *load,double *mhz){
-    *load=*mhz=-1;if(!h->gpu_dir[0])gpu_discover(h);
-    if(!h->gpu_dir[0])return;
+/* Some Panfrost kernels export per-client drm-engine-* nanoseconds in
+   fdinfo instead of devfreq load. Deduplicate GEM clients; show the busiest
+   individual engine, not a misleading sum or whole-GPU utilization. */
+static double gpu_engines(ZcOverlay *h,uint64_t now){
+    DIR *d=opendir("/proc/self/fdinfo");if(!d)return -1;
+    struct dirent *e;uint64_t sums[4]={0},seen[64];unsigned nseen=0,valid=0;
+    while((e=readdir(d))){
+        if(!isdigit((unsigned char)e->d_name[0]))continue;
+        char path[128],b[256],driver[64]={0};uint64_t id=0,ns[4]={0};unsigned bits=0;
+        int hasid=0;
+        snprintf(path,sizeof path,"/proc/self/fdinfo/%.32s",e->d_name);
+        FILE *f=fopen(path,"r");if(!f)continue;
+        while(fgets(b,sizeof b,f)){
+            unsigned long long x;
+            if(sscanf(b,"drm-driver: %63s",driver)==1)continue;
+            if(sscanf(b,"drm-client-id: %llu",&x)==1){id=x;hasid=1;continue;}
+            if(sscanf(b,"drm-engine-fragment: %llu ns",&x)==1){ns[0]=x;bits|=1;}
+            else if(sscanf(b,"drm-engine-vertex-tiler: %llu ns",&x)==1){ns[1]=x;bits|=2;}
+            else if(sscanf(b,"drm-engine-compute: %llu ns",&x)==1){ns[2]=x;bits|=4;}
+            else if(sscanf(b,"drm-engine-vertex: %llu ns",&x)==1){ns[3]=x;bits|=8;}
+        }
+        fclose(f);if(strcmp(driver,"panfrost")||!hasid||!bits||nseen==64)continue;
+        int dup=0;for(unsigned i=0;i<nseen;i++)if(seen[i]==id)dup=1;
+        if(dup)continue;seen[nseen++]=id;valid|=bits;
+        for(unsigned i=0;i<4;i++)if(bits&(1u<<i))sums[i]+=ns[i];
+    }
+    closedir(d);double busiest=-1;
+    if(h->engine_sample_ns&&now>h->engine_sample_ns&&valid==h->engine_valid){
+        for(unsigned i=0;i<4;i++)if((valid&(1u<<i))&&sums[i]>=h->engine_ns[i]){
+            double v=100.0*(sums[i]-h->engine_ns[i])/(now-h->engine_sample_ns);
+            if(v<=100.5&&v>busiest)busiest=v>100?100:v;
+        }
+    }
+    h->engine_sample_ns=now;h->engine_valid=valid;memcpy(h->engine_ns,sums,sizeof sums);
+    return busiest;
+}
+static void gpu_sample(ZcOverlay *h,uint64_t now,double *load,double *mhz){
+    *load=*mhz=-1;h->gpu_source=0;if(!h->gpu_dir[0])gpu_discover(h);
+    if(!h->gpu_dir[0]){*load=gpu_engines(h,now);h->gpu_source=*load>=0?2:0;return;}
     char p[640],b[128];
     snprintf(p,sizeof p,"%s/cur_freq",h->gpu_dir);long long hz=read_num(p);
     if(hz>=0)*mhz=hz/1e6;
@@ -129,9 +165,10 @@ static void gpu_sample(ZcOverlay *h,double *load,double *mhz){
         char *e;double v=strtod(b,&e);
         if(e!=b&&v>=0&&v<=100){
             while(isspace((unsigned char)*e))e++;
-            if(!*e||*e=='@'||*e=='%')*load=v;
+            if(!*e||*e=='@'||*e=='%'){*load=v;h->gpu_source=1;}
         }
     }
+    if(*load<0){*load=gpu_engines(h,now);h->gpu_source=*load>=0?2:0;}
 }
 static double mem_used(void){
     FILE *f=fopen("/proc/meminfo","r");if(!f)return -1;
@@ -189,9 +226,9 @@ int zc_overlay_draw(ZcOverlay *h,rg64 *r,const rg64_zc_control *c,const ZcHudSta
         double queries=sec?(s->queries-h->last_queries)/sec:-1;
         double copied=sec&&copy>=h->last_copy?(copy-h->last_copy)/1024.0/sec:-1;
         double cpu,game,worker,gpu,gpu_freq;
-        cpu_sample(h,now,&cpu,&game,&worker);gpu_sample(h,&gpu,&gpu_freq);
+        cpu_sample(h,now,&cpu,&game,&worker);gpu_sample(h,now,&gpu,&gpu_freq);
         double gm=rss_mb(h->parent),wm=rss_mb(getpid()),ram=mem_used(),freq=cpu_mhz(),temp=cpu_temp();
-        char a[24],b[24],d[24];
+        char a[24],b[24];
         rect(h,0,0,ZC_HUD_W,ZC_HUD_H,0x101820);
         rect(h,0,0,ZC_HUD_W,32,0x1e3542);
         line(h,9,0x9ee5db,"RGDS64  LIVE DIAGNOSTICS");
@@ -199,7 +236,7 @@ int zc_overlay_draw(ZcOverlay *h,rg64 *r,const rg64_zc_control *c,const ZcHudSta
         line(h,65,0xc3d1d8,"HOST TASK %s  P95 %s MS",num(a,mean(s->task),""),num(b,s->task->n?rg64_quantile(s->task,95):-1,""));
         line(h,85,0xc3d1d8,"DEPTH %s MS  SWAP %s MS",num(a,mean(s->depth),""),num(b,mean(s->swap),""));
         rect(h,12,106,488,1,0x45606a);
-        line(h,117,0x9ee5db,"CPU %s  GPU %s",num(a,cpu,"%"),num(b,gpu,"%"));
+        line(h,117,0x9ee5db,"CPU %s  GPU%s %s",num(a,cpu,"%"),h->gpu_source==2?" ENG":"",num(b,gpu,"%"));
         line(h,138,0xc3d1d8,"GAME CPU %s  WORKER %s",num(a,game,"%"),num(b,worker,"%"));
         line(h,158,0xc3d1d8,"CPU MAX %s  GPU %s MHZ",num(a,freq,""),num(b,gpu_freq,""));
         line(h,178,0xc3d1d8,"CPU TEMP %s C  RAM %s",num(a,temp,""),num(b,ram,"%"));
@@ -212,8 +249,8 @@ int zc_overlay_draw(ZcOverlay *h,rg64 *r,const rg64_zc_control *c,const ZcHudSta
         line(h,311,0xc3d1d8,"CAP READ %llu  VI DEFER %llu",(unsigned long long)s->diagnostic_reads,(unsigned long long)s->vi_deferred);
         line(h,331,0xc3d1d8,"INTERVAL %d  FINISH %d",s->swap_interval,s->finish_before_swap);
         line(h,355,0xe8b86d,"HOST SWAPS ONLY / CPU 100%=1 CORE");
-        fprintf(stderr,"[zc-hud] ns=%llu tasks=%u presents=%u present_s=%.3f task_s=%.3f cpu_pct=%.2f game_cpu_pct=%.2f worker_cpu_pct=%.2f gpu_pct=%.2f gpu_mhz=%.1f cpu_max_mhz=%.1f cpu_temp_c=%.1f ram_pct=%.2f game_rss_mib=%.2f worker_rss_mib=%.2f readbacks=%llu depth_queries=%u depth_batches=%u known_far=%llu cache_hits=%llu static_copied_kib=%llu static_scanned_kib=%llu static_shared_kib=%u diagnostic_reads=%llu task_mean_ms=%.3f task_p95_ms=%.2f depth_mean_ms=%.3f swap_mean_ms=%.3f\n",
-            (unsigned long long)now,s->tasks,s->presents,fps,tps,cpu,game,worker,gpu,gpu_freq,freq,temp,ram,gm,wm,
+        fprintf(stderr,"[zc-hud] ns=%llu tasks=%u presents=%u present_s=%.3f task_s=%.3f cpu_pct=%.2f game_cpu_pct=%.2f worker_cpu_pct=%.2f gpu_pct=%.2f gpu_source=%s gpu_mhz=%.1f cpu_max_mhz=%.1f cpu_temp_c=%.1f ram_pct=%.2f game_rss_mib=%.2f worker_rss_mib=%.2f readbacks=%llu depth_queries=%u depth_batches=%u known_far=%llu cache_hits=%llu static_copied_kib=%llu static_scanned_kib=%llu static_shared_kib=%u diagnostic_reads=%llu task_mean_ms=%.3f task_p95_ms=%.2f depth_mean_ms=%.3f swap_mean_ms=%.3f\n",
+            (unsigned long long)now,s->tasks,s->presents,fps,tps,cpu,game,worker,gpu,h->gpu_source==1?"devfreq":h->gpu_source==2?"client_engine_max":"unavailable",gpu_freq,freq,temp,ram,gm,wm,
             (unsigned long long)rs.readbacks,s->queries,s->batches,(unsigned long long)s->known_far,(unsigned long long)s->cache_hits,
             (unsigned long long)copy,(unsigned long long)scan,shared,(unsigned long long)s->diagnostic_reads,
             mean(s->task),s->task->n?rg64_quantile(s->task,95):-1,mean(s->depth),mean(s->swap));
