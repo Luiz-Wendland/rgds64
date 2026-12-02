@@ -1,0 +1,62 @@
+#define _GNU_SOURCE
+#include "rg64_oot_local.h"
+#include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <time.h>
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0x100000
+#endif
+#define CHECK(x) do{if(!(x)){fprintf(stderr,"local test line %d: %s\n",__LINE__,#x);goto done;}}while(0)
+typedef struct {rg64_oot_local *s;uintptr_t addr;} Vi;
+static void *vi_thread(void *p){Vi *v=p;return (void*)(uintptr_t)!rg64_oot_local_vi(v->s,v->addr);}
+static int wait_present(rg64_oot_local *s,uint64_t want,rg64_oot_local_stats *st){
+    const struct timespec wait={0,5000000};
+    for(int i=0;i<400;i++){
+        if(!rg64_oot_local_get_stats(s,st))return 0;
+        if(st->submitted_presents>=want)return st->submitted_presents==want;
+        nanosleep(&wait,NULL);
+    }
+    return 0;
+}
+int main(int argc,char **argv){
+    int window=argc==2&&!strcmp(argv[1],"--window");
+    if(argc>1&&!window)return 2;
+    const uintptr_t base=0x80000000u,color=base+0x10000u;
+    const uint32_t bytes=4u<<20;
+    int rc=1;rg64_oot_local *s=NULL;
+    void *ram=mmap((void*)base,bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0);
+    CHECK(ram==(void*)base);
+    uint32_t *dl=ram;uint8_t *fb=(void*)color;
+    uint32_t fill[]={0xff10013fu,(uint32_t)color,0xef300000u,0,0xf7000000u,0xf801f801u,
+        0xf6000000u|(1276u<<12)|956u,0,0xdf000000u,0};
+    memcpy(dl,fill,sizeof fill);memset(fb,0x5a,320*240*2);
+    rg64_oot_local_config cfg={RG64_OOT_LOCAL_ABI,(uint32_t)(base+bytes),window,640,480,640,480,0};
+    char error[512]={0};s=rg64_oot_local_start(&cfg,error,sizeof error);
+    if(!s)fprintf(stderr,"%s\n",error);
+    CHECK(s);
+    Vi v={s,color};pthread_t thread;void *result=(void*)1;
+    CHECK(!pthread_create(&thread,NULL,vi_thread,&v)&&!pthread_join(thread,&result)&&!result);
+    rg64_oot_local_stats st;
+    CHECK(rg64_oot_local_get_stats(s,&st)&&st.submitted_presents==0);
+    uint32_t commands;
+    CHECK(rg64_oot_local_task(s,base,&commands)&&commands>0);
+    CHECK(wait_present(s,1,&st)&&st.tasks==1&&st.gpu.readbacks==0&&st.swaps==(unsigned)window);
+    CHECK(fb[0]==0x5a&&fb[1]==0x5a);
+    CHECK(rg64_oot_local_sync(s,color,320*240*2)&&fb[0]==0xf8&&fb[1]==1);
+    fill[5]=0x07c107c1;memcpy(dl,fill,sizeof fill);
+    CHECK(rg64_oot_local_task(s,base,&commands));
+    CHECK(wait_present(s,2,&st)&&st.tasks==2&&st.swaps==(unsigned)window*2);
+    CHECK(rg64_oot_local_sync(s,color,320*240*2)&&fb[0]==7&&fb[1]==0xc1);
+    CHECK(rg64_oot_local_vi(s,0)&&wait_present(s,3,&st));
+    CHECK(st.swaps==(unsigned)window*3&&!rg64_oot_local_failed(s));
+    rg64_oot_local_stop(s);
+    CHECK(!rg64_oot_local_task(s,base,&commands)&&!rg64_oot_local_vi(s,color));
+    puts("Native threaded OoT: direct guest data, VI, color sync, teardown passed");
+    rc=0;
+done:
+    rg64_oot_local_destroy(s);
+    if(ram!=MAP_FAILED)munmap(ram,bytes);
+    return rc;
+}

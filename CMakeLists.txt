@@ -164,6 +164,14 @@ if(RG64_OOT_SOURCE)
     set_tests_properties(oot-native-direct PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1" TIMEOUT 60)
     set(oot_targets rgds64-oot-adapter rgds64-oot-replay rgds64-oot-bridge rgds64-oot-s2dex-test rgds64-oot-native)
     if(RG64_BUILD_SDL2)
+        add_library(rgds64-oot-local STATIC adapters/oot/local.c)
+        add_library(RGDS64::oot_local ALIAS rgds64-oot-local)
+        target_link_libraries(rgds64-oot-local PUBLIC rgds64-oot-native rgds-owner rgds-native-sdl)
+        target_compile_options(rgds64-oot-local PRIVATE -Wall -Wextra -Wpedantic)
+        add_executable(rgds64-oot-local-test tests/oot-local.c)
+        target_link_libraries(rgds64-oot-local-test PRIVATE rgds64-oot-local)
+        add_test(NAME oot-local-threaded COMMAND rgds64-oot-local-test)
+        set_tests_properties(oot-local-threaded PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1" TIMEOUT 60)
         add_library(rgds64-oot-zc-client STATIC adapters/oot/zc_client.c)
         target_include_directories(rgds64-oot-zc-client PUBLIC include)
         target_compile_options(rgds64-oot-zc-client PRIVATE -Wall -Wextra -Wpedantic)
@@ -215,6 +223,11 @@ if(RG64_OOT_SOURCE)
             set_tests_properties(oot-sdl-window PROPERTIES
                 ENVIRONMENT "SDL_VIDEODRIVER=x11;SDL_VIDEO_X11_FORCE_EGL=1;LIBGL_ALWAYS_SOFTWARE=1"
                 TIMEOUT 120)
+            add_test(NAME oot-local-sdl COMMAND "${XVFB_RUN}" -a
+                $<TARGET_FILE:rgds64-oot-local-test> --window)
+            set_tests_properties(oot-local-sdl PROPERTIES
+                ENVIRONMENT "SDL_VIDEODRIVER=x11;SDL_VIDEO_X11_FORCE_EGL=1;LIBGL_ALWAYS_SOFTWARE=1"
+                TIMEOUT 60)
             add_test(NAME oot-zc-sdl COMMAND "${XVFB_RUN}" -a
                 $<TARGET_FILE:rgds64-oot-zc-test> $<TARGET_FILE:rgds64-oot-zc> --window)
             set_tests_properties(oot-zc-sdl PROPERTIES
