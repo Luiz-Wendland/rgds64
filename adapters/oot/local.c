@@ -244,13 +244,9 @@ static int tick(void *p){
         if(s->fi_active){
             Rg64NativeFiBatch *b=&s->fi[s->fi_slot];addr=b->addr;
             if(!rg64_oot_native_fi_matches(s->native,addr,b)){cancel_fi(s);return 1;}
-            fi_index=rgds_fi_due(s->fi_active,now-s->fi_start);
-            if(fi_index==-2){cancel_fi(s);force=1;fi_index=-1;}
+            fi_index=rgds_fi_take(&s->fi_active,now-s->fi_start,&s->fi_dropped);
+            if(fi_index==-2){force=1;fi_index=-1;}
             else if(fi_index<0)return 1;
-            else{
-                for(int i=0;i<fi_index;i++)if(s->fi_active&(1u<<i))s->fi_dropped++;
-                s->fi_active&=~((2u<<(unsigned)fi_index)-1u);
-            }
         }else if(!s->pending&&!force)return 1;
     }
     uint64_t compose_start=s->profiling?rg64_now_ns():0;
