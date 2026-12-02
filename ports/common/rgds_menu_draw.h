@@ -19,6 +19,9 @@ void rgds_menu_draw(RgdsMenuRect rect, void *ctx, int width, int height,
 void rgds_menu_hud(RgdsMenuRect rect, void *ctx, int width, int height,
                    const char *label);
 
+void rgds_menu_metrics(RgdsMenuRect rect, void *ctx, int width, int height,
+                       const char *const *rows, int count);
+
 #ifdef __cplusplus
 }
 #endif

@@ -12,7 +12,7 @@ struct rg64_oot_native {
     rg64 *r;
     RgdsMemory memory;
     pthread_t owner;
-    uint32_t end,last_addr,overlay;
+    uint32_t end,last_addr,overlay,hud;
     int overlay_w,overlay_h;
     int attach,width,height,failed,last_valid;
     uint64_t tasks,presents,last_generation;
@@ -104,6 +104,18 @@ int rg64_oot_native_overlay(rg64_oot_native *n,const void *pixels,int sw,int sh,
     if(sw!=n->overlay_w||sh!=n->overlay_h)return 0;
     if(pixels&&!rg64_color_upload(n->r,n->overlay,pixels,(size_t)sw*sh*4))return fail(n);
     return rg64_present_layer(n->r,n->overlay,x,y,w,h,0)||fail(n);
+}
+int rg64_oot_native_hud(rg64_oot_native *n,const void *pixels,int sw,int sh,
+                        int x,int y,int w,int h){
+    if(!ready(n)||sw!=432||sh!=128||x<0||y<0||w<1||h<1||
+       x>=n->width||y>=n->height||w>n->width-x||h>n->height-y)return 0;
+    if(!n->hud){
+        if(!pixels)return 0;
+        n->hud=rg64_color_create(n->r,sw,sh);
+        if(!n->hud)return fail(n);
+    }
+    if(pixels&&!rg64_color_upload(n->r,n->hud,pixels,(size_t)sw*sh*4))return fail(n);
+    return rg64_present_layer(n->r,n->hud,x,y,w,h,0)||fail(n);
 }
 int rg64_oot_native_stats(rg64_oot_native *n,rg64_stats *s,uint64_t *tasks,uint64_t *presents){
     if(!ready(n)||!s||!tasks||!presents||!rg64_get_stats(n->r,s))return 0;

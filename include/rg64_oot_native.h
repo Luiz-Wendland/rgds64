@@ -39,6 +39,9 @@ int rg64_oot_native_present(rg64_oot_native *n,uintptr_t addr,
  * NULL reuses the existing texture. Fixed source extent per session. */
 int rg64_oot_native_overlay(rg64_oot_native *n,const void *pixels,int sw,int sh,
                             int x,int y,int width,int height);
+/* Independent fixed 432x128 performance HUD; no readback. */
+int rg64_oot_native_hud(rg64_oot_native *n,const void *pixels,int sw,int sh,
+                        int x,int y,int width,int height);
 int rg64_oot_native_stats(rg64_oot_native *n,rg64_stats *stats,uint64_t *tasks,
                           uint64_t *submitted_presents);
 int rg64_oot_native_close(rg64_oot_native *n);

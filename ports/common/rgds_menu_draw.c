@@ -188,3 +188,17 @@ void rgds_menu_hud(RgdsMenuRect rect, void *ctx, int width, int height,
     box(&p, 2 * s, 2 * s, s, 11 * s, ACCENT);
     label(&p, 4 * s, 4 * s, 6 * n * s, s, text, INK);
 }
+
+/* Compact multi-line telemetry: same font as the shared menu, no extra
+ * graphics context. The caller supplies an independent cached texture. */
+void rgds_menu_metrics(RgdsMenuRect rect,void *ctx,int width,int height,
+                       const char *const *rows,int count)
+{
+    if(!rect||!rows||count<=0||width<20||height<12)return;
+    const struct Panel p={rect,ctx,width,height};
+    const int s=width>=360?2:1, pad=4*s, pitch=9*s;
+    box(&p,0,0,width,height,SHADOW);
+    box(&p,0,0,s,height,ACCENT);
+    for(int i=0;i<count&&pad+i*pitch+7*s<=height;i++)
+        label(&p,pad,pad+i*pitch,width-2*pad,s,rows[i],i==0?ACCENT:INK);
+}
