@@ -36,7 +36,7 @@ struct rg64 {
     EGLContext context;
     EGLSurface surface;
     int owns_egl;
-    GLuint program, vao, vbo, white, black;
+    GLuint program, material_vertex_shader, vao, vbo, white, black;
     GLuint present_program,present_sampler[2],present_vao;
     int present_mode,sampled_depth;
     GLuint depth_probe_program,depth_probe_fbo,depth_probe_color;
@@ -149,16 +149,31 @@ static void err(char *out, size_t n, const char *msg) {
 }
 static GLuint shader(GLenum type, const char *source, char *out, size_t n) {
     GLuint s = glCreateShader(type);
-    if (!s) return 0;
+    if (!s) {err(out,n,"glCreateShader failed");return 0;}
     glShaderSource(s, 1, &source, NULL);
     glCompileShader(s);
     GLint ok = 0;
     glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
     if (!ok) {
-        char log[1024]; glGetShaderInfoLog(s, sizeof log, NULL, log);
+        char log[1024]="shader compilation failed"; glGetShaderInfoLog(s, sizeof log, NULL, log);
         err(out,n,log); glDeleteShader(s); return 0;
     }
     return s;
+}
+/* Link without transferring ownership of either shader. The retained
+ * material vertex shader belongs to this renderer's context. */
+static GLuint link_program(GLuint v,GLuint f,char *out,size_t n){
+    GLuint program=glCreateProgram();
+    if(!program){err(out,n,"glCreateProgram failed");return 0;}
+    glAttachShader(program,v);glAttachShader(program,f);glLinkProgram(program);
+    GLint ok=0;glGetProgramiv(program,GL_LINK_STATUS,&ok);
+    if(!ok){
+        char log[1024]="program link failed";
+        glGetProgramInfoLog(program,sizeof log,NULL,log);
+        err(out,n,log);glDeleteProgram(program);return 0;
+    }
+    glDetachShader(program,v);glDetachShader(program,f);
+    return program;
 }
 static const char *vertex_source = "#version 300 es\nlayout(location=0) in vec4 p;layout(location=1) in vec2 uv;layout(location=2) in vec4 c;out vec2 t;out vec4 shade;uniform highp int affine_shade;void main(){gl_Position=p;t=uv;shade=affine_shade!=0?c*p.w:c;}\n";
 static MaterialProgram *material_program(rg64 *r,const rg64_material *m,int resident_decal){
@@ -175,21 +190,20 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m,int resi
     }
     r->stats.shader_misses++;
     uint64_t started=profile_start(r);
-    if(r->profiling&&slot->program)r->profile.shader_evictions++;
     rg64_combiner c;
     char fragment[8192],log[1024]="shader compile failed";
     rg64_decode_combiner(&c,w0,m->combine_w1);
     if(!rg64_combiner_fragment(&c,m->cycles,tile_modes,resident_decal,fragment,sizeof fragment))return NULL;
-    GLuint v=shader(GL_VERTEX_SHADER,vertex_source,log,sizeof log);
-    if(!v){fprintf(stderr,"rgds64: %s\n",log);return NULL;}
     GLuint f=shader(GL_FRAGMENT_SHADER,fragment,log,sizeof log);
-    if(!f){fprintf(stderr,"rgds64: %s\n",log);glDeleteShader(v);return NULL;}
-    GLuint program=glCreateProgram();
-    glAttachShader(program,v);glAttachShader(program,f);glLinkProgram(program);
-    glDeleteShader(v);glDeleteShader(f);
-    GLint ok=0;glGetProgramiv(program,GL_LINK_STATUS,&ok);
-    if(!ok){glGetProgramInfoLog(program,sizeof log,NULL,log);fprintf(stderr,"rgds64: %s\n",log);glDeleteProgram(program);return NULL;}
-    if(slot->program)glDeleteProgram(slot->program);
+    if(!f){fprintf(stderr,"rgds64: %s\n",log);return NULL;}
+    GLuint program=link_program(r->material_vertex_shader,f,log,sizeof log);
+    glDeleteShader(f);
+    if(!program){fprintf(stderr,"rgds64: %s\n",log);return NULL;}
+    /* Keep the victim intact until the replacement has linked. */
+    if(slot->program){
+        if(r->profiling)r->profile.shader_evictions++;
+        glDeleteProgram(slot->program);
+    }
     *slot=(MaterialProgram){.w0=w0,.w1=m->combine_w1,.cycles=m->cycles,.modes=modes,.program=program,
         .age=++r->shader_age,.textures=rg64_combiner_textures(&c,m->cycles)};
 #define LOC(name) slot->name=glGetUniformLocation(program,#name)
@@ -209,15 +223,13 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m,int resi
 }
 static int init_gl(rg64 *r, char *out, size_t n) {
     const char *fs = "#version 300 es\nprecision highp float;in vec2 t;in vec4 shade;uniform sampler2D tex;uniform highp int affine_shade;out vec4 frag;void main(){frag=texture(tex,t)*(affine_shade!=0?shade*gl_FragCoord.w:shade);}\n";
-    GLuint v=shader(GL_VERTEX_SHADER,vertex_source,out,n);
-    if (!v) return 0;
+    r->material_vertex_shader=shader(GL_VERTEX_SHADER,vertex_source,out,n);
+    if(!r->material_vertex_shader)return 0;
     GLuint f=shader(GL_FRAGMENT_SHADER,fs,out,n);
-    if (!f) {glDeleteShader(v);return 0;}
-    r->program=glCreateProgram();
-    glAttachShader(r->program,v);glAttachShader(r->program,f);
-    glLinkProgram(r->program);glDeleteShader(v);glDeleteShader(f);
-    GLint ok=0;glGetProgramiv(r->program,GL_LINK_STATUS,&ok);
-    if (!ok) {char log[1024];glGetProgramInfoLog(r->program,sizeof log,NULL,log);err(out,n,log);return 0;}
+    if(!f)return 0;
+    r->program=link_program(r->material_vertex_shader,f,out,n);
+    glDeleteShader(f);
+    if(!r->program)return 0;
     use_program(r,r->program);
     r->sampler=glGetUniformLocation(r->program,"tex");
     r->affine_shade=glGetUniformLocation(r->program,"affine_shade");
@@ -368,6 +380,7 @@ void rg64_destroy(rg64 *r) {
             for(unsigned i=0;i<PROGRAM_CACHE_SIZE;++i)if(r->shaders[i].program)glDeleteProgram(r->shaders[i].program);
             glDeleteBuffers(1,&r->vbo);
             glDeleteVertexArrays(1,&r->vao);glDeleteProgram(r->program);
+            if(r->material_vertex_shader)glDeleteShader(r->material_vertex_shader);
             if(r->owns_egl)eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
         }
         if(r->owns_egl){
@@ -621,12 +634,7 @@ static int init_present(rg64 *r){
     GLuint v=shader(GL_VERTEX_SHADER,vs,error,sizeof error);
     GLuint f=v?shader(GL_FRAGMENT_SHADER,fs,error,sizeof error):0;
     GLuint program=0;
-    if(v&&f){
-        program=glCreateProgram();glAttachShader(program,v);glAttachShader(program,f);
-        glLinkProgram(program);
-        GLint ok=0;glGetProgramiv(program,GL_LINK_STATUS,&ok);
-        if(!ok){glGetProgramInfoLog(program,sizeof error,NULL,error);glDeleteProgram(program);program=0;}
-    }
+    if(v&&f)program=link_program(v,f,error,sizeof error);
     if(v)glDeleteShader(v);
     if(f)glDeleteShader(f);
     if(!program){fprintf(stderr,"RGDS64 present shader: %s\n",error);return 0;}
@@ -662,11 +670,7 @@ static int init_background(rg64 *r){
     char error[1024]={0};
     GLuint v=shader(GL_VERTEX_SHADER,vs,error,sizeof error);
     GLuint f=v?shader(GL_FRAGMENT_SHADER,fs,error,sizeof error):0,program=0;
-    if(v&&f){
-        program=glCreateProgram();glAttachShader(program,v);glAttachShader(program,f);glLinkProgram(program);
-        GLint linked=0;glGetProgramiv(program,GL_LINK_STATUS,&linked);
-        if(!linked){glGetProgramInfoLog(program,sizeof error,NULL,error);glDeleteProgram(program);program=0;}
-    }
+    if(v&&f)program=link_program(v,f,error,sizeof error);
     if(v)glDeleteShader(v);
     if(f)glDeleteShader(f);
     if(!program){fprintf(stderr,"RGDS64 background shader: %s\n",error);return 0;}
@@ -715,11 +719,7 @@ static int init_depth_probe(rg64 *r){
     char error[1024]={0};
     GLuint v=shader(GL_VERTEX_SHADER,vs,error,sizeof error);
     GLuint f=v?shader(GL_FRAGMENT_SHADER,fs,error,sizeof error):0,program=0;
-    if(v&&f){
-        program=glCreateProgram();glAttachShader(program,v);glAttachShader(program,f);glLinkProgram(program);
-        GLint linked=0;glGetProgramiv(program,GL_LINK_STATUS,&linked);
-        if(!linked){glGetProgramInfoLog(program,sizeof error,NULL,error);glDeleteProgram(program);program=0;}
-    }
+    if(v&&f)program=link_program(v,f,error,sizeof error);
     if(v)glDeleteShader(v);if(f)glDeleteShader(f);
     if(!program){fprintf(stderr,"depth probe shader: %s\n",error);return 0;}
     GLuint color=alloc_texture(r,RG64_DEPTH_BATCH_MAX,1,NULL),fbo=0;
