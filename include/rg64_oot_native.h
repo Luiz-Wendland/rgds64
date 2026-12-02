@@ -7,6 +7,8 @@
  * The caller already owns and maps its guest memory at 0x80000000, with all
  * referenced display lists, textures and buffers accessible below guest_end.
  * No allocation/remapping of guest memory, subprocess, memfd, or IPC.
+ * Linux mapping snapshot validates public call ranges; keep mappings stable.
+ * Nested display-list pointers remain trusted donor input, not sandboxed.
  * Every call (including close) belongs to ONE graphics-owner thread.
  * Do not concurrently use a second donor interpreter, or access guest
  * buffers from game threads while a graphics operation owns them.

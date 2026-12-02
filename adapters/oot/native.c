@@ -1,6 +1,7 @@
 #include "rg64_oot_native.h"
 #include "oot_gpu_hooks.h"
-#include "rg64_oot_zc_wire.h"
+#include "rg64_oot_guest.h"
+#include "rgds_memory.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -9,6 +10,7 @@
 
 struct rg64_oot_native {
     rg64 *r;
+    RgdsMemory memory;
     pthread_t owner;
     uint32_t end,last_addr,overlay;
     int overlay_w,overlay_h;
@@ -18,14 +20,15 @@ struct rg64_oot_native {
 static atomic_int used;
 static int owner(rg64_oot_native *n){return n&&pthread_equal(n->owner,pthread_self());}
 static int ready(rg64_oot_native *n){return owner(n)&&!n->failed;}
-static int range(rg64_oot_native *n,uintptr_t addr,uint32_t bytes){
-    return bytes&&addr>=RG64_ZC_BASE&&addr<n->end&&bytes<=n->end-addr;
+static int range(rg64_oot_native *n,uintptr_t addr,uint32_t bytes,unsigned access){
+    return addr>=RG64_OOT_GUEST_BASE&&addr<n->end&&bytes<=n->end-addr&&
+           rgds_memory_contains(&n->memory,addr,bytes,access);
 }
 static int fail(rg64_oot_native *n){n->failed=1;return 0;}
 static void error_msg(char *e,size_t cap,const char *msg){if(e&&cap)snprintf(e,cap,"%s",msg);}
 rg64_oot_native *rg64_oot_native_open(uint32_t end,int width,int height,int attach,
                                     char *error,size_t error_size){
-    if(end<=RG64_ZC_BASE||end>RG64_ZC_BASE+RG64_ZC_SPAN||width<=0||height<=0){
+    if(end<=RG64_OOT_GUEST_BASE||end>RG64_OOT_GUEST_BASE+RG64_OOT_GUEST_SPAN||width<=0||height<=0){
         error_msg(error,error_size,"invalid guest/drawable bounds");return NULL;
     }
     int expected=0;
@@ -34,6 +37,9 @@ rg64_oot_native *rg64_oot_native_open(uint32_t end,int width,int height,int atta
     }
     rg64_oot_native *n=calloc(1,sizeof *n);
     if(!n){atomic_store(&used,0);error_msg(error,error_size,"native allocation failed");return NULL;}
+    if(!rgds_memory_snapshot(&n->memory,RG64_OOT_GUEST_BASE,end)){
+        free(n);atomic_store(&used,0);error_msg(error,error_size,"guest mappings unavailable");return NULL;
+    }
     n->r=attach?rg64_attach_current(width,height,error,error_size):rg64_create(width,height,error,error_size);
     if(!n->r){free(n);atomic_store(&used,0);return NULL;}
     if(!rg64_set_present_mode(n->r,RG64_PRESENT_TEXTURE)||!oot_gpu_live_start(n->r)){
@@ -46,7 +52,7 @@ rg64_oot_native *rg64_oot_native_open(uint32_t end,int width,int height,int atta
     return n;
 }
 int rg64_oot_native_task(rg64_oot_native *n,uintptr_t dl,uint32_t *commands){
-    if(!ready(n)||!commands||!range(n,dl,8)||(dl&7u))return 0;
+    if(!ready(n)||!commands||!range(n,dl,8,RGDS_MEM_READ)||(dl&7u))return 0;
     if(!oot_gpu_live_begin_task())return fail(n);
     gx_hr_pass_begin();
     int rc=gx_render((uint32_t)dl,NULL);
@@ -54,23 +60,23 @@ int rg64_oot_native_task(rg64_oot_native *n,uintptr_t dl,uint32_t *commands){
     *commands=gx.nCmd;n->tasks++;return 1;
 }
 int rg64_oot_native_sync(rg64_oot_native *n,uintptr_t addr,uint32_t bytes){
-    if(!ready(n)||!range(n,addr,bytes))return 0;
-    uint32_t colors[RG64_ZC_MAX_COLORS];unsigned count=0;
-    return oot_gpu_live_sync((uint32_t)addr,bytes,colors,RG64_ZC_MAX_COLORS,&count)||fail(n);
+    if(!ready(n)||!range(n,addr,bytes,RGDS_MEM_READ|RGDS_MEM_WRITE))return 0;
+    uint32_t colors[RG64_OOT_MAX_COLORS];unsigned count=0;
+    return oot_gpu_live_sync((uint32_t)addr,bytes,colors,RG64_OOT_MAX_COLORS,&count)||fail(n);
 }
 int rg64_oot_native_invalidate(rg64_oot_native *n,uintptr_t addr,uint32_t bytes){
-    if(!ready(n)||!range(n,addr,bytes))return 0;
+    if(!ready(n)||!range(n,addr,bytes,RGDS_MEM_READ))return 0;
     return oot_gpu_live_invalidate((uint32_t)addr,bytes)||fail(n);
 }
 int rg64_oot_native_depth(rg64_oot_native *n,uintptr_t addr,const int xy[][2],
                           unsigned count,uint32_t *words){
     if(!ready(n)||!xy||!words||!count||count>RG64_DEPTH_BATCH_MAX||
-       !range(n,addr,RG64_ZC_COLOR_BYTES))return 0;
+       !range(n,addr,RG64_OOT_COLOR_BYTES,RGDS_MEM_READ))return 0;
     for(unsigned i=0;i<count;i++)if(xy[i][0]<0||xy[i][0]>=320||xy[i][1]<0||xy[i][1]>=240)return 0;
     return oot_gpu_live_depth_many((uint32_t)addr,xy,count,words)||fail(n);
 }
 int rg64_oot_native_present(rg64_oot_native *n,uintptr_t addr,int x,int y,int w,int h,int force){
-    if(!ready(n)||(addr&&!range(n,addr,RG64_ZC_COLOR_BYTES)))return 0;
+    if(!ready(n)||(addr&&!range(n,addr,RG64_OOT_COLOR_BYTES,RGDS_MEM_READ)))return 0;
     if(n->attach&&!rg64_refresh_drawable(n->r,&n->width,&n->height))return fail(n);
     if(x<0||y<0||w<=0||h<=0||x>=n->width||y>=n->height||
        w>n->width-x||h>n->height-y)return 0;
