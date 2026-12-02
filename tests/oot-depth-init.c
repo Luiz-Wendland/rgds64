@@ -1,0 +1,90 @@
+#define _GNU_SOURCE
+#include "oot_gpu_hooks.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+
+#define BASE 0x80000000u
+#define SPAN (4u<<20)
+#define FB (BASE+0x10000u)
+#define Z (BASE+0x40000u)
+#define REF (BASE+0x70000u)
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0x100000
+#endif
+#define CHECK(x) do{if(!(x)){fprintf(stderr,"depth init test line %d: %s\n",__LINE__,#x);goto done;}}while(0)
+static void set16(uint8_t *p,uint32_t v){p[0]=v>>8;p[1]=v;}
+static uint16_t get16(const uint8_t *p){return (uint16_t)(p[0]<<8|p[1]);}
+static unsigned pixel(int x,int y){return 2u*(320u*(unsigned)y+(unsigned)x);}
+static void select_fb(uint32_t addr){
+    gx.cimgRaw=gx.cimg.addr=(uint8_t*)(uintptr_t)addr;
+    gx.cimgRawW=gx.cimg.width=320;gx.cimg.fmt=0;gx.cimg.siz=2;
+    gx.zimgRaw=gx.zimg=(uint8_t*)(uintptr_t)Z;
+    gx.maxYc=gx.maxYz=239;gx.hrActive=0;gx.cle=0;
+}
+int main(int argc,char **argv){
+    int legacy=argc==2&&!strcmp(argv[1],"--legacy"),rc=1,started=0;
+    rg64 *r=NULL;
+    void *mem=mmap((void*)(uintptr_t)BASE,SPAN,PROT_READ|PROT_WRITE,
+                   MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0);
+    CHECK(mem==(void*)(uintptr_t)BASE);
+    if(legacy)CHECK(!unsetenv("RG64_OOT_RESTORE_DEPTH"));
+    else CHECK(!setenv("RG64_OOT_RESTORE_DEPTH","1",1));
+    uint8_t *fb=(void*)(uintptr_t)FB,*ref=(void*)(uintptr_t)REF,*z=(void*)(uintptr_t)Z;
+    gx_ram_end=BASE+SPAN;gx_rdp_init();
+    gx_fast=0;gx_hr_max=gx_hr_max_opt=320;gx_hr_fixo=1;gx_pontilhado=0;
+    gx.geom=GX_G_ZBUFFER;gx.omH=0;gx.omL=GX_RM_Z_CMP;
+    gx.scissorX0=gx.scissorY0=0;gx.scissorX1=320;gx.scissorY1=240;
+    gx.combW0=(15u<<5)|31u;
+    gx.combW1=(15u<<24)|(7u<<21)|(7u<<18)|(4u<<6)|(7u<<3)|4u;
+    char err[512];r=rg64_create(320,240,err,sizeof err);CHECK(r);
+    CHECK(oot_gpu_live_start(r));started=1;
+    const int xy[4][2]={{80,70},{240,70},{80,170},{240,170}};
+    const int shade[4]={255,0,0,255};
+    const float pos[3][2]={{0,0},{320,0},{160,320}};
+    /* Keep all probe positions inside a full-screen rectangle (2 triangles). */
+    GxVtx v[4]={{0}};
+    (void)pos;
+    v[0].sx=0;v[0].sy=0;v[1].sx=320;v[1].sy=0;
+    v[2].sx=320;v[2].sy=240;v[3].sx=0;v[3].sy=240;
+    for(unsigned i=0;i<4;i++){v[i].sz=.5f;v[i].w=1;v[i].r=v[i].a=255;}
+    for(int pass=0;pass<2;pass++){
+        /* CPU owns both complete ranges before writing. */
+        CHECK(oot_gpu_live_invalidate(FB,320*240*2));
+        CHECK(oot_gpu_live_invalidate(Z,320*240*2));
+        for(int y=0;y<240;y++)for(int x=0;x<320;x++){
+            unsigned i=pixel(x,y);
+            /* Distinct rows and columns detect vertical upload inversion.
+             * Change the pattern between passes to test invalidation. */
+            int near=((y<120)^(x<160)^pass);
+            uint32_t z18=near?65536u:196608u;
+            set16(z+i,(gx_zcomp(z18)<<2)|3u);
+            set16(fb+i,0x003f);set16(ref+i,0x003f);
+        }
+        select_fb(REF);gx_pipe_begin();
+        for(unsigned i=0;i<4;i++)gx_pipe_px(xy[i][0],xy[i][1],131072,1,0,shade,0,0);
+        select_fb(FB);CHECK(oot_gpu_live_begin_task());
+        oot_gpu_tri(&v[0],&v[1],&v[2]);oot_gpu_tri(&v[0],&v[2],&v[3]);
+        CHECK(oot_gpu_live_end_task());
+        rg64_stats stats;CHECK(rg64_get_stats(r,&stats));
+        CHECK(stats.readbacks==(uint64_t)pass*(legacy?1:2));
+        uint32_t words[4];CHECK(oot_gpu_live_depth_many(Z,xy,4,words));
+        uint32_t addresses[16];unsigned count=0;
+        CHECK(oot_gpu_live_sync(FB,320*240*2,addresses,16,&count)&&count==1);
+        for(unsigned i=0;i<4;i++){
+            unsigned p=pixel(xy[i][0],xy[i][1]);
+            uint16_t want=get16(ref+p),got=get16(fb+p);
+            CHECK(want==0x003f||want==0xf801);
+            if(legacy){CHECK(words[i]==0xfffc&&got==0xf801);}
+            else {CHECK(words[i]==(get16(z+p)&0xfffcu));CHECK(got==want);}
+        }
+    }
+    puts(legacy?"Legacy far-depth mismatch reproduced against software reference":
+                "Imported depth matches donor occlusion and CPU depth queries across invalidation");
+    rc=0;
+done:
+    if(started)oot_gpu_stop();else if(r)rg64_destroy(r);
+    if(mem!=MAP_FAILED)munmap(mem,SPAN);
+    return rc;
+}

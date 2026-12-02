@@ -46,7 +46,8 @@ typedef struct {
     unsigned nc,nd;
     uint32_t bound_c,bound_d;
     int bound_w,bound_h;
-    unsigned trace_binds;int trace,legacy_raster,legacy_blender;
+    unsigned trace_binds;int trace,legacy_raster,legacy_blender,restore_depth;
+    uint64_t depth_imports,depth_import_skipped;
     struct {uint32_t color_addr,depth_addr,color,depth,scratch;int phase,color_clear,depth_clear,valid;uint64_t draws,exports;} preview;
     int sc[4],failed,live,fi_pass,approx_blend,approx_depth,approx_fog,approx_alpha;
     uint64_t triangles,rectangles,uploads,bg_draws,bg_uploads,bg_hits,bg_resident,generation;
@@ -167,17 +168,48 @@ static int clear_depth(Img *d,float z,int x0,int y0,int x1,int y1){
        !rg64_clear(a.r,RG64_CLEAR_DEPTH,NULL,z))return fail("depth clear");
     return 1;
 }
+/* Do not import potentially stale RAM after a GPU-owned color/depth role
+ * change. The ownership/invalidation contract is still required; this
+ * experiment does not emulate arbitrary overlapping framebuffer aliases. */
+static int depth_ram_available(const Img *d){
+    for(unsigned i=0;i<a.nc;i++)
+        if(a.color[i].initialized&&a.color[i].dirty&&
+           overlaps(a.color[i].addr,d->addr))return 0;
+    return 1;
+}
 static int init_depth(Img *d){
     if(d->initialized)return 1;
-    /* For preview, initialize captured depth to far. Explicit depth clears
-       are preserved. Report when initial memory was not an all-far clear. */
     const uint8_t *p=(const uint8_t *)d->addr;
+    int all_far=1;
     for(unsigned i=0;i<W*H;++i)if((be16(p+i*2)>>2)!=0x3fff){
-        a.approx_depth++;break;
+        all_far=0;break;
     }
-    if(!clear_depth(d,1.f,0,0,W,H))return 0;
+    int imported=0;
+    if(!all_far&&a.restore_depth&&a.live&&!a.fi_pass){
+        if(depth_ram_available(d)){
+            uint32_t *z=malloc((size_t)W*H*sizeof(*z));
+            if(!z)return fail("depth import allocation");
+            for(int y=0;y<H;y++)for(int x=0;x<W;x++){
+                /* Same compressed Z14 -> Z18 decode as the software donor.
+                 * Replicate 18 bits to UNORM32 and flip rows for GLES.
+                 * Hidden DZ bits and compressed-depth compare are separate. */
+                uint32_t v=gx_zdecomp(be16(p+2*(y*W+x))>>2);
+                z[(H-1-y)*W+x]=(v<<14)|(v>>4);
+            }
+            int ok=rg64_depth_upload(a.r,d->id,z,(size_t)W*H);
+            free(z);
+            if(!ok)return fail("initial depth upload");
+            imported=1;a.depth_imports++;
+        }else a.depth_import_skipped++;
+    }
+    if(!imported){
+        if(!all_far)a.approx_depth++;
+        if(!clear_depth(d,1.f,0,0,W,H))return 0;
+    }
     d->initialized=1;d->generation=++a.generation;
-    if(a.live)for(unsigned y=0;y<15;y++)a.far_mask[d-a.depth][y]=0xfffffu;
+    /* Imported nonuniform depth cannot inherit a known-far mask or cached
+     * generation from a prior GPU image. Probe actual samples as needed. */
+    if(a.live)for(unsigned y=0;y<15;y++)a.far_mask[d-a.depth][y]=imported?0:0xfffffu;
     return 1;
 }
 static int target(int use_depth){
@@ -770,6 +802,9 @@ int oot_gpu_start(rg64 *r){
 int oot_gpu_live_start(rg64 *r){
     if(!r||a.r||!rg64_enable_sampled_depth(r)||!oot_gpu_start(r))return 0;
     a.live=1;const char *trace=getenv("RG64_ZC_TRACE");a.trace=trace&&strcmp(trace,"0");
+    const char *restore=getenv("RG64_OOT_RESTORE_DEPTH");
+    a.restore_depth=restore&&!strcmp(restore,"1");
+    if(a.restore_depth)fprintf(stderr,"[oot-depth-init] experimental CPU depth import enabled\n");
     const char *legacy=getenv("RG64_ZC_LEGACY_RASTER");
     a.legacy_raster=legacy&&!strcmp(legacy,"1");
     const char *blend=getenv("RG64_ZC_LEGACY_BLEND");a.legacy_blender=blend&&!strcmp(blend,"1");
@@ -1178,6 +1213,8 @@ int oot_gpu_live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr){
     return ok?1:0;
 }
 void oot_gpu_stop(void){
+    if(a.restore_depth)fprintf(stderr,"[oot-depth-init] imports=%llu skipped_dirty_alias=%llu\n",
+        (unsigned long long)a.depth_imports,(unsigned long long)a.depth_import_skipped);
     if(a.r)rg64_destroy(a.r);
     for(unsigned i=0;i<MAX_BG;++i){free(resources.bg[i].raw);free(fi_resources.bg[i].raw);}
     memset(&resources,0,sizeof resources);memset(&fi_resources,0,sizeof fi_resources);

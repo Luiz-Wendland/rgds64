@@ -57,3 +57,19 @@ or approve unresolved assets to suppress visual errors.
 No private captures, saves, game binaries or ROM-derived data in commits
 or CI artifacts. Device evidence remains local. Do not ship this branch
 as a release or re-pin the game automatically.
+
+## First renderer candidate: imported Z14 depth
+
+Source-confirmed difference: donor gx_pipe_px compares against the stored
+big-endian Z14 word (decompressing for decal comparisons); the native
+renderer previously initialized every new depth image to far even if the
+CPU buffer contained near geometry. RG64_OOT_RESTORE_DEPTH=1 now imports
+nonuniform CPU-owned depth into the existing sampled D24 texture using
+the donor gx_zdecomp. No new reads from GPU or writes into guest RAM are
+needed for import. The all-far fast clear remains. An initialized dirty
+color alias explicitly skips import, since RAM cannot be assumed current.
+The opt-in is not a general solution for aliases, hidden DZ/coverage,
+compressed Z comparison or the original screen bands. Default rendering
+is unchanged. A two-pass ROM-free reference fixture exercises real donor
+pixel depth comparison, nonuniform row order, invalidation, the probe
+cache and the legacy mismatch on the same input. See oot-depth-init tests.

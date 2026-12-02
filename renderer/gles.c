@@ -500,6 +500,18 @@ int rg64_color_upload(rg64 *r,uint32_t id,const void *rgba,size_t size){
     return ok;
 }
 uint32_t rg64_depth_create(rg64 *r,int w,int h){return add_image(r,w,h,1);}
+int rg64_depth_upload(rg64 *r,uint32_t id,const uint32_t *samples,size_t count){
+    Image *p=r?find_image(r->depths,id):NULL;
+    if(!p||!r->sampled_depth||!samples||
+       (size_t)p->width>SIZE_MAX/sizeof(*samples)/(size_t)p->height||
+       count!=(size_t)p->width*p->height||!rg64_flush(r))return 0;
+    bind_texture(r,0,id);
+    glTexSubImage2D(GL_TEXTURE_2D,0,0,0,p->width,p->height,
+                    GL_DEPTH_COMPONENT,GL_UNSIGNED_INT,samples);
+    if(!gl_ok("sampled depth upload"))return 0;
+    r->stats.upload_bytes+=(uint64_t)count*sizeof(*samples);
+    return 1;
+}
 static void attach_target(rg64 *r,uint32_t color,uint32_t depth){
     glBindFramebuffer(GL_FRAMEBUFFER,r->target_fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,color,0);
