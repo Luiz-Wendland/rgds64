@@ -45,7 +45,7 @@ fi
         "$c/audio/rgds_pcm.c" "$c/controller/controller_sdl.c" "$c/controller/rgds_sm64_controls.c" \
         -Wl,--wrap=SDL_GL_SwapWindow -Wl,--wrap=SDL_OpenAudioDevice -Wl,--wrap=SDL_PollEvent \
         -Wl,--wrap=rgds_sm64_audio_pause -Wl,--wrap=rgds_present_wait \
-        -Wl,--wrap=rgds_swap_window_record "$@" -lm -o "$run/stack"
+        -Wl,--wrap=rgds_perf_present "$@" -lm -o "$run/stack"
 )
 "$compiler" -std=gnu11 -O2 -DRGDS_BANANAOS -D_LANGUAGE_C \
     -I"$p/include" -I"$c/controller" "$repo/tests/banana-sm64-controller.c" \

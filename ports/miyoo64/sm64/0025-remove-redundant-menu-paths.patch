@@ -1,0 +1,68 @@
+--- a/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
+@@ -53,7 +53,5 @@
+ static RgdsSdlMenuInput menu_input = {.evdev=-1};
+ static bool menu_on_top;
+ static RgdsPresentClock present_clock;
+-static RgdsSwapWindow hud_clock;
+-static char hud_label[64] = "SWAPS/S --";
+ 
+ #include "rgds_sm64_status.inc"
+@@ -111,42 +109,21 @@
+ /* During fast-forward, draw only the current pose once per game tick.
+  * The scheduler separately targets twice the original simulation rate. */
+ int rgds_sm64_fps(void) { return banana_fast_forward ? (int)banana_menu.normal_fps : (int)banana_menu.fps; }
+-void rgds_sm64_mask_menu_pad(OSContPad *pad, SDL_GameController *cntrl) {
+-    if (!rgds_sdl_menu_owns_pad(&menu_input, cntrl))
+-        return;
+-    uint16_t blocked = rgds_menu_blocked(&banana_menu, 1);
+-    if (blocked & RGDS_START) pad->button &= ~START_BUTTON;
+-    if (blocked & RGDS_OK)    pad->button &= ~A_BUTTON;
+-    if (blocked & RGDS_BACK)  pad->button &= ~B_BUTTON;
+-    if (blocked & RGDS_UP)    pad->button &= ~U_CBUTTONS;
+-    if (blocked & RGDS_DOWN)  pad->button &= ~D_CBUTTONS;
+-    if (blocked & RGDS_LEFT)  pad->button &= ~L_CBUTTONS;
+-    if (blocked & RGDS_RIGHT) pad->button &= ~R_CBUTTONS;
+-    if (blocked & RGDS_TAB_PREV) pad->button &= ~Z_TRIG;
+-    if (blocked & RGDS_TAB_NEXT) pad->button &= ~R_TRIG;
+-}
+ 
+ static void banana_timing_reset(void) {
+     present_clock = (RgdsPresentClock){0};
+-    hud_clock = (RgdsSwapWindow){0};
+-    strcpy(hud_label, "SWAPS/S --");
+     rgds_perf_set_hud(banana_menu.hud);
+     rgds_perf_reset_window();
+ }
+ 
+-static void banana_hud_sample(void) {
+-    if (!banana_menu.hud)
+-        return;
+-    RgdsSwapSample sample;
+-    if (rgds_swap_window_record(&hud_clock, SDL_GetPerformanceCounter(),
+-                                SDL_GetPerformanceFrequency(), &sample))
+-        snprintf(hud_label, sizeof hud_label, "SWAPS/S %.1f  MAX %.1f MS",
+-                  sample.swaps_per_second, sample.max_interval_ms);
+-}
+-
+ static void banana_draw_menu(RgdsMenuRect fill, void *ctx,
+                              int width, int panel_h, void *user) {
+     (void)user;
+     if (banana_menu.page == RGDS_CLOSED) {
+-        rgds_menu_hud(fill, ctx, width, panel_h, hud_label);
++        /* Even the emergency HUD uses the same measured window. */
++        const RgdsPerfSnapshot *s=rgds_perf_snapshot();
++        char label[64]="SWAPS/S --";
++        if(s->valid)
++            snprintf(label,sizeof label,"SWAPS/S %.1f  MAX %.1f MS",s->swap_fps,s->max_ms);
++        rgds_menu_hud(fill, ctx, width, panel_h, label);
+     } else if (banana_menu.page == RGDS_CONTROLS) {
+@@ -270,7 +247,5 @@
+     if (*error)
+         banana_fail("SDL GL swap");
+-    if (gameplay) {
++    if (gameplay)
+         rgds_perf_present(perf_start, drawn, paced, start_swap, done_swap);
+-        banana_hud_sample();
+-    }
+ }

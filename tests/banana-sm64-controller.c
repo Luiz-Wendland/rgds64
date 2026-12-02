@@ -18,11 +18,6 @@ const RgdsSm64Controls *rgds_sm64_controls_get(void) { return &controls; }
 uint16_t rgds_sm64_game_blocked(void) { return blocked; }
 SDL_GameController *rgds_sm64_game_pad(void) { return pad_handle; }
 
-void rgds_sm64_mask_menu_pad(OSContPad *pad, SDL_GameController *controller)
-{
-    (void)pad;
-    (void)controller; /* Pause-menu ownership is tested by the platform smoke. */
-}
 static void button(SDL_GameControllerButton id, Uint8 pressed)
 {
     assert(SDL_JoystickSetVirtualButton(stick, id, pressed) == 0);

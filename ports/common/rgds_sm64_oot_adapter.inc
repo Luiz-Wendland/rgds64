@@ -24,7 +24,7 @@ static const RgdsOotRow general_rows[] = {
      RGDS_OOT_SWITCH, &overlay_status, NULL, 1, 0},
     {.label="Restore defaults", .help="Restore all port settings, including controls, rumble and display. Does not erase game saves. Press A twice.",
      .kind=RGDS_OOT_ACTION, .action=OVERLAY_DEFAULTS},
-    {.label="Exit", .help="Returns to BananaOS Ports. Save in-game first. Press A twice.",
+    {.label="Exit", .help="Returns to BananaOS Ports. Use Mario's original in-game save first. Save states are not implemented. Press A twice.",
      .kind=RGDS_OOT_ACTION, .action=OVERLAY_EXIT}
 };
 #define BIND_ROW(label,index) {label,"Choose the N64 button sent by this physical control. Menu navigation is not remapped.",RGDS_OOT_CHOICE,&overlay_controls.map[index],overlay_bindings,SM64_MAP_COUNT-1,0}
@@ -60,15 +60,8 @@ static const RgdsOotRow gfx_rows[] = {
 };
 #define OVERLAY_N(a) (sizeof(a)/sizeof((a)[0]))
 static RgdsOotTab overlay_tabs[] = {
-    {.label="Save",
-     .help="Save states unavailable: no snapshot backend is enabled. Use the original in-game save."},
-    {.label="Load",
-     .help="Save states unavailable: load your ordinary save from the original file select."},
     {.label="General", .rows=general_rows, .count=OVERLAY_N(general_rows)},
     {.label="Controls", .rows=control_rows, .count=OVERLAY_N(control_rows)},
-    {.label="Enhance", .help="No gameplay enhancements enabled. The original Mario behavior is unchanged."},
-    {.label="Fixes", .help="No optional game fixes are enabled in this build."},
-    {.label="Cheats", .help="No cheats are wired to the Mario runtime."},
     {.label="Graphics", .rows=gfx_rows, .count=OVERLAY_N(gfx_rows)}
 };
 static RgdsOotMenu overlay = {

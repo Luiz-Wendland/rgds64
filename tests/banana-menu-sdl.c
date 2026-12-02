@@ -12,6 +12,7 @@
 #include "audio_sdl.h"
 #include "controller_api.h"
 #include "rgds_present_clock.h"
+#include "rgds_perf.h"
 #include "rgds_sm64_status.h"
 
 extern struct GfxWindowManagerAPI gfx_sdl;
@@ -33,8 +34,7 @@ extern SDL_AudioDeviceID __real_SDL_OpenAudioDevice(const char *, int,
 extern void __real_rgds_sm64_audio_pause(bool);
 extern uint64_t __real_rgds_present_wait(RgdsPresentClock *, uint64_t,
     uint64_t, unsigned);
-extern bool __real_rgds_swap_window_record(RgdsSwapWindow *, uint64_t,
-    uint64_t, RgdsSwapSample *);
+extern void __real_rgds_perf_present(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
 
 SDL_AudioDeviceID __wrap_SDL_OpenAudioDevice(const char *device, int capture,
     const SDL_AudioSpec *want, SDL_AudioSpec *have, int changes)
@@ -83,23 +83,23 @@ uint64_t __wrap_rgds_present_wait(RgdsPresentClock *clock, uint64_t now,
     return __real_rgds_present_wait(clock, now, frequency, rate);
 }
 
-bool __wrap_rgds_swap_window_record(RgdsSwapWindow *window, uint64_t completed,
-    uint64_t frequency, RgdsSwapSample *sample)
+void __wrap_rgds_perf_present(uint64_t start,uint64_t drawn,uint64_t paced,
+    uint64_t swap_start,uint64_t done)
 {
-    if (virtual_test) {
-        if (SDL_AtomicGet(&phase) < PAD_HELD) {
-            if (window->intervals > 0)
-                SDL_AtomicSet(&pre_pause_window, 1);
-        } else if (!SDL_AtomicGet(&resumed_window)) {
-            /* The pre-menu history was nonempty, but the first post-menu record
-             * must begin a fresh window with no pause included in its maximum. */
-            assert(!window->start && !window->previous && !window->intervals);
-            SDL_AtomicSet(&resumed_window, 1);
+    static uint64_t before_serial;
+    static unsigned before_frames;
+    if(virtual_test){
+        const RgdsPerfSnapshot *s=rgds_perf_snapshot();
+        if(SDL_AtomicGet(&phase)<PAD_HELD){
+            before_serial=s->serial;
+            if(++before_frames>=2)SDL_AtomicSet(&pre_pause_window,1);
+        }else if(!SDL_AtomicGet(&resumed_window)){
+            assert(before_frames>=2 && before_serial!=s->serial && !s->valid);
+            SDL_AtomicSet(&resumed_window,1);
         }
     }
-    return __real_rgds_swap_window_record(window, completed, frequency, sample);
+    __real_rgds_perf_present(start,drawn,paced,swap_start,done);
 }
-
 
 static bool key_down(int scancode)
 {
@@ -247,7 +247,7 @@ static Uint32 drive_rich(Uint32 interval, void *unused)
     case 1:
         if (!SDL_AtomicGet(&menu_visible)) return interval;
         frozen = n;
-        tap(SDL_SCANCODE_PAGEUP); /* Save -> Graphics */
+        tap(SDL_SCANCODE_PAGEUP); /* General -> Graphics */
         tap(SDL_SCANCODE_RIGHT); /* 60 to 30 */
         tap(SDL_SCANCODE_DOWN);
         tap(SDL_SCANCODE_SPACE); /* Smooth */
@@ -270,9 +270,7 @@ static Uint32 drive_rich(Uint32 interval, void *unused)
     case 3:
         if (n < frozen + 4) return interval;
         tap(SDL_SCANCODE_ESCAPE); /* Reopen in Graphics */
-        tap(SDL_SCANCODE_PAGEDOWN); /* Save */
-        tap(SDL_SCANCODE_PAGEDOWN); /* Load */
-        tap(SDL_SCANCODE_PAGEDOWN); /* General */
+        tap(SDL_SCANCODE_PAGEDOWN); /* Graphics -> General */
         tap(SDL_SCANCODE_SPACE); /* Light theme */
         tap(SDL_SCANCODE_UP); /* Wrap to Exit */
         tap(SDL_SCANCODE_SPACE); /* Arm, do not exit yet */
@@ -300,8 +298,6 @@ static Uint32 drive_basics(Uint32 interval,void *unused)
         break;
     case 1:
         frozen=n;
-        tap(SDL_SCANCODE_PAGEDOWN); /* Save -> Load */
-        tap(SDL_SCANCODE_PAGEDOWN); /* Load -> General */
         tap(SDL_SCANCODE_DOWN); /* Fast-forward */
         tap(SDL_SCANCODE_SPACE);
         SDL_AtomicSet(&phase,1);

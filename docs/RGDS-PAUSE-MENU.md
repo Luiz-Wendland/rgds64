@@ -326,9 +326,10 @@ remains required. This is not an automatic save state implementation.
 
 ### Menu review: capability and input contracts
 
-Save/Load remain named tabs for layout continuity, but have no fake slot rows
-until a real state provider exists. Enhance/Fixes/Cheats remain informational,
-not promises of game modifications. General defaults reset all port settings,
+The SM64 rich overlay now exposes only General, Controls and Graphics.
+Save/Load are omitted until a real snapshot provider exists; Enhance/Fixes/
+Cheats are omitted because they do not provide runtime actions. The shared
+OOT skin and its donor layout remain intact for other ports. General defaults reset all port settings,
 never the original game's save. Switch Left=off, Right=on, A=toggle. Repeating
 an already-selected value does not write an unchanged config to the SD card.
 L/L2 and R/R2 have separate physical latches; the rich menu aliases triggers
@@ -382,3 +383,13 @@ fixture calls the real native EEPROM API in two processes, injects rename
 failure, and verifies the prior 512-byte save survives. A malformed existing
 EEPROM is not used as a zero-filled base for a partial write. These are
 host persistence tests, not a playthrough or proof of SD-card durability.
+
+### Maintenance baseline
+
+45110e5 is the reference with successful public CI and private full ARM64
+build. No gameplay feature or save format is changed by this maintenance
+pass. SM64 uses one performance collector even when the dashboard fails;
+the old per-swap HUD window and superseded N64-button mask are removed
+from its adapter only. Shared clock helpers remain for other ports and
+their regression tests. The SDL smoke now asserts a new measurement serial
+on resume using the actual collector. It navigates only working tabs.
