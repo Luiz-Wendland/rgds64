@@ -26,7 +26,7 @@ static void select_fb(uint32_t addr){
 static void draw_quad(const GxVtx v[4]){
     oot_gpu_tri(&v[0],&v[1],&v[2]);oot_gpu_tri(&v[0],&v[2],&v[3]);
 }
-static void draw_resident_floor(const GxVtx v[4],unsigned zbase){
+static void draw_resident_floor(const GxVtx v[4],unsigned zbase,int slope){
     GxVtx f[4];
     memcpy(f,v,sizeof f);
     gx.omH=0;gx.omL=GX_RM_Z_CMP|GX_RM_Z_UPD;
@@ -34,11 +34,11 @@ static void draw_resident_floor(const GxVtx v[4],unsigned zbase){
     gx.combW1=(15u<<24)|(7u<<21)|(7u<<18)|(4u<<6)|(7u<<3)|4u;
     for(unsigned i=0;i<4;i++){
         f[i].r=f[i].g=0;f[i].b=f[i].a=255;
-        f[i].sz=(float)zbase/GX_Z18_SCALE;
+        f[i].sz=(zbase+slope*f[i].sx)/GX_Z18_SCALE;
     }
     draw_quad(f);
     f[1].sx=f[2].sx=160;
-    for(unsigned i=0;i<4;i++)f[i].sz=(float)(zbase-512)/GX_Z18_SCALE;
+    for(unsigned i=0;i<4;i++)f[i].sz=(zbase-512+slope*f[i].sx)/GX_Z18_SCALE;
     draw_quad(f);
 }
 static void set_shadow_material(uint32_t shadow_mode){
@@ -53,7 +53,8 @@ static void set_shadow_material(uint32_t shadow_mode){
 }
 int main(int argc,char **argv){
     int legacy=argc==2&&!strcmp(argv[1],"--legacy"),rc=1,started=0;
-    const int resident=argc==2&&!strcmp(argv[1],"--resident-shadow");
+    const int sloped=argc==2&&!strcmp(argv[1],"--resident-slope");
+    const int resident=sloped||(argc==2&&!strcmp(argv[1],"--resident-shadow"));
     rg64 *r=NULL;
     void *mem=mmap((void*)(uintptr_t)BASE,SPAN,PROT_READ|PROT_WRITE,
                    MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0);
@@ -148,20 +149,27 @@ int main(int argc,char **argv){
                                    0x0340u| /* IM_RD | CVG_DST_SAVE */
                                    GX_RM_FORCE_BL|GX_RM_Z_CMP|GX_RM_ZMODE_DEC;
         const int shadow_shade[4]={255,255,255,128};
-        for(int bias=0;bias<=1;bias++)for(int delta=-8;delta<=8;delta+=16){
+        const int slope=sloped?16:0;
+        /* 96 exceeds slope allowance; 40 is inside the allowance but
+         * crosses a packed Z14 step for the ordinary-depth control. */
+        const int offsets[]={sloped?-24:-8,sloped?24:8,96,40};
+        const unsigned cases=sloped?4:2;
+        for(int bias=0;bias<=1;bias++)for(unsigned n=0;n<cases;n++){
+            const int delta=offsets[n],ordinary=n==3;
+            const uint32_t mode=ordinary?(shadow_mode&~GX_RM_ZMODE_MASK):shadow_mode;
             CHECK(oot_gpu_diagnostics(0,0,bias?OOT_DIAG_DECAL_TOLERANCE:OOT_DIAG_NORMAL));
             CHECK(oot_gpu_live_invalidate(FB,320*240*2));
             CHECK(oot_gpu_live_invalidate(Z,320*240*2));
             for(int y=0;y<240;y++)for(int x=0;x<320;x++){
                 unsigned i=pixel(x,y);
-                set16(z+i,gx_zcomp(x<160?zbase-512:zbase)<<2);
+                set16(z+i,gx_zcomp(zbase+slope*x-(x<160?512:0))<<2);
                 set16(fb+i,0x003f);set16(ref+i,0x003f);
             }
-            set_shadow_material(shadow_mode);
+            set_shadow_material(mode);
             const int z18=(int)zbase+delta;
-            for(unsigned i=0;i<4;i++){v[i].sz=(float)z18/GX_Z18_SCALE;v[i].a=128;}
+            for(unsigned i=0;i<4;i++){v[i].sz=(z18+slope*v[i].sx)/GX_Z18_SCALE;v[i].a=128;}
             select_fb(REF);gx_pipe_begin();
-            for(unsigned i=0;i<4;i++)gx_pipe_px(xy[i][0],xy[i][1],z18,1,16,shadow_shade,0,0);
+            for(unsigned i=0;i<4;i++)gx_pipe_px(xy[i][0],xy[i][1],z18+slope*xy[i][0],1,16+2*slope,shadow_shade,0,0);
             if(resident){
                 /* Do not seed GLES depth from guest RAM, nor read back
                  * between the floor task and the overlay task. */
@@ -170,11 +178,11 @@ int main(int argc,char **argv){
                 rg64_stats before,after;
                 CHECK(rg64_get_stats(r,&before));
                 CHECK(oot_gpu_live_begin_task());
-                draw_resident_floor(v,zbase);
+                draw_resident_floor(v,zbase,slope);
                 CHECK(oot_gpu_live_end_task());
                 CHECK(rg64_get_stats(r,&after)&&after.readbacks==before.readbacks);
             }
-            set_shadow_material(shadow_mode);
+            set_shadow_material(mode);
             select_fb(FB);CHECK(oot_gpu_live_begin_task());
             draw_quad(v);
             CHECK(oot_gpu_live_end_task());
@@ -185,15 +193,15 @@ int main(int argc,char **argv){
                 const int occluded=xy[i][0]<160;
                 const unsigned p=pixel(xy[i][0],xy[i][1]);
                 const uint16_t want=get16(ref+p)&0xfffeu,got=get16(fb+p)&0xfffeu;
-                CHECK(want==(occluded?0x003eu:0x101eu));
+                CHECK(want==(occluded||n>=2?0x003eu:0x101eu));
                 CHECK(got==(!bias&&delta>0?0x003eu:want));
                 const uint32_t expected_depth=resident?
-                    gx_zcomp(occluded?zbase-512:zbase)<<2:get16(z+p);
+                    gx_zcomp(zbase+slope*xy[i][0]+slope/2-(occluded?512:0))<<2:get16(z+p);
                 CHECK(depths[i]==expected_depth); /* Read-only decal. */
             }
         }
     }
-    puts(resident?"Two-task resident floor reproduces depth-edge shadow flicker":legacy?"Legacy far-depth mismatch reproduced against software reference":
+    puts(sloped?"Sloped resident depth: decal and ordinary-depth controls passed":resident?"Two-task resident floor reproduces depth-edge shadow flicker":legacy?"Legacy far-depth mismatch reproduced against software reference":
                 "Imported depth matches donor occlusion and CPU depth queries across invalidation");
     rc=0;
 done:

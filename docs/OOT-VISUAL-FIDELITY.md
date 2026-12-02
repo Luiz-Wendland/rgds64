@@ -315,3 +315,11 @@ the opt-in preserves it, leaves the foreground occlusion intact, and
 retains the expected depth on both sides. This isolates the depth-edge
 effect from import/ownership bugs without asserting it is the only
 source of flicker in gameplay.
+
+`oot-depth-resident-slope` adds a floor slope of 16 Z18 units/pixel.
+The candidate preserves both −24/+24 decal samples where the donor agrees
+and rejects the +96 sample. It also leaves a +40 *ordinary* depth-tested
+draw hidden with or without the candidate, even though +40 lies inside
+the decal's 48-unit allowance. The closer left-hand occluder and stored
+depth remain unchanged. This is a synthetic dispatch/occlusion gate, not
+a captured dirt path or a measurement on the Mali GPU.
