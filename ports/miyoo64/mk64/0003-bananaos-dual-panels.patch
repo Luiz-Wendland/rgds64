@@ -1,0 +1,187 @@
+--- a/mario-kart-64/base-psp/Makefile.handheld
++++ b/mario-kart-64/base-psp/Makefile.handheld
+@@ -28,12 +28,14 @@
+ # This target is a compile gate. The donor recipe encodes 32-bit relocation
+ # fields; a link alone must not produce a falsely usable BananaOS binary.
+ ifeq ($(PLAT),bananaos)
++ifneq ($(BANANA_PRIVATE_BUILD),1)
+   ifeq ($(strip $(MAKECMDGOALS)),)
+     $(error BananaOS is compile-only; use the RGDS64 mk64 ROM-free check)
+   endif
+   ifneq ($(filter-out print-% romfree-headers,$(MAKECMDGOALS)),)
+-    $(error BananaOS is compile-only; the ARM64 asset recipe is not ready)
++    $(error BananaOS needs BANANA_PRIVATE_BUILD=1 and a matching private ROM)
+   endif
++endif
+ endif
+ VERSION     := us
+ TARGET      := mk64
+@@ -96,7 +98,7 @@
+   OPT_FLAGS = -O2 -fno-math-errno -ffp-contract=off $(EXTRA_CFLAGS)
+   AS_ARCH :=
+   SDL_CFLAGS := -I$(BANANA_HEADERS) -I$(BANANA_HEADERS)/SDL2 -D_GNU_SOURCE=1 -D_REENTRANT
+-  SDL_LIBS := $(BANANA_SDL) $(BANANA_LINK_PATHS)
++  SDL_LIBS := $(BANANA_SDL) $(BANANA_GLES) $(BANANA_LINK_PATHS)
+   PLAT_DEFINES := TARGET_HANDHELD=1 TARGET_PC=1 RGDS_BANANAOS=1
+
+ else
+@@ -151,6 +153,9 @@
+                   assets/code/data_800E8700 assets/code/common_data
+ GAME_SRC_DIRS  := src src/data src/buffers src/racing src/ending src/audio courses $(SRC_ASSETS_DIR)
+ PORT_SRC_DIRS  := src/port src/port/gfx src/port/audio src/port/sdl
++ifeq ($(PLAT),bananaos)
++  PORT_SRC_DIRS += src/port/rgds
++endif
+ OS_C_FILES     := $(wildcard src/os/gu*.c) src/os/math/sinf.c src/os/math/cosf.c
+
+ COURSE_DIRS  := $(shell find courses -mindepth 1 -type d | sort)
+@@ -204,7 +209,7 @@
+ C_DEFINES := $(foreach d,$(DEFINES),-D$(d))
+
+ INCLUDE_DIRS := include $(BUILD_DIR) $(BUILD_DIR)/include src src/racing src/ending \
+-                src/port src/port/gfx src/port/audio src/port/sdl .
++                src/port src/port/gfx src/port/audio src/port/sdl src/port/rgds .
+ DEF_INC_CFLAGS := $(foreach i,$(INCLUDE_DIRS),-I$(i)) $(C_DEFINES) $(SDL_CFLAGS)
+
+ # -fno-toplevel-reorder: the decomp indexes past the end of several data tables
+--- a/mario-kart-64/base-psp/src/port/sdl/gfx_sdl.c
++++ b/mario-kart-64/base-psp/src/port/sdl/gfx_sdl.c
+@@ -20,6 +20,9 @@
+
+ #include "gfx_window_manager_api.h"
+ #include "savestate.h"
++#ifdef RGDS_BANANAOS
++#include "mk64_banana.h"
++#endif
+
+ /* Framebuffer owned by the rasterizer (gfx_soft.c). */
+ extern uint32_t *gfx_soft_get_framebuffer(int *w, int *h);
+@@ -58,6 +61,9 @@
+     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
+         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+     }
++#ifdef RGDS_BANANAOS
++    mk64_banana_init(game_name ? game_name : "MK64", sW, sH);
++#else
+     sWindow = SDL_CreateWindow(game_name ? game_name : "MK64",
+                                SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                                sW * sScale, sH * sScale, SDL_WINDOW_SHOWN);
+@@ -65,6 +71,7 @@
+         sRenderer = SDL_CreateRenderer(sWindow, -1, SDL_RENDERER_SOFTWARE);
+         if (!sRenderer) fprintf(stderr, "SDL_CreateRenderer failed: %s (headless?)\n", SDL_GetError());
+     }
++#endif
+     SDL_ShowCursor(SDL_DISABLE);
+ }
+
+@@ -76,6 +83,9 @@
+ static void gfx_sdl_handle_events(void) {
+     SDL_Event e;
+     while (SDL_PollEvent(&e)) {
++#ifdef RGDS_BANANAOS
++        mk64_banana_event(&e);
++#else
+         switch (e.type) {
+             case SDL_QUIT:
+                 port_request_exit();
+@@ -89,6 +99,7 @@
+                 break;
+             default: break;
+         }
++#endif
+     }
+ }
+
+@@ -111,6 +122,9 @@
+     uint32_t *fb = gfx_soft_get_framebuffer(&w, &h);
+     if (!fb || w <= 0 || h <= 0) return;
+
++#ifdef RGDS_BANANAOS
++    mk64_banana_present(fb,w,h);
++#else
+     if (sRenderer) {
+         ensure_texture(w, h);
+         if (sTexture) {
+@@ -120,6 +134,7 @@
+             SDL_RenderPresent(sRenderer);
+         }
+     }
++#endif
+     if (sDumpDir && sDumpEvery > 0 && sFrame >= sDumpFrom && (sFrame % sDumpEvery) == 0) {
+         char path[512];
+         snprintf(path, sizeof(path), "%s/frame_%06ld.ppm", sDumpDir, sFrame);
+--- a/mario-kart-64/base-psp/src/port/sdl/controller_sdl.c
++++ b/mario-kart-64/base-psp/src/port/sdl/controller_sdl.c
+@@ -21,6 +21,9 @@
+ #endif
+
+ #include "savestate.h"
++#ifdef RGDS_BANANAOS
++#include "mk64_banana.h"
++#endif
+ #if defined(MIYOO)
+ #include "miyoo_remap.h"
+ #endif
+@@ -143,6 +146,9 @@
+             for (int i = 0; i < sN; i++) if ((long) sFrame == sAt[i]) b |= CONT_F;
+         }
+     }
++#ifdef RGDS_BANANAOS
++    mk64_banana_control(&b,&sx,&sy);
++#endif
+     sFrame++;
+
+     pad->button = b;
+--- a/mario-kart-64/base-psp/src/port/sdl/main.c
++++ b/mario-kart-64/base-psp/src/port/sdl/main.c
+@@ -21,6 +21,9 @@
+ #include <ultra64.h>
+ #include "port.h"
+ #include "port_assets.h"
++#ifdef RGDS_BANANAOS
++#include "mk64_banana.h"
++#endif
+ #include "gfx_window_manager_api.h"
+ #include "gfx_rendering_api.h"
+ #include "savestate.h"
+@@ -617,9 +620,15 @@
+     { extern void pmu_init(void); pmu_init(); } /* Cortex-A7 counters (compute vs memory bound) */
+
+     while (sRunning) {
++#ifdef RGDS_BANANAOS
++        if (mk64_banana_pump_menu() || !sRunning) continue;
++#endif
+         run_one_iteration();
+     }
+     savestate_shutdown();
++#ifdef RGDS_BANANAOS
++    mk64_banana_shutdown();
++#endif
+     port_log_always("SESSION END (clean exit)\n");
+ #if defined(MIYOO)
+     miyoo_clock_restore(); /* the clock the OS had, before anything that could end the process */
+--- a/mario-kart-64/base-psp/src/code_80057C60.c
++++ b/mario-kart-64/base-psp/src/code_80057C60.c
+@@ -1075,6 +1075,9 @@
+     }
+ }
+
++#ifdef RGDS_BANANAOS
++extern int mk64_banana_replaces_map(void);
++#endif
+ void func_800591B4(void) {
+
+ #if defined(TARGET_HANDHELD)
+@@ -1093,7 +1096,11 @@
+                     func_800514BC();
+                 }
+                 if ((!gDemoMode) && (D_801657E8 != false)) {
+-                    if (D_80165800[0] != 0) {
++                    if (D_80165800[0] != 0
++#ifdef RGDS_BANANAOS
++                        && !mk64_banana_replaces_map()
++#endif
++                    ) {
+                         func_8004EE54(0);
+                         if (gModeSelection != BATTLE) {
+                             render_mini_map_finish_line(0);

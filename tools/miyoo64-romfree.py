@@ -111,11 +111,16 @@ def execute(game, work, sdk, jobs, report_path):
         platform = next((x for x in units if x["source"] == link["unit"]), None)
         if platform is None or platform["status"] != "compiled":
             raise ValueError("platform translation unit did not compile")
+        private_units = link.get("extra_units", [])
+        status_by_source = {u["source"]: u["status"] for u in units}
+        if any(status_by_source.get(unit) != "compiled" for unit in private_units):
+            raise ValueError("a requested platform dependency did not compile")
         binary = tmp / "platform-link-probe"
         BASE["run"](cc, *flags, "-I" + str(inside(cwd, link["include"])),
-                    inside(recipe, link["probe"]), objects[link["unit"]],
+                    inside(recipe, link["probe"]), objects[link["unit"]], *(objects[unit] for unit in private_units),
                     *shlex.split(sdk_vars["BANANA_LINK_PATHS"]),
                     *(sdk_vars[key] for key in link.get("sdk_libraries", ["BANANA_SDL", "BANANA_GLES"])),
+                    *("-l" + name for name in link.get("system_libraries", [])),
                     "-o", binary, cwd=cwd)
         elf = BASE["output"]("readelf", "-h", binary)
         dyn = BASE["output"]("readelf", "-d", binary)

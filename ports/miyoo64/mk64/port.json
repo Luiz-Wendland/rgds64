@@ -8,24 +8,48 @@
   },
   "patches": [
     "0001-bananaos-compile-gate.patch",
-    "0002-arm64-asset-wire.patch"
+    "0002-arm64-asset-wire.patch",
+    "0003-bananaos-dual-panels.patch"
   ],
   "build": {
     "kind": "rom-free-only",
     "directory": "base-psp",
     "makefile": "Makefile.handheld",
-    "make_variables": {"PLAT": "bananaos"},
+    "make_variables": {
+      "PLAT": "bananaos"
+    },
     "preflight": {
       "flags": [
-        "-std=gnu99", "-mcpu=cortex-a55", "-D_LANGUAGE_C=1", "-DF3DEX_GBI=1",
-        "-DF3D_OLD=1", "-DNON_MATCHING=1", "-DAVOID_UB=1", "-DVERSION_US=1",
-        "-DNO_SEGMENTED_MEMORY=1", "-DTARGET_HANDHELD=1", "-DTARGET_PC=1",
-        "-DRGDS_BANANAOS=1", "-D_GNU_SOURCE=1", "-DPORT_PROFILE=1",
-        "-DPORT_DRAW_DIST=3000", "-DPORT_MAX_VOICES=18", "-DPORT_TEX32=2",
-        "-Iinclude", "-Isrc", "-Isrc/port", "-Isrc/port/gfx",
-        "-Isrc/port/audio", "-Isrc/port/sdl", "-I."
+        "-std=gnu99",
+        "-mcpu=cortex-a55",
+        "-D_LANGUAGE_C=1",
+        "-DF3DEX_GBI=1",
+        "-DF3D_OLD=1",
+        "-DNON_MATCHING=1",
+        "-DAVOID_UB=1",
+        "-DVERSION_US=1",
+        "-DNO_SEGMENTED_MEMORY=1",
+        "-DTARGET_HANDHELD=1",
+        "-DTARGET_PC=1",
+        "-DRGDS_BANANAOS=1",
+        "-D_GNU_SOURCE=1",
+        "-DPORT_PROFILE=1",
+        "-DPORT_DRAW_DIST=3000",
+        "-DPORT_MAX_VOICES=18",
+        "-DPORT_TEX32=2",
+        "-Iinclude",
+        "-Isrc",
+        "-Isrc/port",
+        "-Isrc/port/gfx",
+        "-Isrc/port/audio",
+        "-Isrc/port/sdl",
+        "-I."
       ],
-      "sources": ["src/port/gfx/gfx_pc.c", "src/port/sdl/gfx_soft.c", "src/port/sdl/gfx_sdl.c"]
+      "sources": [
+        "src/port/gfx/gfx_pc.c",
+        "src/port/sdl/gfx_soft.c",
+        "src/port/sdl/gfx_sdl.c"
+      ]
     }
   },
   "acceptance": [
@@ -34,5 +58,99 @@
     "video parity between software baseline and candidate RGDS64",
     "controller, audio and clean return to Ports"
   ],
-  "distribution": "source-and-patches-only"
+  "distribution": "source-and-patches-only",
+  "overlays": [
+    {
+      "common": "rgds_gles_panels.c",
+      "target": "base-psp/src/port/rgds/rgds_gles_panels.c"
+    },
+    {
+      "common": "rgds_gles_panels.h",
+      "target": "base-psp/src/port/rgds/rgds_gles_panels.h"
+    },
+    {
+      "common": "rgds_launch_guard.c",
+      "target": "base-psp/src/port/rgds/rgds_launch_guard.c"
+    },
+    {
+      "common": "rgds_launch_guard.h",
+      "target": "base-psp/src/port/rgds/rgds_launch_guard.h"
+    },
+    {
+      "common": "rgds_menu.c",
+      "target": "base-psp/src/port/rgds/rgds_menu.c"
+    },
+    {
+      "common": "rgds_menu.h",
+      "target": "base-psp/src/port/rgds/rgds_menu.h"
+    },
+    {
+      "common": "rgds_menu_draw.c",
+      "target": "base-psp/src/port/rgds/rgds_menu_draw.c"
+    },
+    {
+      "common": "rgds_menu_draw.h",
+      "target": "base-psp/src/port/rgds/rgds_menu_draw.h"
+    },
+    {
+      "common": "rgds_oot_font.h",
+      "target": "base-psp/src/port/rgds/rgds_oot_font.h"
+    },
+    {
+      "common": "rgds_oot_footer_font.h",
+      "target": "base-psp/src/port/rgds/rgds_oot_footer_font.h"
+    },
+    {
+      "common": "rgds_oot_skin.NOTICE.md",
+      "target": "base-psp/src/port/rgds/rgds_oot_skin.NOTICE.md"
+    },
+    {
+      "common": "rgds_oot_skin.c",
+      "target": "base-psp/src/port/rgds/rgds_oot_skin.c"
+    },
+    {
+      "common": "rgds_oot_skin.h",
+      "target": "base-psp/src/port/rgds/rgds_oot_skin.h"
+    },
+    {
+      "common": "rgds_oot_skin.inc",
+      "target": "base-psp/src/port/rgds/rgds_oot_skin.inc"
+    },
+    {
+      "common": "rgds_pixel_panel.c",
+      "target": "base-psp/src/port/rgds/rgds_pixel_panel.c"
+    },
+    {
+      "common": "rgds_pixel_panel.h",
+      "target": "base-psp/src/port/rgds/rgds_pixel_panel.h"
+    },
+    {
+      "common": "rgds_sdl_menu_input.c",
+      "target": "base-psp/src/port/rgds/rgds_sdl_menu_input.c"
+    },
+    {
+      "common": "rgds_sdl_menu_input.h",
+      "target": "base-psp/src/port/rgds/rgds_sdl_menu_input.h"
+    },
+    {
+      "recipe": "mk64_banana.c",
+      "target": "base-psp/src/port/rgds/mk64_banana.c"
+    },
+    {
+      "recipe": "mk64_banana.h",
+      "target": "base-psp/src/port/rgds/mk64_banana.h"
+    },
+    {
+      "recipe": "mk64_race_panel.c",
+      "target": "base-psp/src/port/rgds/mk64_race_panel.c"
+    },
+    {
+      "recipe": "mk64_race_panel.h",
+      "target": "base-psp/src/port/rgds/mk64_race_panel.h"
+    },
+    {
+      "recipe": "mk64_race_panel_donor.c",
+      "target": "base-psp/src/port/rgds/mk64_race_panel_donor.c"
+    }
+  ]
 }

@@ -1,0 +1,321 @@
+#include "mk64_banana.h"
+#include "mk64_race_panel.h"
+#include "rgds_pixel_panel.h"
+#include "rgds_gles_panels.h"
+#include "rgds_sdl_menu_input.h"
+#include "rgds_oot_skin.h"
+#include "rgds_menu.h"
+#include "savestate.h"
+#include <ultra64.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+extern void port_request_exit(void);
+extern void controller_sdl_key(int, bool);
+extern const char *port_save_path(const char *);
+extern void port_audio_out_gap(int);
+extern void port_audio_backstop_enable(int);
+
+static SDL_Window *window SAVESTATE_EXCLUDE;
+static SDL_GLContext gl SAVESTATE_EXCLUDE;
+static SDL_Renderer *fallback SAVESTATE_EXCLUDE;
+static SDL_Texture *fallback_top SAVESTATE_EXCLUDE, *fallback_lower SAVESTATE_EXCLUDE;
+static RgdsSdlMenuInput input SAVESTATE_EXCLUDE;
+static RgdsPixelPanel top SAVESTATE_EXCLUDE, lower SAVESTATE_EXCLUDE;
+static RgdsMenu hotkey SAVESTATE_EXCLUDE;
+static RgdsOotMenu menu SAVESTATE_EXCLUDE;
+static Mk64RaceHud racing SAVESTATE_EXCLUDE;
+static uint32_t hud[MK64_HUD_W * MK64_HUD_H] SAVESTATE_EXCLUDE;
+static uint32_t page[RGDS_OOT_W*RGDS_OOT_H] SAVESTATE_EXCLUDE;
+static uint32_t frozen[320*240] SAVESTATE_EXCLUDE;
+static bool stacked SAVESTATE_EXCLUDE, dual_confirmed SAVESTATE_EXCLUDE, open SAVESTATE_EXCLUDE, exit_armed SAVESTATE_EXCLUDE;
+static int layout_hud SAVESTATE_EXCLUDE = 1, smooth SAVESTATE_EXCLUDE;
+static int save_slot SAVESTATE_EXCLUDE, load_slot SAVESTATE_EXCLUDE;
+static char settings[512] SAVESTATE_EXCLUDE;
+static int freeze_w SAVESTATE_EXCLUDE, freeze_h SAVESTATE_EXCLUDE;
+static uint16_t pad_held SAVESTATE_EXCLUDE, held SAVESTATE_EXCLUDE, repeat_key SAVESTATE_EXCLUDE;
+static Uint32 repeat_at SAVESTATE_EXCLUDE, exit_deadline SAVESTATE_EXCLUDE;
+
+static const char *const slots[]={"1","2","3","4","5","6","7","8","9"};
+enum { RESUME=3, EXIT_GAME, SAVE_STATE, LOAD_STATE };
+static const RgdsOotRow general[]={
+    {"Resume","Return to the race or game menu.",RGDS_OOT_ACTION,NULL,NULL,0,RESUME},
+    {"Exit game","Press A twice to return to BananaOS Ports.",RGDS_OOT_ACTION,NULL,NULL,0,EXIT_GAME},
+};
+static const RgdsOotRow video[]={
+    {"Race dashboard","Show the map, standings, lap and time on the lower panel.",RGDS_OOT_SWITCH,&layout_hud,NULL,1,0},
+    {"Smooth scaling","Filter only the final display; the game stays at 320 x 240.",RGDS_OOT_SWITCH,&smooth,NULL,1,0},
+    {"Frame rate","Original timing. No interpolation or fast forward in this build.",RGDS_OOT_INFO,NULL,NULL,0,0},
+};
+static const RgdsOotRow controls[]={
+    {"Left stick / D-pad","Steer the kart or navigate game menus.",RGDS_OOT_INFO,NULL,NULL,0,0},
+    {"A / B","Accelerate / brake and reverse.",RGDS_OOT_INFO,NULL,NULL,0,0},
+    {"L / R","Use item / hop and drift.",RGDS_OOT_INFO,NULL,NULL,0,0},
+    {"START / F + START","Pause in-game / open this overlay.",RGDS_OOT_INFO,NULL,NULL,0,0},
+};
+static const RgdsOotRow save_rows[]={
+    {"Slot","Save states are private and valid only for this exact build.",RGDS_OOT_CHOICE,&save_slot,slots,8,0},
+    {"Save new state","Not enabled until native ARM64 save-state restores are verified.",RGDS_OOT_INFO,NULL,NULL,0,0},
+};
+static const RgdsOotRow load_rows[]={
+    {"Slot","States are checked against the current build before loading.",RGDS_OOT_CHOICE,&load_slot,slots,8,0},
+    {"Load state","Not enabled until native ARM64 save-state restores are verified.",RGDS_OOT_INFO,NULL,NULL,0,0},
+};
+#define TAB(name, rows) {name,rows,sizeof(rows)/sizeof(rows[0]),RGDS_OOT_NO_SLOTS,NULL}
+static const RgdsOotTab tabs[]={
+    TAB("General",general), TAB("Graphics",video), TAB("Controls",controls),
+    TAB("Save State",save_rows), TAB("Load State",load_rows),
+};
+
+void mk64_banana_init(const char *name, int w, int h)
+{
+    const char *request=getenv("MK64_RGDS_STACK");
+    stacked=request && !strcmp(request,"1");
+    SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
+    rgds_sdl_menu_input_init(&input,getenv("RGDS_MENU_F_BUTTON"));
+    rgds_menu_init(&hotkey,NULL,30,30,0);
+    hotkey.external_navigation=true;
+    snprintf(settings,sizeof settings,"%s",port_save_path("rgds-display.cfg"));
+    FILE *f=fopen(settings,"r");
+    if(f) {
+        int map, filter;
+        if(fscanf(f,"%d %d",&map,&filter)==2 && (map==0 || map==1) && (filter==0 || filter==1)) {
+            layout_hud=map; smooth=filter;
+        }
+        fclose(f);
+    }
+    menu=(RgdsOotMenu){.tabs=tabs,.tab_count=sizeof(tabs)/sizeof(tabs[0]),.red=true};
+    const char *driver=SDL_GetCurrentVideoDriver();
+    if (driver && !strcmp(driver,"dummy")) return; /* deterministic QEMU lane */
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION,0);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER,1);
+    window=SDL_CreateWindow(name,SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,
+        stacked ? 1024 : w*2,stacked ? 1536 : h*2,SDL_WINDOW_OPENGL|SDL_WINDOW_SHOWN);
+    if (window) gl=SDL_GL_CreateContext(window);
+    if (gl) {
+        SDL_GL_SetSwapInterval(0); /* donor owns game cadence */
+        printf("video: GLES presenter, stack requested=%d\n",stacked);
+        return;
+    }
+    fprintf(stderr,"video: GLES unavailable: %s; trying SDL2 software\n",SDL_GetError());
+    if (window) SDL_DestroyWindow(window);
+    window=SDL_CreateWindow(name,SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,
+        stacked ? 1024 : w*2,stacked ? 1536 : h*2,SDL_WINDOW_SHOWN);
+    if (window) fallback=SDL_CreateRenderer(window,-1,SDL_RENDERER_SOFTWARE);
+    if (!fallback) { fprintf(stderr,"video: no display path: %s\n",SDL_GetError()); port_request_exit(); }
+}
+void mk64_banana_shutdown(void)
+{
+    if (gl) {
+        rgds_pixel_panel_destroy(&top);
+        rgds_pixel_panel_destroy(&lower);
+        SDL_GL_DeleteContext(gl);
+    }
+    SDL_DestroyTexture(fallback_top);
+    SDL_DestroyTexture(fallback_lower);
+    SDL_DestroyRenderer(fallback);
+    SDL_DestroyWindow(window);
+    rgds_sdl_menu_input_close(&input);
+}
+static void copy_dimmed(void)
+{
+    for (int y=0;y<RGDS_OOT_H;++y) for (int x=0;x<RGDS_OOT_W;++x) {
+        const uint32_t c=freeze_w ? frozen[(y*freeze_h/RGDS_OOT_H)*freeze_w+x*freeze_w/RGDS_OOT_W] : 0;
+        page[y*RGDS_OOT_W+x]=(c & 0x00fcfcfc)>>2;
+    }
+}
+static void draw(const Uint32 *pixels,int w,int h,const Uint32 *other,int ow,int oh)
+{
+    int dw=0,dh=0;
+    if (gl) {
+        SDL_GL_GetDrawableSize(window,&dw,&dh);
+        const bool dual=stacked && dw==1024 && dh==1536;
+        if (stacked && !dual) {
+            fprintf(stderr,"video: refusing unsupported panel arrangement %dx%d; one-panel fallback\n",dw,dh);
+            stacked=false;
+        }
+        dual_confirmed=dual;
+        if (!pixels || !rgds_pixel_panel_upload(&top,pixels,w,h)) return;
+        if (rgds_gles_compose_scaled(top.fbo,w,h,dw,dh,dual,false,NULL,NULL,NULL,smooth,false)!=RGDS_COMPOSE_OK) return;
+        glDisable(GL_SCISSOR_TEST);
+        if (dual && other && rgds_pixel_panel_upload(&lower,other,ow,oh)) rgds_pixel_panel_draw(&lower,dw,dh/2,0);
+        SDL_GL_SwapWindow(window);
+    } else if (fallback) {
+        SDL_GetRendererOutputSize(fallback,&dw,&dh);
+        const bool dual=stacked && dw==1024 && dh==1536;
+        dual_confirmed=dual;
+        const int ph=dual ? dh/2 : dh;
+        SDL_SetRenderDrawColor(fallback,0,0,0,255);
+        SDL_RenderClear(fallback);
+        if (pixels) {
+            int tw=0,th=0;
+            if (fallback_top) SDL_QueryTexture(fallback_top,NULL,NULL,&tw,&th);
+            if (!fallback_top || tw!=w || th!=h) {
+                SDL_DestroyTexture(fallback_top);
+                fallback_top=SDL_CreateTexture(fallback,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,w,h);
+            }
+            SDL_Rect r={(dw-ph*4/3)/2,0,ph*4/3,ph};
+            if (r.w>dw) r=(SDL_Rect){0,(ph-dw*3/4)/2,dw,dw*3/4};
+            if (fallback_top && !SDL_UpdateTexture(fallback_top,NULL,pixels,w*4))
+                SDL_RenderCopy(fallback,fallback_top,NULL,&r);
+        }
+        if (dual && other) {
+            int tw=0,th=0;
+            if (fallback_lower) SDL_QueryTexture(fallback_lower,NULL,NULL,&tw,&th);
+            if (!fallback_lower || tw!=ow || th!=oh) {
+                SDL_DestroyTexture(fallback_lower);
+                fallback_lower=SDL_CreateTexture(fallback,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,ow,oh);
+            }
+            SDL_Rect r={0,ph,dw,ph};
+            if (fallback_lower && !SDL_UpdateTexture(fallback_lower,NULL,other,ow*4))
+                SDL_RenderCopy(fallback,fallback_lower,NULL,&r);
+        }
+        SDL_RenderPresent(fallback);
+    }
+}
+int mk64_banana_replaces_map(void)
+{
+    return dual_confirmed && layout_hud &&
+        mk64_hud_read_donor(&racing) && racing.map_width && racing.map_height;
+}
+void mk64_banana_present(const Uint32 *pixels,int w,int h)
+{
+    if(w==320 && h==240) { memcpy(frozen,pixels,sizeof frozen); freeze_w=w; freeze_h=h; }
+    const bool show=stacked && layout_hud && mk64_hud_read_donor(&racing) &&
+        mk64_hud_draw(&racing,hud,MK64_HUD_W,sizeof hud/sizeof hud[0]);
+    draw(pixels,w,h,show ? hud : NULL,MK64_HUD_W,MK64_HUD_H);
+}
+
+void mk64_banana_event(const SDL_Event *event)
+{
+    if (event->type==SDL_QUIT) port_request_exit();
+    if (event->type==SDL_WINDOWEVENT && event->window.event==SDL_WINDOWEVENT_FOCUS_LOST) {
+        rgds_sdl_menu_reset_keys(&input);
+        for(int k=0;k<512;k++) controller_sdl_key(k,false);
+    }
+    if (event->type==SDL_KEYDOWN || event->type==SDL_KEYUP) {
+        const bool down=event->type==SDL_KEYDOWN;
+        rgds_sdl_menu_keys(&input,event->key.keysym.scancode,down);
+        controller_sdl_key(event->key.keysym.scancode,down && !open);
+    }
+}
+
+static void audio_pause(bool pause)
+{
+    if(pause) { port_audio_backstop_enable(0); port_audio_out_gap(1); }
+    else { port_audio_out_gap(0); port_audio_backstop_enable(1); }
+}
+static void reset_keys(void)
+{
+    for (int k=0;k<512;++k) controller_sdl_key(k,false);
+}
+static void close_menu(void)
+{
+    hotkey.page=RGDS_CLOSED;
+    open=false;
+    hotkey.release[0]|=hotkey.held[0];
+    hotkey.release[1]|=hotkey.held[1];
+    audio_pause(false);
+    reset_keys();
+}
+bool mk64_banana_pump_menu(void)
+{
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) mk64_banana_event(&e);
+    bool disconnected;
+    pad_held=rgds_sdl_menu_poll(&input,&disconnected);
+    (void)disconnected;
+    const uint16_t now_held=input.keyboard|pad_held;
+    uint16_t edges=now_held & ~held;
+    held=now_held;
+    const Uint32 now=SDL_GetTicks();
+    if (!open) {
+        rgds_menu_input(&hotkey,0,input.keyboard);
+        rgds_menu_input(&hotkey,1,pad_held);
+        if(hotkey.page==RGDS_CLOSED) return false;
+        open=true;
+        exit_armed=false;
+        repeat_key=0;
+        reset_keys();
+        audio_pause(true);
+        rgds_oot_skin_open(&menu,now);
+        edges=0;
+    } else {
+        hotkey.held[0]=input.keyboard;
+        hotkey.held[1]=pad_held;
+    }
+    if(exit_armed && SDL_TICKS_PASSED(now,exit_deadline)) exit_armed=false;
+    const uint16_t nav=held & (RGDS_UP|RGDS_DOWN|RGDS_LEFT|RGDS_RIGHT);
+    if (nav!=repeat_key) { repeat_key=nav; repeat_at=now+350; }
+    else if(nav && SDL_TICKS_PASSED(now,repeat_at)) { edges|=nav; repeat_at=now+70; }
+    if (edges) {
+        int result=0;
+#define KEY(flags, key) if (edges & (flags)) result=rgds_oot_skin_key(&menu,key,now)
+        KEY(RGDS_BACK|RGDS_MENU|RGDS_START, RGDS_OOT_CLOSE);
+        else KEY(RGDS_TAB_PREV, RGDS_OOT_PREV);
+        else KEY(RGDS_TAB_NEXT, RGDS_OOT_NEXT);
+        else KEY(RGDS_UP, RGDS_OOT_UP);
+        else KEY(RGDS_DOWN, RGDS_OOT_DOWN);
+        else KEY(RGDS_LEFT, RGDS_OOT_LEFT);
+        else KEY(RGDS_RIGHT, RGDS_OOT_RIGHT);
+        else KEY(RGDS_OK, RGDS_OOT_OK);
+#undef KEY
+        if (result==RGDS_OOT_CHANGED) {
+            char tmp[sizeof settings+16];
+            if (snprintf(tmp,sizeof tmp,"%s.tmp",settings)<(int)sizeof tmp) {
+                FILE *f=fopen(tmp,"w");
+                if(f) {
+                    bool ok=fprintf(f,"%d %d\n",layout_hud,smooth)>0;
+                    if(fclose(f)==0 && ok) rename(tmp,settings);
+                    else remove(tmp);
+                }
+            }
+        }
+        if (result==RGDS_OOT_CLOSED || result==RESUME) close_menu();
+        else if(result==EXIT_GAME) {
+            if(exit_armed) { close_menu(); port_request_exit(); return true; }
+            exit_deadline=now+3000;
+            exit_armed=true;
+        } else if(result==SAVE_STATE && !savestate_slot_exists(save_slot+1)) {
+            savestate_request_save(save_slot+1);
+            close_menu();
+        } else if(result==LOAD_STATE && savestate_slot_valid(load_slot+1)) {
+            savestate_request_load(load_slot+1);
+            close_menu();
+        } else exit_armed=false;
+    }
+    if (!open) return false;
+    if(rgds_oot_skin_dirty(&menu,now)) {
+        copy_dimmed();
+        rgds_oot_skin_draw(&menu,page,now);
+        if(stacked) draw(frozen,320,240,page,RGDS_OOT_W,RGDS_OOT_H);
+        else draw(page,RGDS_OOT_W,RGDS_OOT_H,NULL,0,0);
+    }
+    SDL_Delay(8);
+    return true;
+}
+void mk64_banana_control(Uint16 *buttons,Sint8 *x,Sint8 *y)
+{
+    if(open || rgds_menu_blocked(&hotkey,0) || rgds_menu_blocked(&hotkey,1)) {
+        *buttons=0; *x=0; *y=0; return;
+    }
+    SDL_GameController *p=input.pad;
+    if(!p) return;
+    int ax=SDL_GameControllerGetAxis(p,SDL_CONTROLLER_AXIS_LEFTX);
+    int ay=SDL_GameControllerGetAxis(p,SDL_CONTROLLER_AXIS_LEFTY);
+    if(abs(ax)>5000) *x=ax*80/32768;
+    if(abs(ay)>5000) *y=-ay*80/32768;
+    if(pad_held & RGDS_LEFT) *x=-80;
+    if(pad_held & RGDS_RIGHT) *x=80;
+    if(pad_held & RGDS_UP) *y=80;
+    if(pad_held & RGDS_DOWN) *y=-80;
+    if(pad_held & RGDS_OK) *buttons|=CONT_A;
+    if(pad_held & RGDS_BACK) *buttons|=CONT_B;
+    if(pad_held & RGDS_START) *buttons|=CONT_START;
+    if(pad_held & RGDS_TAB_PREV) *buttons|=CONT_G;
+    if(pad_held & RGDS_TAB_NEXT) *buttons|=CONT_R;
+    if(SDL_GameControllerGetButton(p,SDL_CONTROLLER_BUTTON_BACK)) *buttons|=CONT_F;
+}
