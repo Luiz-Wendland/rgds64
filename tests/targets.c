@@ -157,8 +157,15 @@ static int resident_decal_lifetime(void){
     CHECK(other_z&&rg64_depth_upload(r,other_z,at_half,16)&&rg64_copy_depth(r,z,other_z));
     triangle(v,0.f,blue);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
     CHECK(pixel(r,4,4,1,1,red)&&rg64_decal_depth_blits(r)==expected_blits(6));
+    uint32_t depth_before=0,depth_after=0;
+    CHECK(rg64_read_depth18(r,z,1,1,&depth_before));
     triangle(v,-.5f,green);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
     CHECK(pixel(r,4,4,1,1,green)&&rg64_decal_depth_blits(r)==expected_blits(6));
+    /* Both implementations must preserve the actual depth contents and
+     * reattach the depth target before any ordinary depth operation. */
+    CHECK(rg64_read_depth18(r,z,1,1,&depth_after)&&depth_before==depth_after);
+    CHECK(rg64_clear(r,RG64_CLEAR_DEPTH,NULL,1.f));
+    CHECK(rg64_read_depth18(r,z,1,1,&depth_after)&&depth_after==262143u);
     rc=0;
 done:
     rg64_destroy(r);
