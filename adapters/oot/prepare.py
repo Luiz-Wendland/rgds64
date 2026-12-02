@@ -75,4 +75,30 @@ anchor = "            case GX_LOAD_UCODE:\n"
 if code.count(anchor) != 1:
     raise SystemExit("unsupported RSP microcode load dispatch")
 code = code.replace(anchor, anchor + "                gx.fogMul = gx.fogOff = 0;\n")
+# OoT F3DZEX2 2.06H's clip overlay copies surviving vertices by index
+# and interpolates stored RGBA on a new edge vertex, with fog writeback
+# disabled during clipping. Apply this to positive-W lateral clips.
+# Retain the donor's behind-camera fallback and its RGB policy.
+def rsp_replace(old, new):
+    global code
+    if code.count(old) != 1:
+        raise SystemExit("unsupported RSP fog clipping anchor: " + old)
+    code = code.replace(old, new)
+
+rsp_replace("const GxVtx *b, float k) {", "const GxVtx *b, float k, int stored_fog) {")
+rsp_replace("    o->a = a->a + (b->a - a->a) * kc;",
+            "    o->a = a->a + (b->a - a->a) * (stored_fog ? k : kc);")
+rsp_replace("static void project(GxVtx *v) {", "static void project(GxVtx *v, int stored_fog) {")
+rsp_replace("    if (gx.geom & GX_G_FOG) {\n        /* neblina do ponto novo",
+            "    if (!stored_fog && (gx.geom & GX_G_FOG)) {\n        /* neblina do ponto novo")
+rsp_replace("static int clip_poly(GxVtx *out, const GxVtx *in, int n, int plane) {",
+            "static int clip_poly(GxVtx *out, const GxVtx *in, int n, int plane, int stored_fog) {")
+rsp_replace("cur, nxt, dc / (dc - dn));", "cur, nxt, dc / (dc - dn), stored_fog);")
+rsp_replace("nxt, cur, dn / (dn - dc));", "nxt, cur, dn / (dn - dc), stored_fog);")
+rsp_replace("        GxVtx pa[16], pb[16];",
+            "        GxVtx pa[16], pb[16];\n"
+            "        const int stored_fog = (gx.geom & GX_G_FOG) &&\n"
+            "            a->w >= W_EPS && b->w >= W_EPS && c->w >= W_EPS;")
+rsp_replace("clip_poly(pb, pa, m, pl);", "clip_poly(pb, pa, m, pl, stored_fog);")
+rsp_replace("            project(&pa[k]);", "            project(&pa[k], stored_fog);")
 (out / "gfx_rsp.c").write_text(code, encoding="utf-8")

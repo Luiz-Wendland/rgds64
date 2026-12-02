@@ -313,6 +313,26 @@ sufficient: inspect nearby occluders and a region that should not change.
 Do not publish either image, capture or the raw logs. This is an offline
 diagnostic; it does not prove persistence between live GPU tasks.
 
+### Fog across the lateral guardband
+
+The pinned [OoT F3DZEX2 disassembly](https://github.com/Mr-Wiseguy/f3dex2/blob/bd31393fd02b89e024b043c8c50c9a5a10143fb6/f3dex2.s#L1162-L1218)
+interpolates the stored RGBA for a new clipping vertex, turns off fog
+writeback for that vertex and retains existing vertices by index. A modern
+reference, [libultraship Fast3D](https://github.com/HarbourMasters/libultraship/blob/759b13401cd6903daa67a00a753066f791622e78/src/fast/interpreter.cpp#L1765-L1786),
+also assigns fog to shade alpha when vertices are transformed, not at each
+draw. Our prepared renderer was applying the draw-time fog range to all
+vertices as soon as a triangle crossed the lateral guardband. This could
+change the fog on the visible part of the triangle as the camera moved.
+
+For positive-W lateral clipping, preserve cached alpha and interpolate it
+on edges in clip space. Leave the pinned donor's RGB interpolation and
+behind-camera fallback unchanged. The ROM-free interpreter test switches
+fog range after vertex loads and checks the original cached alpha (32/160)
+and a clipped edge (96 with equal W, about 74.67 with unequal W). Previously
+the old visible vertices became 224. This addresses a discontinuity in the
+code; it is not evidence about which specific Zelda scene triggered it,
+and does not change shadow/decal depth or normal presentation.
+
 ### Fog range across microcode changes
 
 [GLideN64 #640](https://github.com/gonetz/GLideN64/issues/640) documented Zelda
