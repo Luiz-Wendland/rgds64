@@ -33,7 +33,8 @@ typedef struct {
 
 /* N64 combiner state. cycles must be 1 or 2. Missing textures are transparent
  * black, matching the Miyoo reference. Each tile has its own addressing state.
- * Alpha compare implements threshold mode; coverage_times_alpha implements
+ * Alpha compare: 0 off, 1 threshold, 3 donor Bayer dither.
+ * coverage_times_alpha implements
  * the reference's low-alpha rejection, not full RDP coverage. */
 typedef struct {
     uint32_t combine_w0, combine_w1, cycles, texture1;

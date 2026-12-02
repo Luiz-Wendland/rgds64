@@ -15,11 +15,11 @@
 typedef struct {
     uint32_t w0,w1,cycles,modes;
     GLuint program;
-    GLint tex0,tex1,prim,envc,lod,plod,alpha_ref,alpha_mode,coverage_alpha,affine_shade;
+    GLint tex0,tex1,prim,envc,lod,plod,alpha_ref,alpha_mode,coverage_alpha,affine_shade,target_height;
     GLint transform[2],cm[2],clipwh[2];
     uint64_t age;
     unsigned textures;
-    int uniforms_valid, last_affine;
+    int uniforms_valid, last_affine,last_target_height;
     rg64_material last;
 } MaterialProgram;
 
@@ -191,7 +191,7 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m){
         .age=++r->shader_age,.textures=rg64_combiner_textures(&c,m->cycles)};
 #define LOC(name) slot->name=glGetUniformLocation(program,#name)
     LOC(tex0);LOC(tex1);LOC(prim);LOC(envc);LOC(lod);LOC(plod);
-    LOC(alpha_ref);LOC(alpha_mode);LOC(coverage_alpha);LOC(affine_shade);
+    LOC(alpha_ref);LOC(alpha_mode);LOC(coverage_alpha);LOC(affine_shade);LOC(target_height);
 #undef LOC
     slot->transform[0]=glGetUniformLocation(program,"transform0");
     slot->transform[1]=glGetUniformLocation(program,"transform1");
@@ -846,6 +846,9 @@ static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
         if(!p->uniforms_valid||p->last.alpha_compare!=m->alpha_compare)uniform1(r,p->alpha_mode,m->alpha_compare);
         if(!p->uniforms_valid||p->last.coverage_times_alpha!=m->coverage_times_alpha)
             uniform1(r,p->coverage_alpha,m->coverage_times_alpha);
+        if(!p->uniforms_valid||p->last_target_height!=r->height){
+            uniform1(r,p->target_height,r->height);p->last_target_height=r->height;
+        }
         tile_uniforms(r,p,m);
         p->last=*m;p->last_affine=affine;p->uniforms_valid=1;
         if(p->textures&1)sample_texture(r,0,s->texture?s->texture:r->black);

@@ -31,6 +31,26 @@ static int test(rg64 *r,rg64_state *s,rg64_material *m,const uint8_t t0[4],
     }
     return 1;
 }
+static int test_dither(rg64 *r){
+    static const unsigned b[16]={0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5};
+    rg64_state s={0};rg64_material m={.cycles=1,.alpha_compare=3};
+    const Cycle prim={15,15,31,3,7,7,7,3};
+    pack(&m,prim,prim);
+    m.primitive[0]=255;m.primitive[3]=128;
+    const float clear[4]={0,0,0,0};
+    const rg64_vertex v[6]={
+        {{-1,-1,0,1},{0,0},{255,255,255,255}},{{1,-1,0,1},{0,0},{255,255,255,255}},
+        {{1,1,0,1},{0,0},{255,255,255,255}},{{-1,-1,0,1},{0,0},{255,255,255,255}},
+        {{1,1,0,1},{0,0},{255,255,255,255}},{{-1,1,0,1},{0,0},{255,255,255,255}}
+    };
+    uint8_t pixels[8*8*4];
+    if(!rg64_begin(r,clear)||!rg64_draw_material(r,&s,&m,v,6)||!rg64_read_rgba(r,pixels,sizeof pixels))return 0;
+    for(unsigned y=0;y<8;y++)for(unsigned x=0;x<8;x++){
+        unsigned expected=128>=16*b[((7-y)&3)*4+(x&3)]+8?255:0;
+        if(pixels[(y*8+x)*4]!=expected){fprintf(stderr,"Bayer mismatch at %u,%u\n",x,y);return 0;}
+    }
+    return 1;
+}
 int main(void){
     char error[1024];
     rg64 *r=rg64_create(8,8,error,sizeof error);
@@ -67,6 +87,7 @@ int main(void){
     m.environment[0]=120;m.environment[1]=70;m.environment[2]=25;
     const uint8_t neg[4]={20,20,0,255};
     ok=ok&&test(r,&s,&m,t0,t1,neg,0);
+    ok=ok&&test_dither(r);
     rg64_texture_delete(r,a);rg64_texture_delete(r,b);rg64_destroy(r);
     if(ok)puts("N64 selector, dual-cycle remap, alpha threshold, uniform reuse and signed math passed");
     return ok?0:1;

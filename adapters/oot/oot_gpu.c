@@ -356,12 +356,11 @@ static int material(rg64_state *s,rg64_material *m,int kind,int copy){
     s->blend=!copy&&!!(gx.omL&GX_RM_FORCE_BL);
     if(s->blend)a.approx_blend++;
     if(!is_rect&&(gx.geom&GX_G_FOG))a.approx_fog++;
-    if((gx.omL&3)==3)a.approx_alpha++;
     if((gx.omL&GX_RM_ZMODE_MASK)==GX_RM_ZMODE_DEC)a.approx_depth++;
     m->combine_w0=gx.combW0;m->combine_w1=gx.combW1;m->cycles=cyc==GX_CYC_2?2:1;
     memcpy(m->primitive,gx.prim,4);memcpy(m->environment,gx.env,4);
     m->lod_fraction=GX_LODF_SEM_LOD;m->primitive_lod_fraction=gx.primLodFrac;
-    m->alpha_compare=(gx.omL&3)==1;m->alpha_threshold=gx.blendc[3];
+    m->alpha_compare=(gx.omL&3)==3?3:(gx.omL&3)==1;m->alpha_threshold=gx.blendc[3];
     m->coverage_times_alpha=!!(gx.omL&GX_RM_CVG_X_ALPHA);
     if(copy){
         /* D=TEXEL0 in cycle 1. COPY uses point sampling, opaque surviving pixels

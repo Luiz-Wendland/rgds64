@@ -250,7 +250,7 @@ int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes
          "in vec2 t;in vec4 shade;uniform highp int affine_shade;out vec4 frag;\n"
          "uniform highp sampler2D tex0;uniform highp sampler2D tex1;\n"
          "uniform vec4 transform0,transform1;uniform ivec4 cm0,cm1;uniform ivec2 clipwh0,clipwh1;\n"
-         "uniform ivec4 prim,envc;uniform int lod,plod,alpha_ref,alpha_mode,coverage_alpha;\n"
+         "uniform ivec4 prim,envc;uniform int lod,plod,alpha_ref,alpha_mode,coverage_alpha,target_height;\n"
          "int cc(int a,int b,int c,int d){return clamp((((a-b)*c+128)>>8)+d,0,255);}\n");
     if(modes)tile_source(&s);
     emit(&s,"void main(){ivec4 comb=ivec4(0);ivec4 sh=ivec4(floor(clamp(affine_shade!=0?shade*gl_FragCoord.w:shade,0.0,1.0)*255.0+0.5));\n");
@@ -258,7 +258,10 @@ int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes
     sample_source(&s,mask,modes,1);
     if(cycles==2)cycle(&s,&c->cy[0],0,"comb");
     cycle(&s,&c->cy[1],cycles==2,"ivec4 result");
-    emit(&s,"if((alpha_mode!=0&&result.a<alpha_ref)||(coverage_alpha!=0&&result.a<32))discard;\n"
+    emit(&s,"if((alpha_mode==1&&result.a<alpha_ref)||(coverage_alpha!=0&&result.a<32))discard;\n"
+         "if(alpha_mode==3){const int b[16]=int[16](0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5);\n"
+         "int x=int(gl_FragCoord.x)&3;int y=(target_height-1-int(gl_FragCoord.y))&3;\n"
+         "if(result.a<b[4*y+x]*16+8)discard;}\n"
          "frag=vec4(result)/255.0;}\n");
     return s.ok;
 }
