@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "make_source_lists": [
+    "C_FILES",
+    "ULTRA_C_FILES",
+    "GODDARD_C_FILES"
+  ],
+  "text_headers": [
+    [
+      "charmap_menu.txt",
+      "include/text_menu_strings.h.in",
+      "include/text_menu_strings.h"
+    ],
+    [
+      "charmap.txt",
+      "include/text_strings.h.in",
+      "include/text_strings.h"
+    ]
+  ],
+  "level_header": [
+    "levels/level_headers.h.in",
+    "include/level_headers.h"
+  ],
+  "generated_asset_include": "^(?:actors|levels|textures|assets|sound|bin)/.+\\.inc\\.c$",
+  "link": {
+    "probe": "platform-link-probe.c",
+    "unit": "src/pc/gfx/gfx_sdl2.c",
+    "include": "src/pc/gfx",
+    "needed": [
+      "libSDL2-2.0.so.0",
+      "libGLESv2.so.2"
+    ]
+  }
+}
