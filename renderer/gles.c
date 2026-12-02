@@ -26,7 +26,7 @@ typedef struct {
 #define BATCH_VERTICES 3072
 #define STREAM_VERTICES 32768u
 typedef struct Image {
-    GLuint id;
+    GLuint id, receiver_dz;
     int width, height;
     struct Image *next;
 } Image;
@@ -50,7 +50,7 @@ struct rg64 {
     size_t capacity, stream_used;
     /* This context is exclusively owned by RGDS64. All mutations of these
      * GL states must go through the helpers below. */
-    GLuint current_program, bound_textures[3];
+    GLuint current_program, bound_textures[4];
     unsigned active_unit;
     int depth_enabled, depth_write, depth_func, blend_enabled, blend_func_set;
     int basic_affine;
@@ -68,7 +68,7 @@ struct rg64 {
     rg64_stats stats;
     rg64_profile profile;
     int profiling, failed;
-    int shader_metrics;
+    int shader_metrics, receiver_dz;
     uint64_t vertex_compiles, fragment_compiles, program_links;
     uint64_t compile_failures, link_failures, vertex_ns, fragment_ns, link_ns;
     uint64_t material_evictions, depth_blits, depth_readbacks, depth_samples;
@@ -76,6 +76,7 @@ struct rg64 {
 };
 static int flush_pending(rg64 *r, int reason);
 static int tile_equal(const rg64_tile *a,const rg64_tile *b);
+static Image *find_image(Image *p,uint32_t id);
 static int gl_ok(const char *stage){
     GLenum error=glGetError();
     if(error==GL_NO_ERROR)return 1;
@@ -101,7 +102,7 @@ static void sample_texture(rg64 *r,unsigned unit,GLuint id){
 }
 static void delete_texture(rg64 *r,GLuint id){
     glDeleteTextures(1,&id);
-    for(unsigned i=0;i<3;++i)if(r->bound_textures[i]==id)r->bound_textures[i]=0;
+    for(unsigned i=0;i<4;++i)if(r->bound_textures[i]==id)r->bound_textures[i]=0;
 }
 static void depth_mask(rg64 *r,int enabled){
     if(r->depth_write!=enabled){glDepthMask(enabled?GL_TRUE:GL_FALSE);r->depth_write=enabled;}
@@ -192,7 +193,7 @@ static const char *vertex_source = "#version 300 es\nlayout(location=0) in vec4 
 static MaterialProgram *material_program(rg64 *r,const rg64_material *m,int resident_decal){
     uint32_t w0=m->combine_w0&0xffffffu;
     unsigned tile_modes=m->tile[0].mode|((unsigned)m->tile[1].mode<<2);
-    unsigned modes=tile_modes|(resident_decal?16u:0u);
+    unsigned modes=tile_modes|((unsigned)resident_decal<<4);
     MaterialProgram *slot=&r->shaders[0];
     for(unsigned i=0;i<PROGRAM_CACHE_SIZE;++i){
         MaterialProgram *p=&r->shaders[i];
@@ -231,12 +232,23 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m,int resi
     slot->clipwh[0]=glGetUniformLocation(program,"clipwh0");
     slot->clipwh[1]=glGetUniformLocation(program,"clipwh1");
     use_program(r,program);uniform1(r,slot->tex0,0);uniform1(r,slot->tex1,1);
-    if(resident_decal)uniform1(r,glGetUniformLocation(program,"resident_z"),2);
+    if(resident_decal==RG64_DEPTH_RESIDENT||resident_decal==RG64_DEPTH_RECEIVER_DECAL)
+        uniform1(r,glGetUniformLocation(program,"resident_z"),2);
+    if(resident_decal==RG64_DEPTH_RECEIVER_DECAL)
+        uniform1(r,glGetUniformLocation(program,"resident_dz"),3);
     if(r->profiling){r->profile.shader_builds++;r->profile.shader_build_ns+=profile_elapsed(started);}
     return slot;
 }
 static int init_gl(rg64 *r, char *out, size_t n) {
     const char *fs = "#version 300 es\nprecision highp float;in vec2 t;in vec4 shade;uniform sampler2D tex;uniform highp int affine_shade;out vec4 frag;void main(){frag=texture(tex,t)*(affine_shade!=0?shade*gl_FragCoord.w:shade);}\n";
+    /* The experimental basic shader also writes an independent DZ code.
+     * Output 1 is discarded whenever no auxiliary attachment is active. */
+    if(r->receiver_dz)fs="#version 300 es\nprecision highp float;precision highp int;"
+        "in vec2 t;in vec4 shade;uniform sampler2D tex;uniform highp int affine_shade;"
+        "layout(location=0) out vec4 frag;layout(location=1) out vec4 receiver_dz;\n"
+        RG64_RECEIVER_DZ_GLSL
+        "void main(){frag=texture(tex,t)*(affine_shade!=0?shade*gl_FragCoord.w:shade);"
+        "receiver_dz=vec4(float(receiver_code(gl_FragCoord.z*262143.0))/16.0,0.0,0.0,1.0);}\n";
     r->material_vertex_shader=shader(r,GL_VERTEX_SHADER,vertex_source,out,n);
     if(!r->material_vertex_shader)return 0;
     GLuint f=shader(r,GL_FRAGMENT_SHADER,fs,out,n);
@@ -270,6 +282,8 @@ static rg64 *allocate_renderer(int w,int h,char *out,size_t n){
     if(!r){err(out,n,"out of memory");return NULL;}
     const char *metrics=getenv("RG64_RENDERER_METRICS");
     r->shader_metrics=metrics&&strcmp(metrics,"1")==0;
+    const char *receiver=getenv("RG64_RECEIVER_DZ");
+    r->receiver_dz=receiver&&strcmp(receiver,"1")==0;
     r->display=EGL_NO_DISPLAY;r->surface=EGL_NO_SURFACE;r->context=EGL_NO_CONTEXT;
     r->width=r->surface_width=w;r->height=r->surface_height=h;
     r->depth_enabled=r->depth_write=r->depth_func=r->blend_enabled=r->basic_affine=-1;
@@ -371,6 +385,7 @@ static void free_images(Image *p,int depth,int destroy_gl){
         if(destroy_gl){
             if(depth)glDeleteRenderbuffers(1,&p->id);
             else glDeleteTextures(1,&p->id);
+            if(p->receiver_dz)glDeleteTextures(1,&p->receiver_dz);
         }
         free(p);p=next;
     }
@@ -419,6 +434,23 @@ void rg64_destroy(rg64 *r) {
     }
     free(r);
 }
+/* Clear only metadata: color and Z are separate and must be untouched.
+ * Preserve the active target, and respect scissor for depth clears. */
+static int clear_receiver_dz(rg64 *r,GLuint texture,int full){
+    if(!texture)return 1;
+    const GLenum color=GL_COLOR_ATTACHMENT0;
+    const GLfloat unknown[4]={0,0,0,0};
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,r->copy_draw_fbo);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,texture,0);
+    glDrawBuffers(1,&color);
+    int ok=glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+    if(full)glDisable(GL_SCISSOR_TEST);
+    if(ok)glClearBufferfv(GL_COLOR,0,unknown);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,r->active_color?r->target_fbo:0);
+    if(full&&r->scissor_enabled)glEnable(GL_SCISSOR_TEST);
+    int valid=gl_ok("clear receiver DZ");return ok&&valid;
+}
 int rg64_clear(rg64 *r,unsigned mask,const float rgba[4],float depth){
     if(!r||!mask||(mask&~3u)||((mask&RG64_CLEAR_COLOR)&&!rgba)||
        ((mask&RG64_CLEAR_DEPTH)&&(!isfinite(depth)||depth<0.f||depth>1.f||
@@ -434,6 +466,10 @@ int rg64_clear(rg64 *r,unsigned mask,const float rgba[4],float depth){
         depth_mask(r,1);glClearDepthf(depth);bits|=GL_DEPTH_BUFFER_BIT;
     }
     glClear(bits);int ok=glGetError()==GL_NO_ERROR;
+    if(ok&&r->receiver_dz&&(mask&RG64_CLEAR_DEPTH)&&r->active_depth){
+        Image *d=find_image(r->depths,r->active_depth);
+        ok=d&&clear_receiver_dz(r,d->receiver_dz,0);
+    }
     if(r->profiling)r->profile.clear_ns+=profile_elapsed(started);
     return ok;
 }
@@ -524,6 +560,13 @@ static uint32_t add_image(rg64 *r,int w,int h,int depth){
         if(glGetError()!=GL_NO_ERROR){glDeleteRenderbuffers(1,&p->id);p->id=0;}
     }else p->id=alloc_texture(r,w,h,NULL);
     if(!p->id){free(p);return 0;}
+    if(depth&&r->sampled_depth&&r->receiver_dz){
+        p->receiver_dz=alloc_texture(r,w,h,NULL);
+        if(!p->receiver_dz||!clear_receiver_dz(r,p->receiver_dz,1)){
+            if(p->receiver_dz)delete_texture(r,p->receiver_dz);
+            delete_texture(r,p->id);free(p);return 0;
+        }
+    }
     Image **head=depth?&r->depths:&r->colors;
     p->width=w;p->height=h;p->next=*head;*head=p;
     if(r->profiling){r->profile.target_allocs++;r->profile.target_alloc_ns+=profile_elapsed(started);}
@@ -554,7 +597,7 @@ int rg64_depth_upload(rg64 *r,uint32_t id,const uint32_t *samples,size_t count){
     glTexSubImage2D(GL_TEXTURE_2D,0,0,0,p->width,p->height,
                     GL_DEPTH_COMPONENT,GL_UNSIGNED_INT,samples);
     if(id==r->decal_source)r->decal_source=0;
-    if(!gl_ok("sampled depth upload"))return 0;
+    if(!gl_ok("sampled depth upload")||!clear_receiver_dz(r,p->receiver_dz,1))return 0;
     r->stats.upload_bytes+=(uint64_t)count*sizeof(*samples);
     return 1;
 }
@@ -599,6 +642,7 @@ static int delete_image(rg64 *r,uint32_t id,int depth){
     Image *gone=*p;*p=gone->next;
     if(depth&&!r->sampled_depth)glDeleteRenderbuffers(1,&gone->id);
     else delete_texture(r,gone->id);
+    if(gone->receiver_dz)delete_texture(r,gone->receiver_dz);
     free(gone);return glGetError()==GL_NO_ERROR;
 }
 int rg64_color_delete(rg64 *r,uint32_t id){return delete_image(r,id,0);}
@@ -648,6 +692,20 @@ int rg64_copy_depth(rg64 *r,uint32_t dst,uint32_t src){
     glReadBuffer(color);
     glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,0,0);
     glDrawBuffers(1,&color);
+    /* Copy independent receiver metadata with Z, including the immutable
+     * decal snapshot. No CPU synchronization or readback is introduced. */
+    if(ok&&r->receiver_dz){
+        if(!d->receiver_dz||!s->receiver_dz)ok=0;
+        else{
+            glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,s->receiver_dz,0);
+            glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,d->receiver_dz,0);
+            ok=glCheckFramebufferStatus(GL_READ_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE&&
+               glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+            if(ok)glBlitFramebuffer(0,0,s->width,s->height,0,0,d->width,d->height,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+            glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);
+            glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);
+        }
+    }
     glBindFramebuffer(GL_FRAMEBUFFER,r->active_color?r->target_fbo:0);
     if(r->scissor_enabled)glEnable(GL_SCISSOR_TEST);
     if(dst==r->decal_source||dst==r->decal_scratch)r->decal_source=0;
@@ -909,7 +967,11 @@ static int valid_draw(const rg64 *r,const rg64_state *s,const rg64_material *m,c
 static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count,int resident_decal){
     if(!valid_draw(r,s,m,v,count))return 0;
     size_t bytes=count*sizeof *v;
-    MaterialProgram *p=m?material_program(r,m,resident_decal):NULL;
+    Image *receiver=r->receiver_dz&&s->depth_write&&r->active_depth?
+        find_image(r->depths,r->active_depth):NULL;
+    GLuint dz=receiver?receiver->receiver_dz:0;
+    int variant=dz?RG64_DEPTH_RECEIVER_WRITE:resident_decal;
+    MaterialProgram *p=m?material_program(r,m,variant):NULL;
     if(m&&!p)return 0;
     uint64_t started=profile_start(r);
     if(m){
@@ -939,6 +1001,11 @@ static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
         if(p->textures&1)sample_texture(r,0,s->texture?s->texture:r->black);
         if(p->textures&2)sample_texture(r,1,m->texture1?m->texture1:r->black);
         if(resident_decal)sample_texture(r,2,r->decal_scratch);
+        if(resident_decal==RG64_DEPTH_RECEIVER_DECAL){
+            Image *scratch=find_image(r->depths,r->decal_scratch);
+            if(!scratch||!scratch->receiver_dz)return 0;
+            sample_texture(r,3,scratch->receiver_dz);
+        }
     }else{
         use_program(r,r->program);
         int affine=!!s->affine_shade;
@@ -960,7 +1027,25 @@ static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
     }
     glBufferSubData(GL_ARRAY_BUFFER,(GLintptr)r->stream_used,(GLsizeiptr)bytes,v);
     apply_draw_state(r,s);
+    /* A second output is enabled only on real depth-writing draws. The
+     * same fragment/depth tests therefore govern both Z and its DZ code.
+     * RGBA8 metadata has alpha=1, so ordinary SRC_ALPHA blending replaces
+     * its value even when the visible color is translucent. */
+    const GLenum buffers[2]={GL_COLOR_ATTACHMENT0,GL_COLOR_ATTACHMENT1};
+    if(dz){
+        glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT1,GL_TEXTURE_2D,dz,0);
+        glDrawBuffers(2,buffers);
+        if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE){
+            glDrawBuffers(1,buffers);
+            glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT1,GL_TEXTURE_2D,0,0);
+            return 0;
+        }
+    }
     glDrawArrays(GL_TRIANGLES,(GLint)(r->stream_used/sizeof *v),(GLsizei)count);
+    if(dz){
+        glDrawBuffers(1,buffers);
+        glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT1,GL_TEXTURE_2D,0,0);
+    }
     if(s->depth_write&&r->active_depth==r->decal_source)r->decal_source=0;
     r->stream_used+=bytes;
     if(!gl_ok("draw triangles"))return 0;
@@ -1050,7 +1135,7 @@ int rg64_submit_resident_decal(rg64 *r,const rg64_state *s,const rg64_material *
         r->decal_depth_blits++;
     }
     rg64_state candidate=*s;candidate.depth_test=0;
-    return submit(r,&candidate,m,v,count,1);
+    return submit(r,&candidate,m,v,count,r->receiver_dz?RG64_DEPTH_RECEIVER_DECAL:RG64_DEPTH_RESIDENT);
 }
 uint64_t rg64_decal_depth_blits(const rg64 *r){return r?r->decal_depth_blits:0;}
 int rg64_draw(rg64 *r,const rg64_state *s,const rg64_vertex *v,size_t count){
