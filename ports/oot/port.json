@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "game": "oot",
+  "donor": {
+    "repository": "https://github.com/cacuracaptors/oot-miyoomini",
+    "commit": "2a7f3799fc56d76db6587f0770b2585de25bf8a5"
+  },
+  "port": {
+    "repository": "https://github.com/Luiz-Wendland/oot-rgds-test",
+    "commit": "8081fec43097438ff778fa9f020663169faf2900",
+    "branch": "experimental/native-clean"
+  },
+  "decomp": {
+    "repository": "https://github.com/zeldaret/oot",
+    "commit": "62a67e2fecc66386f054973d9557dc327da90e30"
+  },
+  "renderer": {
+    "repository": "https://github.com/Luiz-Wendland/rgds64",
+    "commit": "88e438797ef7383081d522b86bcddc13e2feeaf0",
+    "target": "oot-local"
+  },
+  "sdk": {
+    "release": "BananaOS RG DS Plus v0.5.3.6",
+    "cpu": "cortex-a55",
+    "toolchain": "aarch64--glibc--stable-2025.08-1"
+  },
+  "private_input": {
+    "version": "ntsc-1.1",
+    "region": "US",
+    "bytes": 33554432,
+    "md5": "721fdcc6f5f34be55c43a807f2a16af4"
+  },
+  "build": {
+    "kind": "native-oot",
+    "profile": "banana-local",
+    "diagnostic": true,
+    "wire_contract": "native-clean",
+    "default_simulation_hz": 20
+  },
+  "stage": {
+    "directory": "ZeldaOoT-ZC-ARM64-diagnostic-local",
+    "binary_name": "oot-zc",
+    "launcher": "launch-zc.sh"
+  },
+  "distribution": "source-and-patches-only",
+  "acceptance": [
+    "verified AArch64 link and loader",
+    "cart identity and matrix binding",
+    "isolated package verification",
+    "title and first playable scene",
+    "S2DEX JPEG backgrounds",
+    "room transitions",
+    "audible sound",
+    "clean exit",
+    "only after baseline: compare output and restore optional features"
+  ]
+}
