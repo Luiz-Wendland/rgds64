@@ -49,8 +49,8 @@ endif()
 add_test(NAME resident-targets COMMAND rgds64-targets)
 set_tests_properties(resident-targets PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
 
-# Shared handheld vertex boundary; no game checkout or private assets needed.
-add_library(rgds64-miyoo64 STATIC adapters/miyoo64/vertices.c)
+# Shared handheld GPU boundary; no game checkout or private assets needed.
+add_library(rgds64-miyoo64 STATIC adapters/miyoo64/vertices.c adapters/miyoo64/gpu.c)
 target_link_libraries(rgds64-miyoo64 PUBLIC rgds64)
 target_compile_options(rgds64-miyoo64 PRIVATE -Wall -Wextra -Wpedantic -ffp-contract=off)
 add_executable(rgds64-miyoo64-test tests/miyoo64.c)
