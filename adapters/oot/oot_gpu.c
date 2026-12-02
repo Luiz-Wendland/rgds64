@@ -153,7 +153,7 @@ void oot_gpu_fi_output_counts(uint64_t out[2]){out[0]=fi_output_direct;out[1]=fi
 static int fi_lazy;
 static const char *fi_last_reason;
 static double fi_deadline_ms;
-static uint64_t fi_inert_markers;
+static uint64_t fi_inert_markers,fi_hd_bg_markers;
 static struct {
     uint64_t passes,color_copies,depth_copies,color_avoided,depth_avoided;
     uint64_t full_color,full_depth,texture_hits,texture_misses,texture_upload_bytes;
@@ -1417,7 +1417,14 @@ static int preview_command(uint32_t tag,uint32_t word){
     }
 }
 void oot_gpu_preview_stats(uint64_t out[2]){out[0]=a.preview.draws;out[1]=a.preview.exports;}
+/* Pinned Miyoo gfx_rsp.c calls this optional weak hook for HD backdrop
+ * tags 0x54585441/42. The native GLES adapter does not link gfx_hd.c.
+ * If a future consumer supplies the hook, leave FI rejection intact. */
+extern void gx_hd_logo_mark(int bit,int on) __attribute__((weak));
 int oot_gpu_port_command(uint32_t tag,uint32_t word){
+    if(a.fi_read_only&&(tag==0x54585441u||tag==0x54585442u)&&!gx_hd_logo_mark){
+        fi_inert_markers++;fi_hd_bg_markers++;return 1;
+    }
     /* The canonical live path already consumes these donor software
      * markers as inert NOOPs. Allow exactly that subset in readonly FI.
      * All actual resident copies/preview exports and other menu/HD markers
@@ -1919,8 +1926,9 @@ void oot_gpu_stop(void){
     for(unsigned i=0;i<fi_reason_count;i++)fprintf(stderr,"[native-fi-reject] reason=%s count=%llu first_cmd=%08x\n",
         fi_reasons[i].name,(unsigned long long)fi_reasons[i].count,fi_reasons[i].cmd);
     if(fi_reason_overflow)fprintf(stderr,"[native-fi-reject] reason=other count=%llu\n",(unsigned long long)fi_reason_overflow);
-    if(fi_inert_markers)fprintf(stderr,"[native-fi-markers] inert=%llu\n",(unsigned long long)fi_inert_markers);
-    fi_inert_markers=0;fi_deadline_ms=0;
+    if(fi_inert_markers)fprintf(stderr,"[native-fi-markers] inert=%llu hd_bg=%llu\n",
+        (unsigned long long)fi_inert_markers,(unsigned long long)fi_hd_bg_markers);
+    fi_inert_markers=fi_hd_bg_markers=0;fi_deadline_ms=0;
     memset(&fi_metrics,0,sizeof fi_metrics);fi_reason_count=0;fi_reason_overflow=0;fi_last_reason=NULL;
     if(a.depth_tmem)fprintf(stderr,"[oot-depth-tmem] exports=%llu far_exports=%llu hits=%llu\n",
         (unsigned long long)a.tmem_depth_exports,(unsigned long long)a.tmem_depth_far_exports,(unsigned long long)a.tmem_depth_hits);

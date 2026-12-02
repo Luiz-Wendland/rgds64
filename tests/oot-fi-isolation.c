@@ -5,6 +5,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#ifdef RG64_TEST_HD_HOOK
+static unsigned hd_hook_calls;
+void gx_hd_logo_mark(int bit,int on){(void)bit;(void)on;hd_hook_calls++;}
+#endif
 #define BASE 0x80000000u
 #define BYTES (4u<<20)
 #define FB (BASE+0x10000u)
@@ -102,6 +106,24 @@ int main(void){
     CHECK(oot_fi_bind(p,BASE,BASE+BYTES));
     int marker=oot_gpu_live_intermediate_readonly(BASE,&extra,&addr);oot_fi_replay_close();
     CHECK(marker==1&&rg64_read_color_rgba(r,extra,pixels,320*240*4)&&matches(pixels,320));
+    CHECK(!mprotect(ram,BYTES,PROT_READ|PROT_WRITE));
+    /* The actual HD-background begin/end NOOP pair wraps normal drawing.
+     * With no weak hook, both must be inert in a read-only pose, while the
+     * ordinary fill still executes and the canonical red image survives. */
+    uint32_t bg_dl[]={0xff10013fu,FB,0xef300000u,0,0,0x54585441u,
+        0xf7000000u,0x07c107c1u,0xf6000000u|(1276u<<12)|956u,0,
+        0,0x54585442u,0xdf000000u,0};
+    memcpy(ram,bg_dl,sizeof bg_dl);
+    CHECK(!mprotect(ram,BYTES,PROT_READ));
+    CHECK(oot_fi_bind(p,BASE,BASE+BYTES));
+    int bg=oot_gpu_live_intermediate_readonly(BASE,&extra,&addr);oot_fi_replay_close();
+#ifdef RG64_TEST_HD_HOOK
+    /* An externally supplied hook must not be invoked in a readonly pose. */
+    CHECK(bg==0&&!strcmp(oot_gpu_fi_last_reason(),"hd_bg_begin")&&!hd_hook_calls);
+#else
+    CHECK(bg==1&&rg64_read_color_rgba(r,extra,pixels,320*240*4)&&matches(pixels,0));
+#endif
+    CHECK(rg64_read_color_rgba(r,canonical,pixels,320*240*4)&&matches(pixels,320));
     CHECK(!mprotect(ram,BYTES,PROT_READ|PROT_WRITE));
     marker_dl[9]=0x5a434007u;memcpy(ram,marker_dl,sizeof marker_dl);
     CHECK(!mprotect(ram,BYTES,PROT_READ));
