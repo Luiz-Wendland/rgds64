@@ -55,6 +55,14 @@ fi
     -I"$p/include" -I"$c/controller" "$repo/tests/banana-sm64-controller.c" \
     "$c/controller/controller_sdl.c" "$c/controller/rgds_sm64_controls.c" "$@" -o "$run/pad"
 timeout 12 "$run/pad"
+# Use the real prepared Fast3D import/flush functions with synthetic data.
+# Dead sections avoid linking unrelated gameplay/render entry points.
+"$compiler" -std=gnu11 -O2 -ffunction-sections -fdata-sections \
+    -DRGDS_BANANAOS -D_LANGUAGE_C -DNON_MATCHING -DAVOID_UB -DVERSION_US -DTARGET_LINUX \
+    -DUSE_SYSTEM_MALLOC -DNO_SEGMENTED_MEMORY -DF3DEX_GBI_2E \
+    -I"$p" -I"$p/include" -I"$p/src" -I"$c/gfx" \
+    "$repo/tests/banana-sm64-fast3d.c" -Wl,--gc-sections -lm -o "$run/fast3d"
+"$run/fast3d"
 export LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true
 for panel in bottom top; do
     mkdir "$run/$panel"

@@ -505,3 +505,10 @@ no Ofast, fast-math, unsafe aliasing or relaxed floating-point behavior is
 explicitly enabled. O3 and O2+LTO are separate experiments. Full compiler
 validation and same-scene device comparison decide whether either becomes
 the default. Compilation alone cannot establish gameplay parity.
+
+The prepared-source Fast3D fixture includes the actual donor translation
+unit (not a copy of its algorithm). Synthetic RGBA16 and CI4 inputs check
+that duplicate texture commands preserve queued triangles, pitch changes
+flush and upload, a protected bound tile survives repeated real imports,
+and a changed TLUT at the same address refreshes decoded color. This is
+ROM-free and does not demonstrate full-scene visual parity.
