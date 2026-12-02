@@ -40,7 +40,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p package
-          cp build-banana/rgds64-{smoke,combiner,tiles,targets,oot-replay,oot-window,oot-bridge,oot-bridge-test,oot-zc,oot-zc-test,oot-s2dex-test,miyoo64-test,zc-diagnostics-test,fi-wire-test,panfrost-profile-test,oot-zc-fi-test,fi-snapshot-test,native-menu-test,native-clock-test,native-memory-test,native-layout-test,native-pcm-test,oot-native-test,oot-depth-init-test,oot-opaque-blend-test,native-owner-test,oot-local-test,oot-local-dso-test,oot-local-compat-test} package/
+          cp build-banana/rgds64-{smoke,combiner,tiles,targets,oot-replay,oot-window,oot-bridge,oot-bridge-test,oot-zc,oot-zc-test,oot-s2dex-test,miyoo64-test,zc-diagnostics-test,fi-wire-test,panfrost-profile-test,oot-zc-fi-test,fi-snapshot-test,native-menu-test,native-clock-test,native-memory-test,native-layout-test,native-pcm-test,oot-native-test,oot-native-fi-test,fi-clock-test,oot-depth-init-test,oot-opaque-blend-test,native-owner-test,oot-local-test,oot-local-dso-test,oot-local-compat-test} package/
           cp build-banana/rgds64-combiner-rdp9 build-banana/rgds64-lifecycle-failures build-banana/rgds64-oot-color-quantize-test build-banana/rgds64-batch-canonical build-banana/rgds64-public-abi build-banana/rgds64-cpu-contract build-banana/rgds64-oot-tmem-feedback-test build-banana/rgds64-oot-memory-blend-test package/
           cp build-banana/rgds64-texture-order build-banana/rgds64-sm64-handheld-smoke build-banana/rgds64-fast3d-probe build-banana/rgds64-fast3d-test build-banana/rgds64-fast3d-gpu-test build-banana/rgds64-adapters-test build-banana/rgds64-rdp-semantics build-banana/rgds64-shader-reuse build-banana/rgds64-rdp-setup build-banana/rgds64-rdp-raster build-banana/rgds64-oot-rdp-raster-test build-banana/rgds64-region-copy build-banana/rgds64-gpu-timer-test package/
           # Donor gfx_cc.c has no verified redistribution license; keep linked
@@ -77,6 +77,7 @@ jobs:
           qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-fast3d-test
           qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-native-owner-test
           qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-native-menu-test
+          qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-fi-clock-test
           qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-native-clock-test
           qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-native-layout-test
           qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-fi-wire-test

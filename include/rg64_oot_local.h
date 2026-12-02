@@ -18,7 +18,7 @@ typedef struct {
     uint64_t tasks,submitted_presents,swaps,depth_queries,color_syncs;
     uint64_t menu_redraws,menu_swaps;
 } rg64_oot_local_stats;
-/* Canonical-only native renderer service. The game owns guest RAM and
+/* Native renderer service; optional read-only geometry interpolation. The game owns guest RAM and
  * establishes the same Gfx/VI and CPU framebuffer ownership barriers as
  * before. No guest mirror, packet copying, subprocess or memory remap.
  *
@@ -31,6 +31,9 @@ typedef struct {
 rg64_oot_local *rg64_oot_local_start(const rg64_oot_local_config *config,
                                       char *error,size_t error_size);
 int rg64_oot_local_task(rg64_oot_local *s,uintptr_t dl,uint32_t *commands);
+/* Additive version 3; synchronous borrowed pose buffers. */
+int rg64_oot_local_task_fi(rg64_oot_local *s,uintptr_t dl,uint32_t *commands,unsigned fps,
+                           const void *step1,const void *step2,size_t bytes);
 int rg64_oot_local_task_stats(rg64_oot_local *s,uintptr_t dl,uint32_t *commands,
                                rg64_oot_local_stats *out);
 /* Synchronous test-only presentation; no concurrent VI publisher. Unknown
@@ -56,6 +59,7 @@ enum rg64_local_menu_page {
     RG64_LOCAL_MENU_CONTROLS, RG64_LOCAL_MENU_CONFIRM
 };
 int rg64_oot_local_menu(rg64_oot_local *s,unsigned page,unsigned selected,unsigned hud);
+int rg64_oot_local_menu_fps(rg64_oot_local *s,unsigned page,unsigned selected,unsigned hud,unsigned fps);
 int rg64_oot_local_get_stats(rg64_oot_local *s,rg64_oot_local_stats *out);
 int rg64_oot_local_failed(rg64_oot_local *s);
 int rg64_oot_local_quit_requested(rg64_oot_local *s);

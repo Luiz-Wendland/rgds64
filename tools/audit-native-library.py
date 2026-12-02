@@ -7,7 +7,7 @@ import subprocess
 
 EXPORTS={
     "rg64_oot_local_"+x for x in ("start","task","task_stats","present","sync","invalidate","depth","vi",
-                                  "ui","menu","get_stats","failed","quit_requested","stop","destroy")
+                                  "ui","menu","task_fi","menu_fps","get_stats","failed","quit_requested","stop","destroy")
 }
 def readelf(flag,path):
     return subprocess.check_output(["readelf","-W",flag,str(path)],text=True)
@@ -25,9 +25,9 @@ def audit(path,aarch64=False):
         if words[4] not in ("GLOBAL","WEAK") or words[6]=="UND":
             continue
         name=words[7].split("@",1)[0]
-        if words[6]=="ABS" and name in ("RGDS64_LOCAL_1","RGDS64_LOCAL_2"):
+        if words[6]=="ABS" and name in ("RGDS64_LOCAL_1","RGDS64_LOCAL_2","RGDS64_LOCAL_3"):
             continue
-        version="RGDS64_LOCAL_2" if name=="rg64_oot_local_menu" else "RGDS64_LOCAL_1"
+        version="RGDS64_LOCAL_3" if name in ("rg64_oot_local_task_fi","rg64_oot_local_menu_fps") else "RGDS64_LOCAL_2" if name=="rg64_oot_local_menu" else "RGDS64_LOCAL_1"
         if words[7]!=name+"@@"+version:
             raise ValueError("wrong native symbol version: "+words[7])
         exported.add(name)

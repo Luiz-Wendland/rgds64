@@ -1,6 +1,7 @@
 #include "rgds_display.h"
 #include "rgds_layout.h"
 #include "rgds_present_clock.h"
+#include "rgds_fi_clock.h"
 #include "rg64_oot_guest.h"
 #include "rg64_oot_local.h"
 #include "rg64_oot_native.h"
@@ -23,6 +24,9 @@ typedef struct {
     unsigned count;
     const int (*xy)[2];
     rg64_oot_local_stats *stats;
+    unsigned fi_mode;
+    const void *pose1,*pose2;
+    size_t pose_bytes;
 } Request;
 struct rg64_oot_local {
     rg64_oot_local_config config;
@@ -46,12 +50,16 @@ struct rg64_oot_local {
     uint64_t last_game_swap;
     rg64_timing operation[DEPTH+1],compose_time,swap_time,game_interval;
     char error[512];
+    Rg64NativeFiBatch fi[3];
+    uint64_t task_serial,fi_start,fi_dropped,fi_swaps;
+    unsigned fi_slot,fi_active;
 };
 enum { MENU_W=512,MENU_H=384 };
 #define NATIVE_VIEW (UINT32_C(1)<<31)
 #define VIEW_PAGE(v) ((v)&3u)
 #define VIEW_ROW(v) (((v)>>2)&7u)
 #define VIEW_HUD(v) (((v)>>5)&1u)
+static unsigned view_fps(uint32_t v){return (v&NATIVE_VIEW)?(((v>>6)&3u)==2?60:((v>>6)&3u)==1?30:20):20;}
 _Static_assert((int)RGDS_CLOSED==(int)RG64_LOCAL_MENU_CLOSED &&
                (int)RGDS_MAIN==(int)RG64_LOCAL_MENU_MAIN &&
                (int)RGDS_CONTROLS==(int)RG64_LOCAL_MENU_CONTROLS &&
@@ -88,6 +96,10 @@ static int init(void *p){
     return 1;
 }
 static int tick(void *p);
+static void cancel_fi(rg64_oot_local *s){
+    for(unsigned i=0;i<3;i++)if(s->fi_active&(1u<<i))s->fi_dropped++;
+    s->fi_active=0;
+}
 static int read_stats(rg64_oot_local *s,rg64_oot_local_stats *out){
     if(!out||!rg64_oot_native_stats(s->native,&out->gpu,&out->tasks,&out->submitted_presents))return 0;
     out->swaps=s->swaps;out->depth_queries=s->depth_queries;out->color_syncs=s->color_syncs;
@@ -99,10 +111,16 @@ static int dispatch(void *p,void *request){
     uint64_t started=s->profiling&&r->op>=TASK&&r->op<=DEPTH?rg64_now_ns():0;
     int ok=0;
     switch(r->op){
-    case TASK:
-        ok=rg64_oot_native_task(s->native,r->addr,r->commands);
-        if(ok&&r->stats)ok=read_stats(s,r->stats);
-        break;
+    case TASK:{
+        unsigned slot=(unsigned)((s->task_serial+1)%3u);
+        if(s->fi_active&&s->fi_slot==slot)cancel_fi(s);
+        Rg64NativeFiBatch *b=&s->fi[slot];b->mask=0;
+        uint32_t ui=atomic_load_explicit(&s->ui,memory_order_acquire);
+        if(r->fi_mode>20&&!menu_open(ui)&&view_fps(ui)==r->fi_mode)
+            ok=rg64_oot_native_task_fi(s->native,r->addr,r->commands,r->fi_mode,r->pose1,r->pose2,r->pose_bytes,b);
+        else ok=rg64_oot_native_task(s->native,r->addr,r->commands);
+        if(ok){s->task_serial++;if(r->stats)ok=read_stats(s,r->stats);}
+        break;}
     case SYNC:
         ok=rg64_oot_native_sync(s->native,r->addr,r->bytes);
         if(ok)s->color_syncs++;
@@ -142,7 +160,8 @@ static int draw_menu(rg64_oot_local *s,uint32_t ui,int rw,int rh){
             rgds_menu_draw(menu_rect,s->menu_pixels,MENU_W,MENU_H,"OCARINA OF TIME",rows,2,
                 !!(ui&RG64_ZC_UI_EXIT_ROW),"D-PAD / A SELECT / B BACK");
         }else if(VIEW_PAGE(ui)==RGDS_MAIN){
-            const char *rows[]={"RESUME","20 FPS (ORIGINAL)",hud?"HUD: ON":"HUD: OFF","CONTROLS","EXIT GAME"};
+            const char *fps=view_fps(ui)==60?"60 FPS (EXPERIMENTAL)":view_fps(ui)==30?"30 FPS (INTERPOLATED)":"20 FPS (ORIGINAL)";
+            const char *rows[]={"RESUME",fps,hud?"HUD: ON":"HUD: OFF","CONTROLS","EXIT GAME"};
             rgds_menu_draw(menu_rect,s->menu_pixels,MENU_W,MENU_H,"OCARINA OF TIME",rows,RGDS_ROWS,
                 VIEW_ROW(ui),"D-PAD / A SELECT / B BACK");
         }else if(VIEW_PAGE(ui)==RGDS_CONFIRM_EXIT){
@@ -182,11 +201,15 @@ static int tick(void *p){
     uint32_t ui=atomic_load_explicit(&s->ui,memory_order_acquire);
     int ui_changed=ui!=s->drawn_ui;
     int open=menu_open(ui);
-    if(ui_changed){s->clock=(RgdsPresentClock){0};s->swap_window=(RgdsSwapWindow){0};s->sample_valid=0;s->hud_dirty=1;s->last_game_swap=0;}
+    if(ui_changed){
+        cancel_fi(s);for(unsigned i=0;i<3;i++)s->fi[i].mask=0;
+        s->clock=(RgdsPresentClock){0};s->swap_window=(RgdsSwapWindow){0};s->sample_valid=0;s->hud_dirty=1;s->last_game_swap=0;
+    }
     int old_w=s->width,old_h=s->height;
     if(s->display.window&&!rgds_display_size(&s->display,&s->width,&s->height))return error(s,"invalid drawable");
     int resize=old_w!=s->width||old_h!=s->height;
-    if(!s->pending&&!ui_changed&&!(resize&&s->last_valid))return 1;
+    if(resize)cancel_fi(s);
+    if(!s->pending&&!s->fi_active&&!ui_changed&&!(resize&&s->last_valid))return 1;
     RgdsRect top,bottom,fit;
     if(!rgds_layout_panels(s->width,s->height,s->config.top_width,s->config.top_height,&top,&bottom)||
        !rgds_layout_fit(top,4,3,&fit))return error(s,"drawable resize outside top region");
@@ -196,14 +219,42 @@ static int tick(void *p){
      * Preview the next deadline and commit only a genuine presentation. */
     RgdsPresentClock candidate=s->clock;
     uint64_t now=now_ns();
-    if(s->pace&&s->pending&&!open&&!ui_changed&&!resize){
+    if(s->pace&&view_fps(ui)==20&&s->pending&&!open&&!ui_changed&&!resize){
         if(candidate.deadline&&now>candidate.deadline&&now-candidate.deadline>50000000u)
             candidate=(RgdsPresentClock){0};
         if(rgds_present_wait(&candidate,now,1000000000u,20))return 1;
     }
+    int fi_index=-1,force=ui_changed||resize;
     uint32_t addr=s->pending?s->pending_addr:(s->last_valid?s->last_addr:0);
+    if(!open&&!ui_changed&&!resize&&view_fps(ui)>20){
+        if(s->pending){
+            /* Duplicate VI publications must not cancel subframes. */
+            if(s->fi_active&&rg64_oot_native_fi_matches(s->native,addr,&s->fi[s->fi_slot])){
+                s->pending=0;
+            }else{
+                cancel_fi(s);
+                for(unsigned i=0;i<3;i++){
+                    Rg64NativeFiBatch *b=&s->fi[i];
+                    if(b->mode==view_fps(ui)&&rg64_oot_native_fi_select(s->native,addr,b)){
+                        s->fi_slot=i;s->fi_active=b->mask;s->fi_start=now;s->pending=0;break;
+                    }
+                }
+            }
+        }
+        if(s->fi_active){
+            Rg64NativeFiBatch *b=&s->fi[s->fi_slot];addr=b->addr;
+            fi_index=rgds_fi_due(s->fi_active,now-s->fi_start);
+            if(fi_index==-2){cancel_fi(s);force=1;fi_index=-1;}
+            else if(fi_index<0)return 1;
+            else{
+                for(int i=0;i<fi_index;i++)if(s->fi_active&(1u<<i))s->fi_dropped++;
+                s->fi_active&=~((2u<<(unsigned)fi_index)-1u);
+            }
+        }else if(!s->pending&&!force)return 1;
+    }
     uint64_t compose_start=s->profiling?rg64_now_ns():0;
-    int result=rg64_oot_native_present(s->native,addr,(rw-w)/2,(rh-h)/2,w,h,ui_changed||resize);
+    int result=fi_index>=0?rg64_oot_native_present_fi(s->native,&s->fi[s->fi_slot],(unsigned)fi_index,
+        (rw-w)/2,(rh-h)/2,w,h):rg64_oot_native_present(s->native,addr,(rw-w)/2,(rh-h)/2,w,h,force);
     if(!result)return error(s,"native VI presentation failed");
     if(result==RG64_NATIVE_DEFERRED){
         if(!ui_changed&&!resize)return 1;
@@ -227,6 +278,7 @@ static int tick(void *p){
             if(!rgds_display_swap(&s->display))return error(s,"SDL video error during native swap");
             uint64_t done=now_ns();
             s->swaps++;if(menu)s->menu_swaps++;
+            if(fi_index>=0&&fi_index<2)s->fi_swaps++;
             if(s->profiling){
                 rg64_timing_add(&s->swap_time,swap_start);
                 if(!menu){
@@ -235,9 +287,9 @@ static int tick(void *p){
                 }else s->last_game_swap=0;
             }
             if(s->visual_trace&&s->visual_swaps<16384){
-                fprintf(stderr,"[native-swap] ns=%llu vi=%u swap=%llu addr=%08x host_ms=%.3f menu=%d\n",
+                fprintf(stderr,"[native-swap] ns=%llu vi=%u swap=%llu addr=%08x host_ms=%.3f menu=%d fi=%d\n",
                     (unsigned long long)now_ns(),s->vi_seen,(unsigned long long)s->swaps,
-                    addr,(now_ns()-swap_start)/1e6,menu);
+                    addr,(now_ns()-swap_start)/1e6,menu,fi_index>=0&&fi_index<2);
                 s->visual_swaps++;
             }
             /* A trace is an observer, not a scheduler. Menu redraws
@@ -267,6 +319,9 @@ static void close_owner(void *p){
         rg64_timing_log("native","swap",&s->swap_time);
         rg64_timing_log("native","host_game_interval",&s->game_interval);
     }
+    if(s->task_serial)fprintf(stderr,"[native-fi-schedule] canonical_tasks=%llu intermediate_swaps=%llu dropped=%llu host_swaps=%llu menu_swaps=%llu\n",
+        (unsigned long long)s->task_serial,(unsigned long long)s->fi_swaps,
+        (unsigned long long)s->fi_dropped,(unsigned long long)s->swaps,(unsigned long long)s->menu_swaps);
     if(s->native)rg64_oot_native_close(s->native);
     rgds_display_close(&s->display);
     free(s->menu_pixels);s->menu_pixels=NULL;
@@ -299,6 +354,11 @@ static int call(rg64_oot_local *s,Request *r){
 }
 int rg64_oot_local_task(rg64_oot_local *s,uintptr_t dl,uint32_t *commands){
     Request r={.op=TASK,.addr=dl,.commands=commands};return call(s,&r);
+}
+int rg64_oot_local_task_fi(rg64_oot_local *s,uintptr_t dl,uint32_t *commands,unsigned fps,
+                           const void *step1,const void *step2,size_t bytes){
+    Request r={.op=TASK,.addr=dl,.commands=commands,.fi_mode=fps,.pose1=step1,.pose2=step2,.pose_bytes=bytes};
+    return call(s,&r);
 }
 int rg64_oot_local_task_stats(rg64_oot_local *s,uintptr_t dl,uint32_t *commands,
                                rg64_oot_local_stats *out){
@@ -335,14 +395,15 @@ int rg64_oot_local_ui(rg64_oot_local *s,uint32_t state){
        (state&&!(state&RG64_ZC_UI_OPEN)))return 0;
     atomic_store_explicit(&s->ui,state,memory_order_release);rgds_owner_notify(s->owner);return 1;
 }
-int rg64_oot_local_menu(rg64_oot_local *s,unsigned page,unsigned row,unsigned hud){
-    if(!s||atomic_load(&s->stopping)||atomic_load(&s->fatal)||hud>1||
+int rg64_oot_local_menu_fps(rg64_oot_local *s,unsigned page,unsigned row,unsigned hud,unsigned fps){
+    if(!s||atomic_load(&s->stopping)||atomic_load(&s->fatal)||hud>1||(fps!=20&&fps!=30&&fps!=60)||
        page>RGDS_CONFIRM_EXIT||(page==RGDS_MAIN&&row>=RGDS_ROWS)||
        (page==RGDS_CONFIRM_EXIT&&row>=2)||row>=RGDS_ROWS)return 0;
-    uint32_t view=NATIVE_VIEW|page|(row<<2)|(hud<<5);
+    uint32_t view=NATIVE_VIEW|page|(row<<2)|(hud<<5)|((fps==60?2u:fps==30?1u:0u)<<6);
     atomic_store_explicit(&s->ui,view,memory_order_release);
     rgds_owner_notify(s->owner);return 1;
 }
+int rg64_oot_local_menu(rg64_oot_local *s,unsigned page,unsigned row,unsigned hud){return rg64_oot_local_menu_fps(s,page,row,hud,20);}
 int rg64_oot_local_get_stats(rg64_oot_local *s,rg64_oot_local_stats *out){
     if(!out)return 0;Request r={.op=STATS,.stats=out};return call(s,&r);
 }

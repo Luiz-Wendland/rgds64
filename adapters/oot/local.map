@@ -19,3 +19,6 @@ RGDS64_LOCAL_1 {
 RGDS64_LOCAL_2 {
     global: rg64_oot_local_menu;
 } RGDS64_LOCAL_1;
+RGDS64_LOCAL_3 {
+    global: rg64_oot_local_task_fi; rg64_oot_local_menu_fps;
+} RGDS64_LOCAL_2;
