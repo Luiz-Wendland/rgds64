@@ -50,9 +50,15 @@ add_test(NAME resident-targets COMMAND rgds64-targets)
 set_tests_properties(resident-targets PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
 
 # Shared handheld GPU boundary; no game checkout or private assets needed.
-add_library(rgds64-miyoo64 STATIC adapters/miyoo64/vertices.c adapters/miyoo64/gpu.c)
+add_library(rgds64-miyoo64 STATIC adapters/miyoo64/vertices.c adapters/miyoo64/gpu.c
+    adapters/miyoo64/frame.c)
 target_link_libraries(rgds64-miyoo64 PUBLIC rgds64)
 target_compile_options(rgds64-miyoo64 PRIVATE -Wall -Wextra -Wpedantic -ffp-contract=off)
+option(RG64_BUILD_SM64_HANDHELD_SMOKE "Build the ROM-free SM64 handheld GPU exerciser" OFF)
+if(RG64_BUILD_SM64_HANDHELD_SMOKE)
+    add_executable(rgds64-sm64-handheld-smoke tests/sm64-handheld-gpu.c)
+    target_link_libraries(rgds64-sm64-handheld-smoke PRIVATE rgds64-miyoo64 m)
+endif()
 add_executable(rgds64-miyoo64-test tests/miyoo64.c)
 target_link_libraries(rgds64-miyoo64-test PRIVATE rgds64-miyoo64 m)
 add_test(NAME miyoo64-vertices COMMAND rgds64-miyoo64-test)
