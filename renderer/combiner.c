@@ -326,7 +326,7 @@ int rg64_combiner_fragment_mode(const rg64_combiner *c,unsigned cycles,unsigned 
     if(quantization>=RG64_COLOR_DITHER_MAGIC){
         emit(&s,quantization==RG64_COLOR_DITHER_MAGIC?
             "const int cd[16]=int[16](7,1,6,0,3,5,2,4,4,2,5,3,0,6,1,7);\n":
-            "const int cd[16]=int[16](7,3,6,2,1,5,0,4,4,0,5,1,2,6,3,7);\n");
+            "const int cd[16]=int[16](7,3,6,2,1,5,0,4,6,2,7,3,0,4,1,5);\n");
         emit(&s,"int cx=int(gl_FragCoord.x)&3;int cy=(target_height-1-int(gl_FragCoord.y))&3;\n"
             "result.rgb=min(result.rgb+ivec3(cd[4*cy+cx]),ivec3(255));\n");
     }
