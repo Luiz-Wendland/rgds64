@@ -1,0 +1,15 @@
+--- a/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
+@@ -554,9 +554,9 @@
+     if (menu_input.pad) {
+         if(SDL_GameControllerGetButton(menu_input.pad,SDL_CONTROLLER_BUTTON_Y))held|=RGDS_AUX_X;
+         if(SDL_GameControllerGetButton(menu_input.pad,SDL_CONTROLLER_BUTTON_X))held|=RGDS_AUX_Y;
+-        /* Triggers are sampled independently below by the follow-up adapter. */
++        /* Keep L/L2 and R/R2 independent even when assigned different actions. */
+         if (SDL_GameControllerGetAxis(menu_input.pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 30 * 256)
+-            held |= RGDS_TAB_PREV;
++            held |= RGDS_AUX_L2;
+         if (SDL_GameControllerGetAxis(menu_input.pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 30 * 256)
+-            held |= RGDS_TAB_NEXT;
++            held |= RGDS_AUX_R2;
+     }

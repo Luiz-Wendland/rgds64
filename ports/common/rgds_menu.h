@@ -9,7 +9,8 @@ enum rgds_menu_button {
     RGDS_F=1u<<0, RGDS_START=1u<<1, RGDS_UP=1u<<2, RGDS_DOWN=1u<<3,
     RGDS_LEFT=1u<<4, RGDS_RIGHT=1u<<5, RGDS_OK=1u<<6, RGDS_BACK=1u<<7,
     RGDS_MENU=1u<<8, RGDS_TAB_PREV=1u<<9, RGDS_TAB_NEXT=1u<<10,
-    RGDS_AUX_X=1u<<11, RGDS_AUX_Y=1u<<12
+    RGDS_AUX_X=1u<<11, RGDS_AUX_Y=1u<<12,
+    RGDS_AUX_L2=1u<<13, RGDS_AUX_R2=1u<<14
 };
 enum rgds_menu_page { RGDS_CLOSED, RGDS_MAIN, RGDS_CONTROLS, RGDS_CONFIRM_EXIT, RGDS_VIDEO };
 enum rgds_menu_effect { RGDS_CHANGED=1, RGDS_EXIT=2 };

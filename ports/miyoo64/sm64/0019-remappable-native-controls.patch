@@ -27,7 +27,7 @@
 +    if (menu_input.pad) {
 +        if(SDL_GameControllerGetButton(menu_input.pad,SDL_CONTROLLER_BUTTON_Y))held|=RGDS_AUX_X;
 +        if(SDL_GameControllerGetButton(menu_input.pad,SDL_CONTROLLER_BUTTON_X))held|=RGDS_AUX_Y;
-+        /* Triggers share the shoulder release latch. No remapped input leaks. */
++        /* Triggers are sampled independently below by the follow-up adapter. */
          if (SDL_GameControllerGetAxis(menu_input.pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 30 * 256)
 --- a/super-mario-64/port/src/pc/controller/controller_sdl.c
 +++ b/super-mario-64/port/src/pc/controller/controller_sdl.c
@@ -46,7 +46,7 @@
 +    if(!rgds_sm64_controls_valid(p))return;
 +    const uint16_t blocked=rgds_sm64_game_blocked();
 +    static const uint16_t masks[]={RGDS_OK,RGDS_BACK,RGDS_AUX_X,RGDS_AUX_Y,
-+        RGDS_TAB_PREV,RGDS_TAB_NEXT,RGDS_TAB_PREV,RGDS_TAB_NEXT,
++        RGDS_TAB_PREV,RGDS_TAB_NEXT,RGDS_AUX_L2,RGDS_AUX_R2,
 +        RGDS_UP,RGDS_DOWN,RGDS_LEFT,RGDS_RIGHT};
 +    static const SDL_GameControllerButton buttons[]={SDL_CONTROLLER_BUTTON_B,
 +        SDL_CONTROLLER_BUTTON_A,SDL_CONTROLLER_BUTTON_Y,SDL_CONTROLLER_BUTTON_X,

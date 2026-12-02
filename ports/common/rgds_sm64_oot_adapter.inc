@@ -20,9 +20,9 @@ static const RgdsOotRow general_rows[] = {
      RGDS_OOT_CHOICE, &overlay_theme, overlay_themes, 1, 0},
     {"Fast-forward", "Session-only 2x target: one current pose per 60 Hz game tick, no interpolation, muted audio. Off restores normal timing.",
      RGDS_OOT_SWITCH, &overlay_fast_forward, NULL, 1, 0},
-    {"Status panel", "Shows actual course progress, coins, stars, lives and power on the lower screen during play.",
+    {"Status panel", "Session-only lower-screen course progress, coins, stars, lives and power. Independent of Performance HUD.",
      RGDS_OOT_SWITCH, &overlay_status, NULL, 1, 0},
-    {.label="Restore defaults", .help="Restore the display and menu defaults. Press A twice.",
+    {.label="Restore defaults", .help="Restore all port settings, including controls, rumble and display. Does not erase game saves. Press A twice.",
      .kind=RGDS_OOT_ACTION, .action=OVERLAY_DEFAULTS},
     {.label="Exit", .help="Returns to BananaOS Ports. Save in-game first. Press A twice.",
      .kind=RGDS_OOT_ACTION, .action=OVERLAY_EXIT}
@@ -55,15 +55,15 @@ static const RgdsOotRow gfx_rows[] = {
      .kind=RGDS_OOT_SWITCH, .value=&overlay_hud, .max=1},
     {"Retro filter", "Lightweight single-pass scanlines or CRT RGB mask. Only the game image is filtered. Off uses the normal blit.",
      RGDS_OOT_CHOICE, &overlay_retro, overlay_retro_modes, RGDS_FX_COUNT-1, 0},
-    {"Retro strength", "Adjusts scanline and CRT mask intensity. It does not change system brightness.",
+    {"Retro strength", "Adjusts scanline and CRT mask intensity when a retro filter is selected. No effect with Off; does not change brightness.",
      RGDS_OOT_CHOICE, &overlay_strength, overlay_strengths, RGDS_FX_STRENGTHS-1, 0}
 };
 #define OVERLAY_N(a) (sizeof(a)/sizeof((a)[0]))
 static RgdsOotTab overlay_tabs[] = {
-    {.label="Save", .slots=RGDS_OOT_SAVE,
-     .help="Save states are not available in this build. Use the game's normal save instead."},
-    {.label="Load", .slots=RGDS_OOT_LOAD,
-     .help="This build cannot load save states. Your ordinary in-game save is unchanged."},
+    {.label="Save",
+     .help="Save states unavailable: no snapshot backend is enabled. Use the original in-game save."},
+    {.label="Load",
+     .help="Save states unavailable: load your ordinary save from the original file select."},
     {.label="General", .rows=general_rows, .count=OVERLAY_N(general_rows)},
     {.label="Controls", .rows=control_rows, .count=OVERLAY_N(control_rows)},
     {.label="Enhance", .help="No gameplay enhancements enabled. The original Mario behavior is unchanged."},
@@ -100,9 +100,13 @@ static void overlay_sync(void)
     overlay.light = overlay_theme;
 }
 
-static void overlay_apply(void)
+static void overlay_apply(bool reset)
 {
-    if (banana_menu.fps_count > 1 && banana_menu.fps != (overlay_fps ? 60u : 30u))
+    const unsigned old_preferred=banana_menu.preferred_fps;
+    const bool old_hud=banana_menu.hud, old_filter=banana_menu.smooth_scale,
+        old_scale=banana_menu.integer_scale, old_theme=banana_menu.light_menu;
+    const unsigned old_retro=banana_menu.retro_mode, old_strength=banana_menu.retro_strength;
+    if (banana_menu.fps_count > 1 && (reset || banana_menu.fps != (overlay_fps ? 60u : 30u)))
         banana_menu.fps = banana_menu.preferred_fps = overlay_fps ? 60 : 30;
     banana_menu.hud = overlay_hud;
     banana_menu.smooth_scale = overlay_filter;
@@ -121,7 +125,10 @@ static void overlay_apply(void)
         if(!rgds_sm64_controls_store(&banana_controls,"rgds-sm64-controls.cfg"))
             fputs("[rgds-controls] could not persist controls\n",stderr);
     }
-    if (!rgds_menu_store(&banana_menu))
+    if ((old_preferred!=banana_menu.preferred_fps || old_hud!=banana_menu.hud ||
+         old_filter!=banana_menu.smooth_scale || old_scale!=banana_menu.integer_scale ||
+         old_theme!=banana_menu.light_menu || old_retro!=banana_menu.retro_mode ||
+         old_strength!=banana_menu.retro_strength) && !rgds_menu_store(&banana_menu))
         fputs("[rgds-menu] could not persist port settings\n", stderr);
 }
 
@@ -148,7 +155,7 @@ static void overlay_input(uint16_t pressed)
             rgds_sm64_controls_defaults(&overlay_controls);
         if (result == RGDS_OOT_CHANGED || result == OVERLAY_DEFAULTS ||
             result == OVERLAY_RESET_CONTROLS)
-            overlay_apply();
+            overlay_apply(result==OVERLAY_DEFAULTS);
         break;
     }
 }
@@ -168,7 +175,12 @@ static void overlay_snapshot(unsigned source, uint16_t pressed, uint16_t held)
         else if (pressed & direction)
             overlay_repeat_at[source][i] = now + 350.0;
     }
-    if (!(held & RGDS_F)) overlay_input(pressed);
+    if (!(held & RGDS_F)) {
+        /* Independent physical trigger latches, same tab actions in the UI. */
+        if(pressed&RGDS_AUX_L2)pressed|=RGDS_TAB_PREV;
+        if(pressed&RGDS_AUX_R2)pressed|=RGDS_TAB_NEXT;
+        overlay_input(pressed);
+    }
 }
 
 static void overlay_repeat(void)
@@ -211,6 +223,8 @@ static bool overlay_allocate(void)
     glBindTexture(GL_TEXTURE_2D, overlay_texture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, RGDS_OOT_W, RGDS_OOT_H, 0,
                  GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
     glBindTexture(GL_TEXTURE_2D, previous_texture);
     glGenFramebuffers(1, &overlay_fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, overlay_fbo);

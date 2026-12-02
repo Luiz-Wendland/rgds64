@@ -471,11 +471,11 @@ static int key_hint(int x, const char* key, const char* what) {
 }
 
 
-static void draw_footer(void)
+static void draw_footer(bool can_choose, bool can_change)
 {
     int x = key_hint(16, "L1 R1", "tab");
-    x = key_hint(x, "Up Down", "choose");
-    x = key_hint(x, "A", "change");
+    if(can_choose)x = key_hint(x, "Up Down", "choose");
+    if(can_change)x = key_hint(x, "A", "change");
     key_hint(x, "B", "close");
 }
 
@@ -575,12 +575,15 @@ int rgds_oot_skin_key(RgdsOotMenu *m, enum RgdsOotKey key, double now)
         return 0;
     if (key == RGDS_OOT_OK || key == RGDS_OOT_LEFT || key == RGDS_OOT_RIGHT) {
         int *v = row->value;
-        if (row->kind == RGDS_OOT_SWITCH) *v = !*v;
+        if(!v||row->max<0)return 0;
+        const int before=*v;
+        if (row->kind == RGDS_OOT_SWITCH)
+            *v = key==RGDS_OOT_LEFT?0:key==RGDS_OOT_RIGHT?1:!*v;
         else if (row->kind == RGDS_OOT_SLIDER) {
             const int next = *v + (key == RGDS_OOT_LEFT ? -1 : 1);
             *v = next < 0 ? 0 : next > row->max ? row->max : next;
         } else *v = (*v + row->max + 1 + (key == RGDS_OOT_LEFT ? -1 : 1)) % (row->max + 1);
-        return RGDS_OOT_CHANGED;
+        return *v!=before?RGDS_OOT_CHANGED:0;
     }
     return 0;
 }
@@ -659,7 +662,8 @@ void rgds_oot_skin_draw(RgdsOotMenu *m, uint32_t *page, double now)
     } else if (t->help) {
         draw_help(t->help);
     }
-    draw_footer();
+    draw_footer(n>0, is_slots(t) || (n>0 && t->rows[*sel].kind!=RGDS_OOT_INFO &&
+        t->rows[*sel].kind!=RGDS_OOT_HEADER));
     m->animate = g_anim;
     m->wake_at = g_wakeAt;
 }

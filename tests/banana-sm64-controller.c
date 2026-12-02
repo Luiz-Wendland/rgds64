@@ -87,6 +87,16 @@ int main(void)
     p=read_controller();
     assert(!(p.button&(A_BUTTON|B_BUTTON|L_CBUTTONS)));
     blocked=0;
+    controls.map[SM64_PAD_L]=SM64_MAP_Z;
+    controls.map[SM64_PAD_L2]=SM64_MAP_L;
+    assert(SDL_JoystickSetVirtualAxis(stick,SDL_CONTROLLER_AXIS_TRIGGERLEFT,32767)==0);
+    p=read_controller();
+    assert((p.button&(Z_TRIG|L_TRIG))==(Z_TRIG|L_TRIG));
+    blocked=RGDS_TAB_PREV;
+    assert((read_controller().button&(Z_TRIG|L_TRIG))==L_TRIG);
+    blocked=RGDS_AUX_L2;
+    assert((read_controller().button&(Z_TRIG|L_TRIG))==Z_TRIG);
+    blocked=0;
     controls.deadzone=4;
     assert(SDL_JoystickSetVirtualAxis(stick,SDL_CONTROLLER_AXIS_LEFTX,8000)==0);
     assert(SDL_JoystickSetVirtualAxis(stick,SDL_CONTROLLER_AXIS_LEFTY,0)==0);

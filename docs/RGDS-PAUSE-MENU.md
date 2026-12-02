@@ -323,3 +323,15 @@ input. The kernel owns sleep and panel power. SIGTERM exits cleanly at the
 owner boundary; ordinary EEPROM writes use an atomic replace. A real
 suspend-to-RAM/lid, audio route, GPU context and power-off recovery test
 remains required. This is not an automatic save state implementation.
+
+### Menu review: capability and input contracts
+
+Save/Load remain named tabs for layout continuity, but have no fake slot rows
+until a real state provider exists. Enhance/Fixes/Cheats remain informational,
+not promises of game modifications. General defaults reset all port settings,
+never the original game's save. Switch Left=off, Right=on, A=toggle. Repeating
+an already-selected value does not write an unchanged config to the SD card.
+L/L2 and R/R2 have separate physical latches; the rich menu aliases triggers
+to tab navigation without aliasing gameplay remaps. START and F+START remain
+reserved. The synthetic controller test covers independent shoulder/trigger
+release. Runtime flags are not persisted as if they were graphics preferences.

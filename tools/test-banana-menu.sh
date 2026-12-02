@@ -15,6 +15,8 @@ sh "$repo/tests/banana-panels.sh"
 "$run/state"
 "$compiler" -std=c11 -Wall -Wextra -Werror -I"$common" "$repo/tests/banana-sm64-lifecycle.c" "$common/rgds_sm64_lifecycle.c" -o "$run/lifecycle"
 "$run/lifecycle"
+"$compiler" -std=c11 -I"$common" "$repo/tests/banana-rich-menu-logic.c" -lm -o "$run/rich-logic"
+"$run/rich-logic"
 [ "$#" -gt 0 ] || exit 0
 p=$(CDPATH= cd -- "$1/super-mario-64/port" && pwd)
 c="$p/src/pc"
