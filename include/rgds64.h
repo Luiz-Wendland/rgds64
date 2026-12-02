@@ -89,6 +89,8 @@ int rg64_clear(rg64 *r, unsigned mask, const float rgba[4], float depth);
 /* Whole-image nearest GPU blit; IDs must be distinct nonzero color images.
  * The current target and scissor are preserved. */
 int rg64_copy_color(rg64 *r, uint32_t dst, uint32_t src);
+/* Same-size sampled depth attachments, GPU-only copy. */
+int rg64_copy_depth(rg64 *r,uint32_t dst,uint32_t src);
 /* GPU blit to the current drawable's default framebuffer, top-left
  * destination coordinates. Letterbox pixels are cleared to opaque black.
  * linear=0 nearest, linear=1 linear. Restore active target/scissor; no

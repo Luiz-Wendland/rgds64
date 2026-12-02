@@ -566,6 +566,29 @@ int rg64_copy_color(rg64 *r,uint32_t dst,uint32_t src){
     return ok;
 }
 
+int rg64_copy_depth(rg64 *r,uint32_t dst,uint32_t src){
+    if(!r||!r->sampled_depth||!dst||!src||dst==src)return 0;
+    Image *d=find_image(r->depths,dst),*s=find_image(r->depths,src);
+    if(!d||!s||d->width!=s->width||d->height!=s->height||!rg64_flush(r))return 0;
+    const GLenum none=GL_NONE,color=GL_COLOR_ATTACHMENT0;
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,r->copy_read_fbo);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,src,0);
+    glReadBuffer(GL_NONE);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,r->copy_draw_fbo);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,dst,0);
+    glDrawBuffers(1,&none);
+    int ok=glCheckFramebufferStatus(GL_READ_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE&&
+           glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+    glDisable(GL_SCISSOR_TEST);
+    if(ok)glBlitFramebuffer(0,0,s->width,s->height,0,0,d->width,d->height,GL_DEPTH_BUFFER_BIT,GL_NEAREST);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,0,0);
+    glReadBuffer(color);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,0,0);
+    glDrawBuffers(1,&color);
+    glBindFramebuffer(GL_FRAMEBUFFER,r->active_color?r->target_fbo:0);
+    if(r->scissor_enabled)glEnable(GL_SCISSOR_TEST);
+    return ok&&gl_ok("scratch depth copy");
+}
 static int init_present(rg64 *r){
     if(r->present_program)return 1;
     const char *vs="#version 300 es\nprecision highp float;out vec2 uv;"

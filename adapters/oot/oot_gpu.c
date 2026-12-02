@@ -33,13 +33,14 @@ typedef struct {
 } BgTex;
 /* Storage belongs to one renderer context. Logical N64 address mappings
  * belong to a task; storage slots have no persistent address identity. */
-static struct {
+typedef struct {
     Tex tex[MAX_TEX];
     uint64_t age;
     uint32_t color[MAX_IMAGES],depth[MAX_IMAGES],scratch,bg_scratch;
     BgTex bg[MAX_BG];
-} resources;
-static struct {
+} AdapterResources;
+static AdapterResources resources,fi_resources;
+typedef struct {
     rg64 *r;
     Img color[MAX_IMAGES],depth[MAX_IMAGES];
     unsigned nc,nd;
@@ -47,7 +48,7 @@ static struct {
     int bound_w,bound_h;
     unsigned trace_binds;int trace,legacy_raster,legacy_blender;
     struct {uint32_t color_addr,depth_addr,color,depth,scratch;int phase,color_clear,depth_clear,valid;uint64_t draws,exports;} preview;
-    int sc[4],failed,live,approx_blend,approx_depth,approx_fog,approx_alpha;
+    int sc[4],failed,live,fi_pass,approx_blend,approx_depth,approx_fog,approx_alpha;
     uint64_t triangles,rectangles,uploads,bg_draws,bg_uploads,bg_hits,bg_resident,generation;
     uint64_t depth_cache_hits,depth_far_hits,resident_copies,live_epoch;
     /* 20x15 16px tiles. A bit is set only if all samples are known far. */
@@ -64,7 +65,8 @@ static struct {
     double resolve_ms;
     ModeCount modes[STATE_LIMIT];
     uint8_t pixels[W*H*4];
-} a;
+} AdapterState;
+static AdapterState a,fi_saved;
 
 static int fail(const char *why){
     if(!a.failed){
@@ -726,6 +728,7 @@ void oot_gpu_background_stats(uint64_t out[4]){
     out[0]=a.bg_draws;out[1]=a.bg_uploads;out[2]=a.bg_hits;out[3]=a.bg_resident;
 }
 static int export_color(Img *c){
+    if(a.fi_pass)return fail("intermediate framebuffer feedback unsupported");
     if(!c->initialized||!valid_range(c->addr,W*H*2u))return fail("invalid color export");
     uint32_t old_c=a.bound_c,old_d=a.bound_d;
     int old_sc[4];memcpy(old_sc,a.sc,sizeof old_sc);
@@ -877,6 +880,10 @@ static int preview_command(uint32_t tag,uint32_t word){
 }
 void oot_gpu_preview_stats(uint64_t out[2]){out[0]=a.preview.draws;out[1]=a.preview.exports;}
 int oot_gpu_port_command(uint32_t tag,uint32_t word){
+    if(a.fi_pass&&((tag>=0x5a434001u&&tag<=0x5a434007u)||
+                  (tag>=0x54585434u&&tag<=0x54585444u))){
+        fail("intermediate special framebuffer/menu operation");return 1;
+    }
     /* Donor software high-resolution pause/preview helpers may memcpy stale
        RAM into the active framebuffer. They do not own pixels in live mode.
        The live game emits explicit GPU copy/preview commands instead. */
@@ -1119,9 +1126,60 @@ int oot_gpu_finish(const char *path,oot_gpu_timing *timing){
         a.approx_blend,a.approx_depth,a.approx_fog,a.approx_alpha);
     return 1;
 }
+/* Optional extra pass. Clone the resident target contents into a distinct
+ * pool, preserve the canonical adapter and GxState, and never publish a
+ * depth or color generation from this pass. Caller maps guest memory
+ * privately for its duration. Unsupported operations drop the extra frame.
+ * -1 means GL state cannot be restored and the session must stop. */
+int oot_gpu_live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr){
+    if(!a.live||a.failed||a.fi_pass||a.copy_pending||a.preview.phase||!out_id||!out_addr)return 0;
+    if(!rg64_flush(a.r)||!rg64_bind_target(a.r,0,0))return -1;
+    fi_saved=a;GxState original=gx;AdapterResources normal=resources;
+    resources=fi_resources;
+    a.fi_pass=1;a.trace=0;a.bound_c=a.bound_d=0;a.sc[0]=-1;
+    /* Preview commands are explicitly rejected; never alias preview IDs. */
+    memset(&a.preview,0,sizeof a.preview);
+    memset(a.depth_cache,0,sizeof a.depth_cache);
+    int ok=1;
+    for(unsigned i=0;i<a.nc&&ok;i++){
+        if(!resources.color[i])resources.color[i]=rg64_color_create(a.r,W,H);
+        a.color[i].id=resources.color[i];
+        ok=a.color[i].id&&(!a.color[i].initialized||
+            rg64_copy_color(a.r,a.color[i].id,fi_saved.color[i].id));
+    }
+    for(unsigned i=0;i<a.nd&&ok;i++){
+        if(!resources.depth[i])resources.depth[i]=rg64_depth_create(a.r,W,H);
+        a.depth[i].id=resources.depth[i];
+        ok=a.depth[i].id&&(!a.depth[i].initialized||
+            rg64_copy_depth(a.r,a.depth[i].id,fi_saved.depth[i].id));
+    }
+    if(ok){
+        oot_gpu_reset_cpu_texture_memo();
+        ok=oot_gpu_live_begin_task();
+        if(ok){gx_hr_pass_begin();ok=gx_render(dl,NULL)==0&&!gx.nBad&&oot_gpu_live_end_task();}
+    }
+    uint32_t id=0,addr=0;uint64_t gen=0,task=0;
+    if(ok)ok=oot_gpu_complete_task(&id,&addr)&&
+        oot_gpu_live_completed_color(addr,&id,&gen,&task)&&task==a.live_epoch;
+    if(ok){
+        if(!*out_id)*out_id=rg64_color_create(a.r,W,H);
+        ok=*out_id&&rg64_copy_color(a.r,*out_id,id);
+    }
+    /* Flush before restoring the canonical target and CPU state. Scratch
+     * resources remain resident across passes, never as canonical targets. */
+    int restored=rg64_flush(a.r)&&rg64_bind_target(a.r,0,0);
+    fi_resources=resources;resources=normal;
+    a=fi_saved;gx=original;
+    oot_gpu_reset_cpu_texture_memo();
+    uint32_t c=a.bound_c,d=a.bound_d;int sc[4];memcpy(sc,a.sc,sizeof sc);
+    a.bound_c=a.bound_d=0;a.sc[0]=-1;
+    if(!restored||!bind(c,d)||(c&&sc[0]>=0&&!scissor(sc[0],sc[1],sc[2],sc[3])))return -1;
+    if(ok)*out_addr=addr;
+    return ok?1:0;
+}
 void oot_gpu_stop(void){
     if(a.r)rg64_destroy(a.r);
-    for(unsigned i=0;i<MAX_BG;++i)free(resources.bg[i].raw);
-    memset(&resources,0,sizeof resources);
+    for(unsigned i=0;i<MAX_BG;++i){free(resources.bg[i].raw);free(fi_resources.bg[i].raw);}
+    memset(&resources,0,sizeof resources);memset(&fi_resources,0,sizeof fi_resources);
     memset(&a,0,sizeof a);
 }
