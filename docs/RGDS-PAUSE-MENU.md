@@ -29,10 +29,16 @@ still open the original game pause screen.
 
 On the stacked drawable, the last frame stays on top, the menu uses the
 lower panel, and the top gets a small close hint. As noted in
-[RGDS64 issue #5][issue-5], Ports may leave the lower backlight off; verify
-visibility on the actual device. Set `RGDS_MENU_PANEL=top` before launch
-for an overlay on top. The adapter does not touch backlights, system
-suspend, touch input, clock, or save-state formats.
+[RGDS64 issue #5][issue-5], BananaOS Ports starts in one-panel mode.
+The shared staged `rgds-panels.sh` helper restores only the panel
+specified by BananaOS's [one-panel marker][banana-one-panel]. It uses the
+same lifecycle as the tested [Zelda3 launcher][zelda-launcher], with no
+second SDL window or second DRM master. It removes the marker after a
+successful power-on so bananad does not darken the panel again on wake.
+The launcher automatically uses the top overlay if the handoff fails,
+and `RGDS_MENU_PANEL=top` explicitly retains single-panel mode.
+The renderer does not manage brightness, suspend, touch, clocks or snapshots.
+Verify both panels and a lid-close/wake on the actual device.
 
 ## What to keep from the Miyoo64 menu
 
@@ -147,6 +153,9 @@ is an OS event, not authorization to add a snapshot feature.
 
 ## Verification gates
 
+`sh tests/banana-panels.sh` checks the native marker handoff with a local
+fixture. It verifies missing/invalid markers, a missing panel target and
+successful restore. It does not exercise real backlight sysfs.
 `tools/test-banana-menu.sh` runs the portable input/layout/config checks.
 Pass a freshly prepared SM64 work directory to also compile the real
 platform adapter on a Linux host with SDL2/GLES and run the stacked-drawable
@@ -187,3 +196,6 @@ no other failures**, and a linked but unexecuted SDL/GLES/PCM platform probe.
 
 [issue-5]: https://github.com/Luiz-Wendland/rgds64/issues/5
 [banana-input]: https://github.com/JorreFog/BananaLinux/blob/v0.5.3.6/docs/EMULATORS.md
+
+[banana-one-panel]: https://github.com/JorreFog/BananaLinux/blob/v0.5.3.6/system/rootfs/usr/libexec/banana/one-panel
+[zelda-launcher]: https://github.com/Luiz-Wendland/zelda3-rgds/blob/2400d086412e062d6963b5cace9bd14265c5c6bd/packaging/bananaos/Zelda3.sh
