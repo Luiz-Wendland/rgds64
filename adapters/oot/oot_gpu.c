@@ -81,7 +81,7 @@ typedef struct {
     int depth_tile_cache,depth_region_cache,depth_verify,fog_trace,texture_reuse,texture_mask_enabled;
     unsigned depth_region_min;
     uint64_t depth_region_sparse;
-    int texture_index,material_runs;
+    int texture_index,material_runs,vertex_memo;
     uint64_t depth_region_reads,depth_region_hits,depth_region_samples,depth_verify_calls,depth_probe_ns;
     unsigned depth_region_next;
     struct {uint32_t address;unsigned tx,ty;uint64_t generation;uint16_t words[256];} depth_regions[16];
@@ -113,6 +113,9 @@ typedef struct {
     ModeCount modes[STATE_LIMIT];
 } AdapterState;
 static AdapterState a,fi_saved;
+uint64_t oot_gpu_vertex_memo_epoch(void){
+    return a.live&&a.vertex_memo&&!a.failed&&!a.profile&&!a.inspect&&a.probe_x<0&&!a.preview.phase&&!gx_fast&&!gx_ge_scanning()?a.live_epoch:0;
+}
 /* No resource ownership in this cache. A run is bounded by the donor's
  * contiguous triangle opcodes; no texture/TMEM/target writes between them. */
 static struct {int active,valid;rg64_state state;rg64_material material;
@@ -1251,6 +1254,8 @@ int oot_gpu_start(rg64 *r){
     a.texture_index=!idx||strcmp(idx,"0");
     const char *runs=getenv("RG64_OOT_MATERIAL_RUNS");
     a.material_runs=runs&&!strcmp(runs,"1");oot_gpu_tri_run_end();
+    const char *memo=getenv("RG64_OOT_VERTEX_MEMO");
+    a.vertex_memo=memo&&!strcmp(memo,"1");oot_gpu_vertex_memo_reset();
     const char *mask=getenv("RG64_OOT_TEXTURE_MASK");
     a.texture_mask_enabled=mask&&!strcmp(mask,"1");
     return 1;
@@ -1872,6 +1877,10 @@ int oot_gpu_live_intermediate_slot(uint32_t dl,uint32_t *id,uint32_t *addr,uint3
     return live_intermediate(dl,id,addr,1,hint);
 }
 void oot_gpu_stop(void){
+    if(a.vertex_memo){uint64_t stats[3];oot_gpu_vertex_memo_stats(stats);
+        fprintf(stderr,"[oot-vertex-memo] lookups=%llu hits=%llu reused_vertices=%llu\n",
+            (unsigned long long)stats[0],(unsigned long long)stats[1],(unsigned long long)stats[2]);}
+    oot_gpu_vertex_memo_reset();
     if(a.material_runs)fprintf(stderr,"[oot-material-runs] canonical_prepares=%llu canonical_hits=%llu fi_prepares=%llu fi_hits=%llu\n",
         (unsigned long long)tri_run_prepares[0],(unsigned long long)tri_run_hits[0],
         (unsigned long long)tri_run_prepares[1],(unsigned long long)tri_run_hits[1]);

@@ -143,10 +143,78 @@ rsp_replace("        op = w0 >> 24;\n",
             "        if (op == GX_TRI1 || op == GX_TRI2 || op == GX_QUAD) {\n"
             "            if (!rgds_tri_run) { oot_gpu_tri_run_begin(); rgds_tri_run = 1; }\n"
             "        } else if (rgds_tri_run) { oot_gpu_tri_run_end(); rgds_tri_run = 0; }\n")
+# Keep lit vertex attributes that are exactly invariant across the poses of
+# one task. Always recompute position, projection, clipping and fog. Do not
+# approximate camera transforms or use an address as a content identity.
+rsp_replace("static void cmd_vtx(uint32_t w0, uint32_t w1) {", """
+typedef struct {
+    unsigned n, nl;
+    float ts[2], ambient[3], direction[7][3], color[7][3];
+} RgdsAttrKey;
+typedef struct {
+    uint64_t epoch;
+    uint32_t command;
+    RgdsAttrKey key;
+    uint8_t raw[GX_VTX_MAX*16];
+    float value[GX_VTX_MAX][5];
+} RgdsAttrMemo;
+static RgdsAttrMemo rgds_attrs[128];
+static uint64_t rgds_attr_epoch,rgds_attr_counts[3];
+void oot_gpu_vertex_memo_stats(uint64_t out[3]){
+    memcpy(out,rgds_attr_counts,sizeof rgds_attr_counts);
+}
+void oot_gpu_vertex_memo_reset(void){
+    memset(rgds_attrs,0,sizeof rgds_attrs);
+    memset(rgds_attr_counts,0,sizeof rgds_attr_counts);
+    rgds_attr_epoch=0;
+}
+static void cmd_vtx(uint32_t w0, uint32_t w1) {""")
+rsp_replace("    for (i = 0; i < n; i++) {\n        const uint8_t *p = src + (size_t)i * 16;",
+            """
+    RgdsAttrMemo *memo=NULL;
+    int cached=0;
+    if(rgds_attr_epoch&&lit&&!tgen&&!gx_gamma_on&&nl>=0&&nl<=7){
+        RgdsAttrKey key;
+        memset(&key,0,sizeof key);
+        key.n=(unsigned)n;key.nl=(unsigned)nl;key.ts[0]=tsS;key.ts[1]=tsT;
+        memcpy(key.ambient,amb,sizeof key.ambient);
+        for(int j=0;j<nl;j++){
+            memcpy(key.direction[j],ldir[j+1],sizeof key.direction[j]);
+            memcpy(key.color[j],lcol[j+1],sizeof key.color[j]);
+        }
+        size_t bytes=(size_t)n*16;
+        unsigned ix=((gx.curCmd>>3)^(gx.curCmd>>13))&127u;
+        memo=&rgds_attrs[ix];
+        rgds_attr_counts[0]++;
+        cached=memo->epoch==rgds_attr_epoch&&memo->command==gx.curCmd&&
+            !memcmp(&memo->key,&key,sizeof key)&&!memcmp(memo->raw,src,bytes);
+        if(cached){rgds_attr_counts[1]++;rgds_attr_counts[2]+=(unsigned)n;}
+        else{
+            memo->epoch=rgds_attr_epoch;memo->command=gx.curCmd;
+            memcpy(&memo->key,&key,sizeof key);memcpy(memo->raw,src,bytes);
+        }
+    }
+    for (i = 0; i < n; i++) {
+        const uint8_t *p = src + (size_t)i * 16;""")
+rsp_replace("        if (lit) {\n            float nx = (float)(int8_t)p[12]",
+            """        if(cached){
+            const float *q=memo->value[i];
+            v->r=q[0];v->g=q[1];v->b=q[2];v->s=q[3];v->t=q[4];
+        }else if (lit) {
+            float nx = (float)(int8_t)p[12]""")
+rsp_replace("        if (fog) {\n            float f;",
+            """        if(memo&&!cached){
+            float *q=memo->value[i];
+            q[0]=v->r;q[1]=v->g;q[2]=v->b;q[3]=v->s;q[4]=v->t;
+        }
+        if (fog) {
+            float f;""")
 code += """
 int gx_run_dl(uint32_t addr, volatile int *yield) {
     oot_gpu_tri_run_end();
+    rgds_attr_epoch=oot_gpu_vertex_memo_epoch();
     int rc = rgds_run_dl_impl(addr, yield);
+    rgds_attr_epoch=0;
     oot_gpu_tri_run_end();
     return rc;
 }
