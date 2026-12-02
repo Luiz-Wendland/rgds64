@@ -106,13 +106,33 @@ probe linked the real Kart window source to BananaOS SDL2 as ELF64 AArch64
 with no RPATH/RUNPATH. Stubbed game callbacks keep this link probe private
 and ROM-free. The probe was not executed; no complete game was linked.
 
-The compile gate intentionally refuses the regular `all` target: the donor's
-`tools/psp/make_assets.py` reads ELF32 sections and ABS32 relocations, and
-`tools/psp/emit_recipes.py` and `src/port/sdl/assets_handheld.c` work with
-32-bit relocation words. Link-time addresses below 4 GiB do not make a
-four-byte write equivalent to reconstructing an eight-byte pointer. Prove
-an ELF64/ABS64 private round trip and audit remaining packed-field versus
-host-pointer casts before porting the extraction path or testing on hardware.
+### ARM64 asset wire format (verified with synthetic inputs)
+
+The Kart recipe now supports AArch64 ELF64 `R_AARCH64_ABS64` and uses a v2
+cache and recipe format. The extractor distinguishes region-relative targets
+from fixed-link absolute addresses, masks all eight bytes of pointer slots
+for CRC, and restores eight bytes at runtime. ELF32 writers still emit v1;
+an i386 fixture produced byte-identical v1 assets compared to the donor.
+The new ARM64 runtime does not accept v1 files.
+
+```sh
+sh ports/miyoo64/mk64/tests/asset-wire.sh \
+  /tmp/mk64-private/mario-kart-64/base-psp /path/to/aarch64-linux-gcc
+```
+
+The test cross-links actual AArch64 ELF sections above 4 GiB, runs the
+asset writer, recipe derivation and recipe emitter, then exercises the real
+runtime parser and cache writer/loader on the host using the LP64 format.
+It verifies both pointer modes, rejects an unsupported relocation type and
+an ELF without retained relocations, and rejects truncation, overlap and a
+cache with only the high bits of its region address altered. It does not
+run ARM code or use real game assets.
+
+The compile gate still refuses the regular `all` target. Next is private
+verification of actual AArch64 assets and remaining packed display lists,
+a review of 32-bit fields that still hold host addresses, and a complete
+CPU-rendered game link. The synthetic round trip does not show that all
+of Kart's ROM-derived data rebuilds at native width.
 
 For RGDS64 integration, keep the SDL2 CPU path as the comparison baseline.
 Exercise a single race viewport with HUD/2D, fog, texadd/texlerp and edge
