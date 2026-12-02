@@ -158,7 +158,78 @@ done:
     rg64_destroy(r);
     return rc==0;
 }
-int main(void){
+/* Full-screen receiver with a controllable Z18 gradient. On a 4x4 target
+ * the first covered pixel has x=0.5 and the sample at x=1 has x=1.5. */
+static void receiver_plane(rg64_vertex v[3],unsigned at_x1,unsigned dx,const uint8_t rgba[4]){
+    triangle(v,0.f,rgba);
+    const float base=(float)at_x1-1.5f*(float)dx;
+    for(unsigned i=0;i<3;i++){
+        float z=base+(i==1?8.f*(float)dx:0.f);
+        v[i].position[2]=2.f*(z/262143.f)-1.f;
+    }
+}
+static int receiver_dz_semantics(int enhanced){
+    char error[512];rg64 *r=rg64_create(4,4,error,sizeof error);
+    if(!r){fprintf(stderr,"%s\n",error);return 0;}
+    int rc=1;
+    const uint8_t blue[4]={0,0,255,255},red[4]={255,0,0,255},transparent[4]={255,0,0,0};
+    const float bg[4]={0,0,1,1};
+    const rg64_state writer={.depth_test=1,.depth_write=1},decal={.depth_test=1};
+    const rg64_material shade={.cycles=1,.combine_w0=(15u<<5)|31u,
+        .combine_w1=(15u<<24)|(7u<<21)|(7u<<18)|(4u<<6)|(7u<<3)|4u};
+    rg64_vertex v[3];rg64_material reject=shade;
+    reject.alpha_compare=1;reject.alpha_threshold=128;
+    CHECK(rg64_enable_sampled_depth(r));
+    uint32_t c=rg64_color_create(r,4,4),z=rg64_depth_create(r,4,4),z2=rg64_depth_create(r,4,4);
+    CHECK(c&&z&&z2&&rg64_bind_target(r,c,z)&&rg64_begin(r,bg));
+    /* Same flat incoming decal, different receiver gradient. The old
+     * incoming-only window rejects both; known slope admits the offset. */
+    receiver_plane(v,200000,128,blue);CHECK(rg64_submit_material(r,&writer,&shade,v,3));
+    receiver_plane(v,200192,0,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
+    CHECK(pixel(r,4,4,1,1,enhanced?red:blue));
+    CHECK(rg64_clear(r,RG64_CLEAR_COLOR,bg,1.f));
+    receiver_plane(v,201536,0,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
+    CHECK(pixel(r,4,4,1,1,blue)); /* safety cap, not unlimited coplanarity */
+    /* Failed depth and alpha tests must not replace metadata. */
+    receiver_plane(v,201536,0,blue);CHECK(rg64_submit(r,&writer,v,3));
+    receiver_plane(v,199900,0,transparent);CHECK(rg64_submit_material(r,&writer,&reject,v,3));
+    receiver_plane(v,200192,0,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
+    CHECK(pixel(r,4,4,1,1,enhanced?red:blue));
+    /* A logical depth copy must carry DZ independently from color. */
+    CHECK(rg64_copy_depth(r,z2,z)&&rg64_bind_target(r,c,z2));
+    CHECK(rg64_clear(r,RG64_CLEAR_COLOR,bg,1.f));
+    receiver_plane(v,200192,0,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
+    CHECK(pixel(r,4,4,1,1,enhanced?red:blue));
+    /* Scissored clear forgets only the touched receiver metadata. */
+    CHECK(rg64_scissor(r,0,0,2,4));
+    CHECK(rg64_clear(r,RG64_CLEAR_DEPTH,NULL,200000.f/262143.f));
+    CHECK(rg64_bind_target(r,c,z2)&&rg64_clear(r,RG64_CLEAR_COLOR,bg,1.f));
+    receiver_plane(v,200192,0,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
+    CHECK(pixel(r,4,4,1,1,blue)&&pixel(r,4,4,2,1,enhanced?red:blue));
+    /* CPU import has no hidden bits/DZ; it must not inherit stale slope. */
+    uint32_t samples[16];for(unsigned i=0;i<16;i++)samples[i]=(uint32_t)(200000.0/262143.0*4294967295.0);
+    CHECK(rg64_depth_upload(r,z2,samples,16)&&rg64_clear(r,RG64_CLEAR_COLOR,bg,1.f));
+    receiver_plane(v,200192,0,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
+    CHECK(pixel(r,4,4,2,1,blue));
+    /* A newly written flat near surface must not retain an old slope. */
+    CHECK(rg64_begin(r,bg));
+    receiver_plane(v,200000,0,blue);CHECK(rg64_submit(r,&writer,v,3));
+    receiver_plane(v,200192,0,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
+    CHECK(pixel(r,4,4,1,1,blue));
+    /* A blended depth writer uses the same Z test and replaces the R8
+     * metadata (its separate fragment output always has alpha one). */
+    CHECK(rg64_begin(r,bg));
+    rg64_state blended=writer;blended.blend=1;
+    receiver_plane(v,200000,128,transparent);CHECK(rg64_submit_material(r,&blended,&shade,v,3));
+    receiver_plane(v,200192,0,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
+    CHECK(pixel(r,4,4,1,1,enhanced?red:blue));
+    rc=0;
+done:
+    rg64_destroy(r);return rc==0;
+}
+int main(int argc,char **argv){
+    if(argc==2&&!strcmp(argv[1],"--receiver-dz"))return receiver_dz_semantics(1)?0:1;
+    if(argc==2&&!strcmp(argv[1],"--legacy-dz"))return receiver_dz_semantics(0)?0:1;
     char err[1024];
     rg64 *r=rg64_create(4,4,err,sizeof err);
     if(!r){fprintf(stderr,"%s\n",err);return 1;}
