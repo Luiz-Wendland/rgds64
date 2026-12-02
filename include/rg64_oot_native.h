@@ -37,6 +37,9 @@ int rg64_oot_native_present(rg64_oot_native *n,uintptr_t addr,
                             int x,int y,int width,int height,int force);
 /* Opaque cached RGBA8 layer, GL row order. Pass pixels only when dirty;
  * NULL reuses the existing texture. Fixed source extent per session. */
+/* Opt-in capture pair, VI trace and wait-idle diagnostic before host swap. */
+int rg64_oot_native_before_swap(rg64_oot_native *n,int width,int height,uint32_t vi_seq,
+                               int menu,uint64_t now_ns);
 int rg64_oot_native_overlay(rg64_oot_native *n,const void *pixels,int sw,int sh,
                             int x,int y,int width,int height);
 int rg64_oot_native_stats(rg64_oot_native *n,rg64_stats *stats,uint64_t *tasks,

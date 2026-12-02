@@ -2,6 +2,7 @@
 #include "oot_gpu_hooks.h"
 #include "rg64_oot_guest.h"
 #include "rgds_memory.h"
+#include "zc_capture.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -15,7 +16,11 @@ struct rg64_oot_native {
     uint32_t end,last_addr,overlay;
     int overlay_w,overlay_h;
     int attach,width,height,failed,last_valid;
-    uint64_t tasks,presents,last_generation;
+    uint64_t tasks,presents,last_generation,last_task;
+    uint32_t last_color;
+    int finish_before_swap,trace;
+    unsigned trace_count;
+    ZcCapture capture;
 };
 static atomic_int used;
 static int owner(rg64_oot_native *n){return n&&pthread_equal(n->owner,pthread_self());}
@@ -49,6 +54,14 @@ rg64_oot_native *rg64_oot_native_open(uint32_t end,int width,int height,int atta
     n->owner=pthread_self();n->end=end;n->width=width;n->height=height;n->attach=!!attach;
     gx_ram_end=end;gx_hr_max=gx_hr_max_opt=320;gx_hr_fixo=1;gx_fast=0;gx_brilho=0;gx_pontilhado=0;
     gx_rdp_init();
+    zc_capture_init_env(&n->capture,"RGDS_NATIVE_CAPTURE_DIR","RGDS_NATIVE_CAPTURE_AT");
+    const char *finish=getenv("RGDS_NATIVE_FINISH_BEFORE_SWAP");
+    n->finish_before_swap=finish&&!strcmp(finish,"1");
+    const char *trace=getenv("RGDS_NATIVE_VISUAL_TRACE");
+    n->trace=trace&&!strcmp(trace,"1");
+    if(n->trace||n->finish_before_swap||n->capture.fd>=0)
+        fprintf(stderr,"[native-visual] finish_before_swap=%d capture=%d trace=%d\n",
+                n->finish_before_swap,n->capture.fd>=0,n->trace);
     return n;
 }
 int rg64_oot_native_task(rg64_oot_native *n,uintptr_t dl,uint32_t *commands){
@@ -89,7 +102,28 @@ int rg64_oot_native_present(rg64_oot_native *n,uintptr_t addr,int x,int y,int w,
     if(!oot_gpu_live_default_target())return fail(n);
     if(!addr){const float black[]={0,0,0,1};if(!rg64_begin(n->r,black))return fail(n);}
     n->last_valid=1;n->last_addr=(uint32_t)addr;n->last_generation=generation;
+    n->last_color=id;n->last_task=task;
     n->presents++;return RG64_NATIVE_PRESENTED;
+}
+/* Called on the graphics owner after all composition and before SDL swap.
+ * Never read scanout or mutate guest memory. Trace refers to submitted
+ * presentations, not physical flips. Normal operation has zero added reads. */
+int rg64_oot_native_before_swap(rg64_oot_native *n,int w,int h,uint32_t vi_seq,
+                               int menu,uint64_t now){
+    if(!ready(n))return 0;
+    if(n->trace&&n->trace_count<16384){
+        fprintf(stderr,"[native-visual] ns=%llu vi=%u present=%llu task=%llu completed_task=%llu addr=%08x gen=%llu color=%u menu=%d\n",
+            (unsigned long long)now,vi_seq,(unsigned long long)n->presents,
+            (unsigned long long)n->tasks,(unsigned long long)n->last_task,
+            n->last_addr,(unsigned long long)n->last_generation,n->last_color,menu);
+        n->trace_count++;
+    }
+    if(!menu&&n->last_color&&n->presents<=UINT32_MAX&&n->tasks<=UINT32_MAX&&
+       zc_capture_wanted(&n->capture,(unsigned)n->presents,now))
+        zc_capture_pair(&n->capture,n->r,n->last_color,w,h,(unsigned)n->presents,
+                        (unsigned)n->tasks,n->last_generation,now);
+    if(n->finish_before_swap&&!rg64_wait_idle(n->r))return fail(n);
+    return 1;
 }
 int rg64_oot_native_overlay(rg64_oot_native *n,const void *pixels,int sw,int sh,
                             int x,int y,int w,int h){
@@ -111,6 +145,7 @@ int rg64_oot_native_stats(rg64_oot_native *n,rg64_stats *s,uint64_t *tasks,uint6
 }
 int rg64_oot_native_close(rg64_oot_native *n){
     if(!owner(n))return 0;
+    zc_capture_close(&n->capture);
     gx_tex_flush();oot_gpu_stop();free(n);
     return 1;
 }

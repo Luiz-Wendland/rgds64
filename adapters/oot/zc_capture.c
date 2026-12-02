@@ -10,15 +10,15 @@
 /* Explicit opt-in. The directory is local/private, not a symlink.
    A regular empty "request" file triggers a pair on the next nonblack
    present. At most eight pairs per run, and 4 MiB pixels per image. */
-void zc_capture_init(ZcCapture *c){
-    c->fd=-1;const char *dir=getenv("RG64_ZC_CAPTURE_DIR");
+void zc_capture_init_env(ZcCapture *c,const char *dir_env,const char *at_env){
+    c->fd=-1;const char *dir=getenv(dir_env);
     if(!dir||!*dir)return;
     if(mkdir(dir,0700)&&errno!=EEXIST)goto bad;
     c->fd=open(dir,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(c->fd<0)goto bad;
     struct stat st;
     if(fstat(c->fd,&st)||st.st_uid!=geteuid()||(st.st_mode&0077))goto bad;
-    const char *p=getenv("RG64_ZC_CAPTURE_AT");
+    const char *p=getenv(at_env);
     while(p&&*p){
         if(c->count==8)goto bad;
         char *end;unsigned long n=strtoul(p,&end,10);
@@ -30,6 +30,9 @@ void zc_capture_init(ZcCapture *c){
 bad:
     fprintf(stderr,"[zc-capture] invalid/private directory or schedule; disabled\n");
     zc_capture_close(c);
+}
+void zc_capture_init(ZcCapture *c){
+    zc_capture_init_env(c,"RG64_ZC_CAPTURE_DIR","RG64_ZC_CAPTURE_AT");
 }
 void zc_capture_close(ZcCapture *c){
     if(c->fd>=0)close(c->fd);

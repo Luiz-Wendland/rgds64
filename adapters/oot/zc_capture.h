@@ -8,6 +8,7 @@ typedef struct {
     int fd;
 } ZcCapture;
 void zc_capture_init(ZcCapture *c);
+void zc_capture_init_env(ZcCapture *c,const char *dir_env,const char *at_env);
 void zc_capture_close(ZcCapture *c);
 int zc_capture_wanted(ZcCapture *c,unsigned present,uint64_t now);
 void zc_capture_pair(ZcCapture *c,rg64 *r,uint32_t color,int width,int height,

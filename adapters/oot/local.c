@@ -39,7 +39,8 @@ struct rg64_oot_local {
     RgdsPresentClock clock;
     RgdsSwapWindow swap_window;
     RgdsSwapSample sample;
-    int pace,sample_valid,hud_dirty;
+    int pace,sample_valid,hud_dirty,visual_trace;
+    unsigned visual_swaps;
     char error[512];
 };
 enum { MENU_W=512,MENU_H=384 };
@@ -70,6 +71,8 @@ static int init(void *p){
     s->width=(int)c->width;s->height=(int)c->height;
     const char *pace=getenv("RGDS_NATIVE_PACE");
     s->pace=c->window&&!c->swap_interval&&pace&&!strcmp(pace,"1");
+    const char *trace=getenv("RGDS_NATIVE_VISUAL_TRACE");
+    s->visual_trace=trace&&!strcmp(trace,"1");
     if(c->window&&(!rgds_display_open(&s->display,"RGDS64 native",s->width,s->height,c->swap_interval)||
                    !rgds_display_size(&s->display,&s->width,&s->height)))return error(s,SDL_GetError());
     if(s->width<=0||s->height<=0||c->top_width>(unsigned)s->width||c->top_height>(unsigned)s->height)
@@ -208,8 +211,17 @@ static int tick(void *p){
         int menu=open||ui_changed;
         if(menu)s->menu_redraws++;
         if(s->display.window){
+            if(!rg64_oot_native_before_swap(s->native,rw,rh,s->vi_seen,menu,now_ns()))
+                return error(s,"native before-swap diagnostic failed");
+            uint64_t swap_start=s->visual_trace?now_ns():0;
             if(!rgds_display_swap(&s->display))return error(s,"SDL video error during native swap");
             s->swaps++;if(menu)s->menu_swaps++;
+            if(s->visual_trace&&s->visual_swaps<16384){
+                fprintf(stderr,"[native-swap] ns=%llu vi=%u swap=%llu addr=%08x host_ms=%.3f menu=%d\n",
+                    (unsigned long long)now_ns(),s->vi_seen,(unsigned long long)s->swaps,
+                    addr,(now_ns()-swap_start)/1e6,menu);
+                s->visual_swaps++;
+            }
             else {
                 s->clock=candidate;
                 if(rgds_swap_window_record(&s->swap_window,now_ns(),1000000000u,&s->sample)){
