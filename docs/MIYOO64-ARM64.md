@@ -55,12 +55,13 @@ receipt. The desktop-derived executable embeds assets produced by the
 local build: keep the executable, extracted game data, ROM and private
 staging output off GitHub and CI.
 
-After a successful private build, copy the staged `SM64-GLES-60-exp.sh`
-and `sm64-gles-60-exp/` to the Ports folder as a **new** entry, never on top of
+After a successful private build, copy the staged `SM64-GLES-Menu-exp.sh`
+and `sm64-gles-menu-exp/` to the Ports folder as a **new** entry, never on top of
 an existing installation. The launcher keeps config and saves in its own
 `state/` and records `run.log`. On first acceptance, confirm the title screen,
-movement into a level, audio, and clean exit using Escape or controller
-Back (when mapped). No device install has been performed.
+movement into a level, audio, and clean exit through the confirmed Exit row.
+This menu recipe has not been installed on a device. See the [pause menu
+guide](RGDS-PAUSE-MENU.md) for F+START, keyboard fallback and panel selection.
 
 ## Experimental 60 FPS and verification
 
@@ -71,7 +72,8 @@ intermediate state followed by the current state. It does not run movement,
 physics, input simulation or audio mixing twice. The BananaOS path schedules
 each completed frame against a 60 Hz software deadline. Set
 `RGDS_SM64_FPS=30` **before launching** for one current-pose render per tick.
-This is not an in-game setting. Keep the original 30 FPS build for A/B testing,
+In the menu-enabled build, F+START also lets you switch without a restart.
+Keep the original 30 FPS build for A/B testing,
 because this mode still uses code from the interpolation patch.
 
 A fresh ROM-free preparation compiled **225** AArch64 C units. The remaining
@@ -91,6 +93,14 @@ a benchmark result. An earlier build reached the device; this exact candidate
 has no linked game, playback or stable-60 result yet.
 
 ## Recipe for another game
+
+See [issue #5](https://github.com/Luiz-Wendland/rgds64/issues/5) for the
+source-port matrix and working hardware references. The
+[extras audit](MIYOO64-EXTRAS-AUDIT.md) records reusable features and
+game-specific limits across all 15 donors. Keep simulation, native saves
+and guest ABI in each game; share the platform pieces that already pass
+the same tests across games. Preserve the known-working renderer until a
+replacement has comparable hardware evidence.
 
 Add `ports/miyoo64/<game>/port.json` and recipe-local patches. Pin the exact
 upstream commit, build subdirectory, target, input revision and acceptance
@@ -126,7 +136,7 @@ the queue stops draining, then retries with bounded cadence.
 
 The launcher preserves its environment. Start with the default route.
 If audio is still silent, set `RGDS_AUDIO_TRACE=1` for a short run and
-check `sm64-gles-60-exp/run.log` for `[rgds-audio]`: open/retry messages,
+check `sm64-gles-menu-exp/run.log` for `[rgds-audio]`: open/retry messages,
 PCM peak, queued frames, and recovery attempts. A nonzero peak with a
 draining queue does not certify audible speaker output. A zero peak in
 a scene with music can point upstream of SDL. Only override routing
@@ -161,4 +171,5 @@ vertex/tiler percentages are read separately from Panfrost fdinfo only
 when the counters advance for a single DRM client; otherwise `gpu=N/D`.
 This code never enables profiling or writes sysfs. See
 [the Panfrost kernel documentation](https://www.kernel.org/doc/html/next/gpu/panfrost.html).
-The diagnostic is opt-in log output, not an on-screen overlay.
+Detailed diagnostics remain opt-in logs. The optional menu HUD uses a
+separate lightweight sampler for swaps/s and maximum frame interval.

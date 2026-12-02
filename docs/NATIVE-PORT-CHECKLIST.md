@@ -3,7 +3,11 @@
 Reuse the pinned recipe, script, ELF gate, private staging and SDL platform
 before trying to reuse rendering code. The source recipe is not a binary
 translator. Keep a working reference and stage each experiment with separate
-saves and settings.
+saves and settings. The working baseline is the control in every test:
+extract a reusable module only after identifying which parts don't depend
+on the game, and keep independent settings and explicit adapter hooks.
+See [issue #5](https://github.com/Luiz-Wendland/rgds64/issues/5) for the
+ARM64 matrix and [the extras audit](MIYOO64-EXTRAS-AUDIT.md) for donor behavior.
 
 1. **Inventory the runtime.** Separate native game code and loaded libraries
    from host asset tools, ROM formats and N64 data. Do not translate a host
