@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 
@@ -42,6 +43,11 @@ def manifest(game):
         if Path(name).name != name:
             raise ValueError("patch path must be a recipe-local filename")
         identity.update((path.parent / name).read_bytes())
+    if "stage" in cfg:
+        launcher = cfg["stage"]["launcher"]
+        if Path(launcher).name != launcher:
+            raise ValueError("launcher path must be a recipe-local filename")
+        identity.update((path.parent / launcher).read_bytes())
     return path.parent, cfg, identity.hexdigest()
 
 
@@ -129,7 +135,34 @@ def build(cfg, identity, work, sdk, jobs):
     dynamic = output("readelf", "-d", binary)
     if "(RPATH)" in dynamic or "(RUNPATH)" in dynamic:
         raise ValueError("build unexpectedly embeds a library search path")
+    receipt = {"game": cfg["game"], "recipe_sha256": identity,
+               "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest()}
+    (work / ".rgds64-build.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print("Private local output (do not distribute):", binary)
+
+
+def stage(recipe_dir, cfg, identity, work, output_dir):
+    if output_dir.exists() or output_dir.is_relative_to(ROOT):
+        raise ValueError("private staging needs a new directory outside RGDS64")
+    receipt = json.loads((work / ".rgds64-build.json").read_text())
+    b = cfg["build"]
+    binary = work / cfg["donor"]["subdirectory"] / b["directory"] / b["target"]
+    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+    if receipt != {"game": cfg["game"], "recipe_sha256": identity, "binary_sha256": digest}:
+        raise ValueError("binary does not match this recipe's build receipt")
+    deploy = cfg["stage"]
+    for name in deploy.values():
+        if not re.fullmatch(r"[0-9A-Za-z_.-]+", name) or name in (".", ".."):
+            raise ValueError("invalid staging name")
+    output_dir.mkdir(mode=0o700)
+    entry = output_dir / deploy["directory"]
+    entry.mkdir()
+    shutil.copyfile(binary, entry / deploy["binary_name"])
+    (entry / deploy["binary_name"]).chmod(0o755)
+    launcher = output_dir / deploy["launcher"]
+    shutil.copyfile(recipe_dir / deploy["launcher"], launcher)
+    launcher.chmod(0o755)
+    print("Private Ports staging only. Do not upload/share the executable:", output_dir)
 
 
 def main():
@@ -144,11 +177,17 @@ def main():
     b.add_argument("work", type=Path)
     b.add_argument("sdk", type=Path)
     b.add_argument("--jobs", type=int, default=4)
+    x = sub.add_parser("stage")
+    x.add_argument("game")
+    x.add_argument("work", type=Path)
+    x.add_argument("output", type=Path)
     args = ap.parse_args()
     try:
         recipe, cfg, identity = manifest(args.game)
         if args.command == "prepare":
             prepare(recipe, cfg, identity, args.donor.resolve(), args.work.resolve())
+        elif args.command == "stage":
+            stage(recipe, cfg, identity, args.work.resolve(), args.output.resolve())
         else:
             if args.jobs < 1:
                 raise ValueError("--jobs must be positive")
