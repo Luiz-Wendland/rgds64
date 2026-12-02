@@ -186,3 +186,18 @@ if(RG64_OOT_SOURCE)
         ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1"
         TIMEOUT 120)
 endif()
+
+# No game assets are needed to build the PC Fast3D translation probe.
+option(RG64_BUILD_FAST3D_PORT_PROBE "Build Fast3D compatibility probe" OFF)
+if(RG64_BUILD_FAST3D_PORT_PROBE)
+    add_library(rgds64-fast3d STATIC adapters/fast3d/pc.c)
+    target_include_directories(rgds64-fast3d PUBLIC include)
+    target_compile_options(rgds64-fast3d PRIVATE -Wall -Wextra -Wpedantic)
+    add_executable(rgds64-fast3d-probe tools/fast3d-probe.c)
+    target_link_libraries(rgds64-fast3d-probe PRIVATE rgds64-fast3d m)
+    add_executable(rgds64-fast3d-test tests/fast3d-pc.c renderer/combiner.c)
+    target_include_directories(rgds64-fast3d-test PRIVATE renderer)
+    target_compile_options(rgds64-fast3d-test PRIVATE -UNDEBUG)
+    target_link_libraries(rgds64-fast3d-test PRIVATE rgds64-fast3d m)
+    add_test(NAME fast3d-pc-translation COMMAND rgds64-fast3d-test)
+endif()
