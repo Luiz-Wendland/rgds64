@@ -243,6 +243,7 @@ static int tick(void *p){
         }
         if(s->fi_active){
             Rg64NativeFiBatch *b=&s->fi[s->fi_slot];addr=b->addr;
+            if(!rg64_oot_native_fi_matches(s->native,addr,b)){cancel_fi(s);return 1;}
             fi_index=rgds_fi_due(s->fi_active,now-s->fi_start);
             if(fi_index==-2){cancel_fi(s);force=1;fi_index=-1;}
             else if(fi_index<0)return 1;

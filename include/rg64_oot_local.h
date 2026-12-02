@@ -47,9 +47,8 @@ int rg64_oot_local_depth(rg64_oot_local *s,uintptr_t addr,const int xy[][2],
  * A short owner notification mutex wakes the graphics thread.
  * A newer publication replaces an unpresented older address. */
 int rg64_oot_local_vi(rg64_oot_local *s,uintptr_t address);
-/* Compatibility view of the existing OoT v4 menu. Only canonical 20 FPS
- * is supported by this backend; do not advertise 30/60 or true pause.
- * Use the shared SM64 drawing implementation. The game owns input/actions. */
+/* Compatibility v4 view stays canonical 20 FPS. Native version 3 menu
+ * accepts explicit 20/30/60 capability; game owns input and actions. */
 int rg64_oot_local_ui(rg64_oot_local *s,uint32_t state); /* v1 compatibility */
 /* Native menu ABI (additive symbol; existing ABI 1 structs unchanged).
  * Page/row numbers match the common RgdsMenu model. The game owns state
