@@ -8,6 +8,7 @@
 #include "zc_overlay.h"
 #include "capture.h"
 #include "rg64_fi_wire.h"
+#include "fi_replay.h"
 #include <fcntl.h>
 #include <limits.h>
 #include <errno.h>
@@ -22,6 +23,10 @@
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
 #endif
+typedef struct {
+    uint32_t task,address,mode,mask,ids[3]; /* step 1, step 2, canonical */
+    uint64_t generation;
+} FiBatch;
 typedef struct {
     rg64 *r;SDL_Window *window;SDL_GLContext context;
     SDL_LogOutputFunction old_log;void *old_log_data;
@@ -41,6 +46,10 @@ typedef struct {
     unsigned history_next,history_count,trace_lines;
     rg64_timing task_time,decode_time,flush_time,present_time,swap_time,depth_time,sync_time,frame_time;
     uint64_t last_swap_ns;
+    FiBatch fi[3];unsigned active_slot,active_mask;
+    uint64_t active_start;
+    uint32_t ui,fi_presents,fi_dropped,menu_swaps;
+    int fi_enabled;
 } Worker;
 static void log_sdl(void *user,int category,SDL_LogPriority priority,const char *message){
     Worker *w=user;
@@ -166,20 +175,9 @@ static void trace_history(Worker *w){
             (unsigned long long)w->history[i].generation,(unsigned long long)w->history[i].ready_task,w->history[i].presents);
     }
 }
-/* 1=presented/unchanged, 2=not yet rendered (mailbox only), 0=fatal. */
-static int present(Worker *w,uint32_t address,int mailbox){
-    uint64_t started=w->profile?rg64_now_ns():0,generation=0,ready_task=0;
-    uint32_t id=0;
-    if(address){
-        if(mailbox){
-            if(!oot_gpu_live_completed_color(address,&id,&generation,&ready_task)){
-                w->vi_deferred++;trace_event(w,"defer",address,0,0);return 2;
-            }
-        }else if(!oot_gpu_live_color_generation(address,&id,&generation))return 0;
-    }
-    if(mailbox&&w->last_valid&&w->last_address==address&&w->last_generation==generation){
-        w->vi_unchanged++;trace_event(w,"unchanged",address,generation,ready_task);return 1;
-    }
+/* A display-only pass, never changes logical framebuffer generations. */
+static int present_id(Worker *w,uint32_t id,uint32_t address,uint64_t generation,uint64_t ready_task,int kind){
+    uint64_t started=w->profile?rg64_now_ns():0;
     if(w->window&&!rg64_refresh_drawable(w->r,&w->width,&w->height))return 0;
     int rw=w->region_w>0?w->region_w:w->width,rh=w->region_h>0?w->region_h:w->height;
     if(rw>w->width||rh>w->height||rw<=0||rh<=0)return 0;
@@ -196,13 +194,14 @@ static int present(Worker *w,uint32_t address,int mailbox){
     }
     if(w->window&&rh<w->height&&w->overlay.enabled){
         const ZcHudStats s={.tasks=w->tasks,.presents=w->presents,.queries=w->depth_queries,
-            .batches=w->depth_batches,.known_far=oot_gpu_depth_far_hits(),.cache_hits=oot_gpu_depth_cache_hits(),
+            .batches=w->depth_batches,.fi_presents=w->fi_presents,.fi_dropped=w->fi_dropped,.menu_swaps=w->menu_swaps,.known_far=oot_gpu_depth_far_hits(),.cache_hits=oot_gpu_depth_cache_hits(),
             .diagnostic_reads=w->capture.reads,.vi_deferred=w->vi_deferred,.vi_newer=w->vi_newer,
             .swap_interval=w->swap_interval,.finish_before_swap=w->finish_before_swap,
             .task=&w->task_time,.depth=&w->depth_time,.swap=&w->swap_time,.frame=&w->frame_time};
         if(!zc_overlay_draw(&w->overlay,w->r,w->control,&s,rw,rh,w->height-rh,rg64_now_ns()))return 0;
     }
-    if(address&&zc_capture_wanted(&w->capture,w->presents+1,rg64_now_ns()))
+    if(w->window&&!zc_overlay_menu(&w->overlay,w->r,w->ui,rw,rh))return 0;
+    if(kind==0&&address&&zc_capture_wanted(&w->capture,w->presents+1,rg64_now_ns()))
         zc_capture_pair(&w->capture,w->r,id,rw,rh,w->presents+1,w->tasks,generation,rg64_now_ns());
     if(w->window){
         uint64_t swap=w->profile?rg64_now_ns():0;
@@ -217,11 +216,128 @@ static int present(Worker *w,uint32_t address,int mailbox){
         if(w->last_swap_ns)rg64_timing_add(&w->frame_time,w->last_swap_ns);
         w->last_swap_ns=rg64_now_ns();
     }
-    w->presents++;w->last_valid=1;w->last_address=address;w->last_generation=generation;
-    if(mailbox&&ready_task>w->pending_task)w->vi_newer++;
-    trace_event(w,mailbox?"swap":"explicit",address,generation,ready_task);
+    w->presents++;
+    if(kind==1)w->fi_presents++;
+    if(kind==2)w->menu_swaps++;
+    trace_event(w,kind==1?"intermediate-swap":kind==2?"menu-swap":"swap",address,generation,ready_task);
     if(w->profile)rg64_timing_add(&w->present_time,started);
     return 1;
+}
+/* Original donor cadence: A at tick 0 draws 1/3 + canonical at +2/60;
+ * B at the next tick draws only 2/3 at +1/60. 60 uses all three.
+ * These are host submission targets, not scanout feedback. */
+static void fi_cancel(Worker *w){
+    if(w->active_mask)for(unsigned i=0;i<3;i++)if(w->active_mask&(1u<<i))w->fi_dropped++;
+    w->active_mask=0;
+}
+static int fi_due(Worker *w){
+    if(!w->active_mask)return 1;
+    FiBatch *b=&w->fi[w->active_slot];uint64_t now=rg64_now_ns();
+    /* On a late wake, discard earlier due frames rather than burst swaps. */
+    int newest=-1;
+    for(unsigned i=0;i<3;i++)if((w->active_mask&(1u<<i))&&now>=w->active_start+i*16666667ull)newest=(int)i;
+    if(newest<0)return 1;
+    for(int i=0;i<newest;i++)if(w->active_mask&(1u<<i))w->fi_dropped++;
+    w->active_mask&=~((2u<<(unsigned)newest)-1u);
+    return present_id(w,b->ids[newest],b->address,b->generation,b->task,newest<2?1:0);
+}
+/* 1=presented/scheduled/unchanged, 2=not yet rendered, 0=fatal. */
+static int present(Worker *w,uint32_t address,int mailbox){
+    uint64_t gen=0,ready_task=0;uint32_t id=0;
+    if(address){
+        if(mailbox){
+            if(!oot_gpu_live_completed_color(address,&id,&gen,&ready_task)){
+                w->vi_deferred++;trace_event(w,"defer",address,0,0);return 2;
+            }
+        }else if(!oot_gpu_live_color_generation(address,&id,&gen))return 0;
+    }
+    if(mailbox&&w->last_valid&&w->last_address==address&&w->last_generation==gen){
+        w->vi_unchanged++;trace_event(w,"unchanged",address,gen,ready_task);return 1;
+    }
+    fi_cancel(w);
+    w->last_valid=1;w->last_address=address;w->last_generation=gen;
+    if(mailbox&&ready_task>w->pending_task)w->vi_newer++;
+    if(mailbox&&address&&ready_task&&ready_task<=UINT32_MAX&&!(w->ui&RG64_ZC_UI_OPEN)){
+        unsigned slot=(unsigned)ready_task%3u;
+        FiBatch *b=&w->fi[slot];
+        if(b->task==ready_task&&b->address==address&&b->generation==gen&&b->mask&&
+           b->mode==(w->ui&RG64_ZC_UI_MODE_MASK)){
+            w->active_slot=slot;w->active_mask=b->mask;w->active_start=rg64_now_ns();
+            b->mask=0; /* consume once, even if the VI target is exposed again */
+            return fi_due(w);
+        }
+    }
+    return present_id(w,id,address,gen,ready_task,0);
+}
+static int ui_pending(Worker *w,const rg64_zc_control *c){
+    uint32_t ui=__atomic_load_n(&c->ui_state,__ATOMIC_ACQUIRE);
+    if((ui&~RG64_ZC_UI_MASK)||(ui&RG64_ZC_UI_MODE_MASK)>2)return 0;
+    if(ui==w->ui)return 1;
+    uint32_t old=w->ui;w->ui=ui;fi_cancel(w);
+    for(unsigned i=0;i<3;i++)w->fi[i].mask=0;
+    fprintf(stderr,"[zc-ui] target=%u menu=%u\n",(ui&3u)==2?60:(ui&3u)==1?30:20,!!(ui&RG64_ZC_UI_OPEN));
+    if(w->window&&((ui|old)&RG64_ZC_UI_OPEN)){
+        uint32_t id=0;uint64_t gen=0,task=0;uint32_t addr=w->last_address;
+        if(addr&&!oot_gpu_live_completed_color(addr,&id,&gen,&task))addr=0;
+        return present_id(w,id,addr,gen,task,2);
+    }
+    return 1;
+}
+/* Extra rendering is opt-in and happens before the canonical task while the
+ * parent owns the RPC. A temporary MAP_PRIVATE view at the same guest
+ * address prevents even unanticipated donor writes from reaching the game.
+ * Remap the original shared view before allowing any canonical operation. */
+static int fi_render(Worker *w,int mem,void *ram,const rg64_zc_control *c,
+                     const rg64_zc_request *q,const uint8_t *packets){
+    unsigned slot=(w->tasks+1)%3u;
+    FiBatch *b=&w->fi[slot];b->mask=0;
+    if(w->active_mask&&w->active_slot==slot)fi_cancel(w);
+    if(!w->fi_enabled||!q->x||q->x!=(w->ui&RG64_ZC_UI_MODE_MASK)||(w->ui&RG64_ZC_UI_OPEN)||
+       !((q->x==1&&(q->y==1||q->y==2))||(q->x==2&&q->y==3)))return 1;
+    uint64_t start=rg64_now_ns();
+    /* Avoid worsening an already overloaded scene. No claim of 60 FPS
+       when the actual renderer cannot meet the extra-frame budget. */
+    if(w->task_time.n>=8&&(double)w->task_time.sum/w->task_time.n>40000000.0){
+        w->fi_dropped+=(q->y==3?2:1);return 1;
+    }
+    uint32_t common=0,mask=0;
+    for(unsigned i=0;i<2;i++)if(q->y&(1u<<i)){
+        const rg64_fi_packet *p=(const rg64_fi_packet*)(packets+i*RG64_ZC_FI_STRIDE);
+        if(p->step!=i+1||!oot_fi_bind(p,q->address,c->end)){
+            w->fi_dropped++;continue;
+        }
+        void *mapped=mmap(ram,RG64_ZC_SPAN,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_FIXED,mem,0);
+        if(mapped!=ram){oot_fi_replay_close();return 0;}
+        uint32_t addr=0;
+        int rc=oot_gpu_live_intermediate(q->address,&b->ids[i],&addr);
+        oot_fi_replay_close();
+        mapped=mmap(ram,RG64_ZC_SPAN,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_FIXED,mem,0);
+        if(mapped!=ram||rc<0)return 0;
+        if(rc==1&&(!common||common==addr)){common=addr;mask|=1u<<i;}
+        else w->fi_dropped++;
+        if(rg64_now_ns()-start>33000000ull&&i==0&&(q->y&2u)){w->fi_dropped++;break;}
+    }
+    /* If the exact cadence cannot be rendered, prefer the canonical image. */
+    if(mask!=q->y||!common)return 1;
+    b->task=w->tasks+1;b->address=common;b->mode=q->x;b->mask=mask;
+    return 1;
+}
+static void fi_complete(Worker *w){
+    FiBatch *b=&w->fi[w->tasks%3u];
+    if(!b->mask||b->task!=w->tasks)return;
+    uint32_t id=0;uint64_t gen=0,task=0;
+    if(!oot_gpu_live_completed_color(b->address,&id,&gen,&task)||task!=w->tasks){
+        b->mask=0;w->fi_dropped++;return;
+    }
+    b->generation=gen;
+    /* 30 B presents only its 2/3 geometry, preserving canonical state
+       internally. Other cadences retain a stable canonical display image. */
+    if(b->mode==1&&b->mask==2)return;
+    if(!b->ids[2])b->ids[2]=rg64_color_create(w->r,320,240);
+    if(!b->ids[2]||!rg64_copy_color(w->r,b->ids[2],id)){
+        b->mask=0;w->fi_dropped++;return;
+    }
+    b->mask|=4;
 }
 static int events(Worker *w){
     if(!w->window)return 1;
@@ -284,10 +400,17 @@ int main(int argc,char **argv){
         return 1;
     }
     rg64_zc_control *c=mmap(NULL,RG64_ZC_CONTROL_BYTES,PROT_READ|PROT_WRITE,MAP_SHARED,mem,RG64_ZC_SPAN);
-    close(mem);
-    if(c==MAP_FAILED){munmap(ram,RG64_ZC_SPAN);return 1;}
+    const uint8_t *packets=mmap(NULL,2u*RG64_ZC_FI_STRIDE,PROT_READ,MAP_SHARED,mem,RG64_ZC_FI_OFFSET);
+    if(c==MAP_FAILED||packets==MAP_FAILED){
+        if(c!=MAP_FAILED)munmap(c,RG64_ZC_CONTROL_BYTES);
+        if(packets!=MAP_FAILED)munmap((void*)packets,2u*RG64_ZC_FI_STRIDE);
+        munmap(ram,RG64_ZC_SPAN);close(mem);return 1;
+    }
     Worker w={0};int ok=0,ready=0;
     w.capture.fd=-1;
+    w.fi_enabled=1;
+    const char *fi_disable=getenv("RG64_ZC_DISABLE_FI");
+    if(fi_disable&&!strcmp(fi_disable,"1"))w.fi_enabled=0;
     const char *finish=getenv("RG64_ZC_FINISH_BEFORE_SWAP");w.finish_before_swap=finish&&!strcmp(finish,"1");
     w.profile=getenv("RG64_ZC_PROFILE")&&strcmp(getenv("RG64_ZC_PROFILE"),"0");
     w.trace=getenv("RG64_ZC_TRACE")&&strcmp(getenv("RG64_ZC_TRACE"),"0");
@@ -307,7 +430,7 @@ int main(int argc,char **argv){
     if(!send_reply(sock,&w,&hello))goto done;
     ready=1;ok=1;uint32_t seq=0,vi_seen=0;
     while(!__atomic_load_n(&c->stop,__ATOMIC_ACQUIRE)){
-        if(!events(&w)){ok=0;break;}
+        if(!events(&w)||!ui_pending(&w,c)||!fi_due(&w)){ok=0;break;}
         if(!vi_pending(&w,c,&vi_seen)){fprintf(stderr,"zero-copy VI presentation failed\n");ok=0;break;}
         struct pollfd p={.fd=sock,.events=POLLIN};int rc;
         do{rc=poll(&p,1,4);}while(rc<0&&errno==EINTR);
@@ -326,6 +449,7 @@ int main(int argc,char **argv){
             case RG64_ZC_TASK:
                 if(!valid(q.address,8,c->end)||(q.address&7u))break;
                 fi_snapshot(&w,ram,q.address,c->end);
+                if(!fi_render(&w,mem,ram,c,&q,packets))break;
                 if(!oot_gpu_live_begin_task())break;
                 /* Preserve the actual RDP/TMEM state. The guest RAM is
                    already mapped; do not restore captures or clear it. */
@@ -337,7 +461,7 @@ int main(int argc,char **argv){
                     uint64_t flush=w.profile?rg64_now_ns():0;
                     success=!rc&&!gx.nBad&&oot_gpu_live_end_task();
                     if(w.profile){rg64_timing_add(&w.flush_time,flush);rg64_timing_add(&w.task_time,started);}
-                    if(success){w.tasks++;trace_event(&w,"task-complete",(uint32_t)(uintptr_t)gx.cimgRaw,0,0);}
+                    if(success){w.tasks++;fi_complete(&w);trace_event(&w,"task-complete",(uint32_t)(uintptr_t)gx.cimgRaw,0,0);}
                 }
                 break;
             case RG64_ZC_SYNC_COLOR:
@@ -408,9 +532,10 @@ done:
         rg64_timing_log("worker","flush",&w.flush_time);rg64_timing_log("worker","present",&w.present_time);
         rg64_timing_log("worker","swap",&w.swap_time);rg64_timing_log("worker","host_present_interval",&w.frame_time);rg64_timing_log("worker","depth",&w.depth_time);
         rg64_timing_log("worker","color_sync",&w.sync_time);
+        fprintf(stderr,"[zc-fi-live] extra_swaps=%u dropped=%u menu_swaps=%u\n",w.fi_presents,w.fi_dropped,w.menu_swaps);
         fprintf(stderr,"[zc-depth] batch_requests=%u samples=%u\n",w.depth_batches,w.depth_queries);
         fprintf(stderr,"[zc-capture-summary] pairs=%u diagnostic_reads=%llu\n",w.capture.done,(unsigned long long)w.capture.reads);
     }
-    cleanup(&w);munmap(c,RG64_ZC_CONTROL_BYTES);munmap(ram,RG64_ZC_SPAN);close(sock);
+    cleanup(&w);munmap((void*)packets,2u*RG64_ZC_FI_STRIDE);munmap(c,RG64_ZC_CONTROL_BYTES);munmap(ram,RG64_ZC_SPAN);close(mem);close(sock);
     return ok?0:1;
 }

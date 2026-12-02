@@ -14,7 +14,9 @@ typedef struct {
     int enabled,disabled;
     uint32_t color,last_tasks,last_presents;
     uint64_t next_ns,prev_ns,last_draws,last_reads,last_queries,last_copy;
-    unsigned char *pixels;
+    unsigned char *pixels,*menu_pixels;
+    uint32_t menu_color,menu_state;
+    int menu_valid;
     pid_t parent;
     ZcCpu cpu;
     char gpu_dir[512];
@@ -26,13 +28,14 @@ typedef struct {
     Rg64PanfrostProfile panfrost;
 } ZcOverlay;
 typedef struct {
-    uint32_t tasks,presents,queries,batches;
+    uint32_t tasks,presents,queries,batches,fi_presents,fi_dropped,menu_swaps;
     uint64_t known_far,cache_hits,diagnostic_reads,vi_deferred,vi_newer;
     int swap_interval,finish_before_swap;
     const rg64_timing *task,*depth,*swap,*frame;
 } ZcHudStats;
 void zc_overlay_init(ZcOverlay *h,int enabled);
 void zc_overlay_close(ZcOverlay *h);
+int zc_overlay_menu(ZcOverlay *h,rg64 *r,uint32_t ui,int w,int height);
 int zc_overlay_draw(ZcOverlay *h,rg64 *r,const rg64_zc_control *c,const ZcHudStats *s,
                     int w,int y,int height,uint64_t now);
 #endif

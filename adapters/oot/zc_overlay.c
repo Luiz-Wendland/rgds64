@@ -243,6 +243,39 @@ void zc_overlay_close(ZcOverlay *h){
     if(!rg64_panfrost_profile_close(&h->panfrost))
         fprintf(stderr,"[zc-gpu] profiling restoration failed: %s\n",h->panfrost.path);
     free(h->pixels);h->pixels=NULL;
+    free(h->menu_pixels);h->menu_pixels=NULL;
+}
+int zc_overlay_menu(ZcOverlay *h,rg64 *r,uint32_t ui,int w,int height){
+    if(!(ui&RG64_ZC_UI_OPEN))return 1;
+    if(!h->menu_pixels)h->menu_pixels=malloc(ZC_HUD_W*ZC_HUD_H*4u);
+    if(!h->menu_color)h->menu_color=rg64_color_create(r,ZC_HUD_W,ZC_HUD_H);
+    if(!h->menu_pixels||!h->menu_color)return 0;
+    if(!h->menu_valid||ui!=h->menu_state){
+        unsigned char *save=h->pixels;h->pixels=h->menu_pixels;
+        int fps=(ui&RG64_ZC_UI_MODE_MASK)==2?60:(ui&RG64_ZC_UI_MODE_MASK)==1?30:20;
+        int exit_row=!!(ui&RG64_ZC_UI_EXIT_ROW);
+        rect(h,0,0,ZC_HUD_W,ZC_HUD_H,0x101820);
+        rect(h,0,0,ZC_HUD_W,52,0x1e3542);
+        line(h,18,0x9ee5db,"OCARINA OF TIME / OPTIONS");
+        rect(h,8,75,496,50,exit_row?0x17252e:0x355763);
+        line(h,93,0xffffff,"FPS TARGET: %d",fps);
+        line(h,144,0xc3d1d8,"20 ORIGINAL / 30 OR 60 INTERP.");
+        line(h,168,0xc3d1d8,"GAME SPEED UNCHANGED");
+        line(h,192,0xe8b86d,"TARGET - NOT GUARANTEED FPS");
+        rect(h,8,229,496,50,exit_row?0x68452d:0x17252e);
+        line(h,247,0xffffff,(ui&RG64_ZC_UI_CONFIRM)?"PRESS A AGAIN TO QUIT":"QUIT GAME");
+        line(h,306,0xc3d1d8,"UP/DOWN SELECT  LEFT/RIGHT FPS");
+        line(h,330,0xc3d1d8,"A CHANGE/CONFIRM  B BACK");
+        line(h,354,0x9ee5db,"F+START OR START CLOSES MENU");
+        h->pixels=save;
+        if(!rg64_color_upload(r,h->menu_color,h->menu_pixels,ZC_HUD_W*ZC_HUD_H*4u))return 0;
+        h->menu_valid=1;h->menu_state=ui;
+    }
+    /* Center the compact settings panel on the top screen. */
+    int dw=w*4/5,dh=height*4/5;
+    if((int64_t)dw*ZC_HUD_H>(int64_t)dh*ZC_HUD_W)dw=dh*ZC_HUD_W/ZC_HUD_H;
+    else dh=dw*ZC_HUD_H/ZC_HUD_W;
+    return dw>0&&dh>0&&rg64_present_layer(r,h->menu_color,(w-dw)/2,(height-dh)/2,dw,dh,0);
 }
 int zc_overlay_draw(ZcOverlay *h,rg64 *r,const rg64_zc_control *c,const ZcHudStats *s,
                     int w,int y,int height,uint64_t now){
@@ -281,7 +314,7 @@ int zc_overlay_draw(ZcOverlay *h,rg64 *r,const rg64_zc_control *c,const ZcHudSta
         line(h,231,0x9ee5db,"READ/S %s  Z QUERY/S %s",num(a,reads,""),num(b,queries,""));
         line(h,251,0xc3d1d8,"Z BATCH %u  FAR %llu",s->batches,(unsigned long long)s->known_far);
         line(h,271,0xc3d1d8,"STATIC %s MIB/S  SHARE %u MIB",num(a,copied,""),shared/1024);
-        line(h,291,0xc3d1d8,"TASK %u  SWAP %u",s->tasks,s->presents);
+        line(h,291,0xc3d1d8,"FI %u  DROP %u  MENU %u",s->fi_presents,s->fi_dropped,s->menu_swaps);
         line(h,311,0xc3d1d8,"CAP READ %llu  VI DEFER %llu",(unsigned long long)s->diagnostic_reads,(unsigned long long)s->vi_deferred);
         line(h,331,0xc3d1d8,"PRESENT P95 %s MS  VS %d",num(a,s->frame&&s->frame->n?rg64_quantile(s->frame,95):-1,""),s->swap_interval);
         line(h,355,0xe8b86d,"HOST SWAPS ONLY / PROC 100%=1 CORE");
