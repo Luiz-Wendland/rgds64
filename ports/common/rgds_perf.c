@@ -7,14 +7,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 enum { SAMPLE_MAX=240 };
-static unsigned enabled;
+static bool enabled, trace, hud;
+static uint64_t serial;
+static RgdsPerfSnapshot snapshot;
 static uint64_t frequency, wall_start, last_frame, cpu_start;
 static uint64_t draw_sum, pace_sum, blit_sum, swap_sum, max_interval;
 static uint64_t intervals[SAMPLE_MAX];
-static unsigned frames, count;
-static int level_id = -1, area_id = -1, audio_frames;
+static unsigned frames, count, ticks;
+static int level_id = -1, area_id = -1, audio_frames = -1;
 
 struct gpu_sample {
     uint64_t client, fragment, tiler;
@@ -80,7 +83,7 @@ static struct gpu_sample sample_gpu(void)
     return current;
 }
 
-static void gpu_metric(char out[64], double elapsed)
+static void gpu_metric(char out[64], double elapsed, RgdsPerfSnapshot *sample)
 {
     const struct gpu_sample next = sample_gpu();
     snprintf(out, 64, "gpu=N/D");
@@ -90,8 +93,12 @@ static void gpu_metric(char out[64], double elapsed)
         const double tiler = (next.tiler - gpu_previous.tiler) / (elapsed * 1.0e7);
         /* Zero on both can mean profiling is off; never turn that into
            a claim of 0% usage or infer utilization from GPU frequency. */
-        if ((fragment > 0 || tiler > 0) && fragment <= 100.0 && tiler <= 100.0)
+        if ((fragment > 0 || tiler > 0) && fragment <= 100.0 && tiler <= 100.0) {
+            sample->gpu_valid=true;
+            sample->fragment_pct=fragment;
+            sample->tiler_pct=tiler;
             snprintf(out, 64, "gpu_fragment_pct=%.2f gpu_vertex_tiler_pct=%.2f", fragment, tiler);
+        }
     }
     gpu_previous = next;
 }
@@ -104,30 +111,47 @@ static uint64_t process_ns(void)
     return (uint64_t)t.tv_sec * UINT64_C(1000000000) + (uint64_t)t.tv_nsec;
 }
 
-void rgds_perf_init(void)
-{
-    const char *env = SDL_getenv("RGDS_PERF");
-    if (!env || strcmp(env, "1"))
-        return;
-    frequency = SDL_GetPerformanceFrequency();
-    enabled = frequency != 0;
-    if (enabled) {
-        wall_start = SDL_GetPerformanceCounter();
-        cpu_start = process_ns();
-        gpu_previous = sample_gpu();
-        fputs("[rgds-perf] sampling completed SDL swaps, not panel flips or GPU time\n", stderr);
-    }
-}
-
 void rgds_perf_reset_window(void)
 {
-    if (!enabled)
-        return;
-    frames = count = 0;
+    snapshot=(RgdsPerfSnapshot){.serial=++serial,.cpu_pct_one_core=-1,.rss_mib=-1,.audio_frames=-1};
+    frames = count = ticks = 0;
+    audio_frames=-1;
     draw_sum = pace_sum = blit_sum = swap_sum = max_interval = last_frame = 0;
+    if(!enabled)return;
     wall_start = SDL_GetPerformanceCounter();
     cpu_start = process_ns();
     gpu_previous = sample_gpu();
+}
+
+void rgds_perf_init(void)
+{
+    const char *env = SDL_getenv("RGDS_PERF");
+    trace=env&&!strcmp(env,"1");
+    frequency=SDL_GetPerformanceFrequency();
+    enabled=frequency&&(trace||hud);
+    rgds_perf_reset_window();
+    if(trace)fputs("[rgds-perf] completed SDL swaps and owner ticks, not panel flips or unique frames\n",stderr);
+}
+
+void rgds_perf_set_hud(bool on)
+{
+    if(hud==on)return;
+    hud=on;
+    enabled=frequency&&(trace||hud);
+    rgds_perf_reset_window();
+}
+void rgds_perf_tick(void){if(enabled)++ticks;}
+const RgdsPerfSnapshot *rgds_perf_snapshot(void){return &snapshot;}
+
+static double rss_mib(void)
+{
+    FILE *f=fopen("/proc/self/statm","r");
+    if(!f)return -1;
+    unsigned long total=0,pages=0;
+    const bool ok=fscanf(f,"%lu %lu",&total,&pages)==2;
+    fclose(f);
+    const long page=sysconf(_SC_PAGESIZE);
+    return ok&&page>0?(double)pages*page/(1024.0*1024.0):-1;
 }
 
 uint64_t rgds_perf_now(void)
@@ -146,7 +170,7 @@ void rgds_perf_scene(int level, int area)
 
 void rgds_perf_audio(int n)
 {
-    audio_frames = n;
+    if(enabled)audio_frames = n;
 }
 
 static int compare(const void *a, const void *b)
@@ -180,18 +204,56 @@ void rgds_perf_present(uint64_t start, uint64_t drawn,
     const double elapsed = (done-wall_start)/(double)frequency;
     const uint64_t cpu_now = process_ns();
     const double cpu = cpu_start && cpu_now >= cpu_start ? (cpu_now-cpu_start) / (elapsed * 1.0e7) : -1.0;
-    qsort(intervals, count, sizeof intervals[0], compare);
-    const double p95 = count ? intervals[(count*95+99)/100-1]*scale : 0.0;
+    RgdsPerfSnapshot sample={.serial=++serial,.valid=true,
+        .swap_fps=frames/elapsed,.tick_hz=ticks/elapsed,
+        .max_ms=max_interval*scale,.cpu_pct_one_core=cpu,.rss_mib=rss_mib(),
+        .work_ms=draw_sum*scale/frames,.pace_ms=pace_sum*scale/frames,
+        .setup_ms=blit_sum*scale/frames,.swap_ms=swap_sum*scale/frames,
+        .audio_frames=audio_frames,
+        .history_count=count<RGDS_PERF_HISTORY?count:RGDS_PERF_HISTORY};
+    for(unsigned i=0;i<sample.history_count;i++)
+        sample.history_ms[i]=(float)(intervals[count-sample.history_count+i]*scale);
+    qsort(intervals,count,sizeof intervals[0],compare);
+    sample.p95_ms=count?intervals[(count*95+99)/100-1]*scale:-1;
     char gpu[64];
-    gpu_metric(gpu, elapsed);
-    fprintf(stderr, "[rgds-perf] level=%d area=%d swaps=%u swap_fps=%.2f interval_p95_ms=%.2f "
+    gpu_metric(gpu,elapsed,&sample);
+    snapshot=sample;
+    fprintf(stderr, "[rgds-perf] level=%d area=%d swaps=%u swap_fps=%.2f ticks=%u tick_hz=%.2f interval_p95_ms=%.2f "
         "interval_max_ms=%.2f fast3d_submit_ms=%.2f pace_ms=%.2f present_setup_ms=%.2f "
-        "swap_ms=%.2f cpu_pct_one_core=%.1f pcm_frames=%d %s\n",
-        level_id, area_id, frames, frames/elapsed, p95, max_interval*scale,
-        draw_sum*scale/frames, pace_sum*scale/frames, blit_sum*scale/frames,
-        swap_sum*scale/frames, cpu, audio_frames, gpu);
-    frames = count = 0;
+        "swap_ms=%.2f cpu_pct_one_core=%.1f rss_mib=%.1f pcm_frames=%d %s\n",
+        level_id,area_id,frames,sample.swap_fps,ticks,sample.tick_hz,sample.p95_ms,sample.max_ms,
+        sample.work_ms,sample.pace_ms,sample.setup_ms,sample.swap_ms,cpu,sample.rss_mib,audio_frames,gpu);
+    frames = count = ticks = 0;
     draw_sum = pace_sum = blit_sum = swap_sum = max_interval = 0;
     wall_start = done;
     cpu_start = cpu_now;
+}
+
+void rgds_perf_hud_text(char out[RGDS_PERF_HUD_LINES][RGDS_PERF_HUD_COLS],
+                       unsigned swap_target,unsigned tick_target)
+{
+    const RgdsPerfSnapshot *s=&snapshot;
+    if(!s->valid){
+        snprintf(out[0],RGDS_PERF_HUD_COLS,"SWAPS --/%u   TICKS --/%u",swap_target,tick_target);
+        snprintf(out[1],RGDS_PERF_HUD_COLS,"COLLECTING 1S WINDOW...");
+        for(unsigned i=2;i<RGDS_PERF_HUD_LINES;i++)out[i][0]=0;
+        return;
+    }
+    snprintf(out[0],RGDS_PERF_HUD_COLS,"SWAPS %.1f/%u   TICKS %.1f/%u",s->swap_fps,swap_target,s->tick_hz,tick_target);
+    if(s->p95_ms>=0)
+        snprintf(out[1],RGDS_PERF_HUD_COLS,"P95 %.1f   MAX %.1f MS",s->p95_ms,s->max_ms);
+    else snprintf(out[1],RGDS_PERF_HUD_COLS,"P95 N/D   MAX N/D");
+    char cpu[20],rss[20];
+    if(s->cpu_pct_one_core>=0)snprintf(cpu,sizeof cpu,"%.1f%%",s->cpu_pct_one_core);
+    else snprintf(cpu,sizeof cpu,"N/D");
+    if(s->rss_mib>=0)snprintf(rss,sizeof rss,"%.1f MIB",s->rss_mib);
+    else snprintf(rss,sizeof rss,"N/D");
+    snprintf(out[2],RGDS_PERF_HUD_COLS,"CPU/CORE %s   RSS %s",cpu,rss);
+    if(s->gpu_valid)
+        snprintf(out[3],RGDS_PERF_HUD_COLS,"GPU FRAG %.1f%%   TILER %.1f%%",s->fragment_pct,s->tiler_pct);
+    else snprintf(out[3],RGDS_PERF_HUD_COLS,"GPU N/D (NO VALID COUNTERS)");
+    snprintf(out[4],RGDS_PERF_HUD_COLS,"WORK %.1f SETUP %.1f SWAP %.1f MS",s->work_ms,s->setup_ms,s->swap_ms);
+    if(s->audio_frames>=0)
+        snprintf(out[5],RGDS_PERF_HUD_COLS,"PACE %.1f MS   PCM %d FR",s->pace_ms,s->audio_frames);
+    else snprintf(out[5],RGDS_PERF_HUD_COLS,"PACE %.1f MS   PCM N/D",s->pace_ms);
 }

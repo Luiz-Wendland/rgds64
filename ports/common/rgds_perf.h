@@ -1,6 +1,22 @@
 #ifndef RGDS_PERF_H
 #define RGDS_PERF_H
 #include <stdint.h>
+#include <stdbool.h>
+enum { RGDS_PERF_HISTORY=48, RGDS_PERF_HUD_LINES=6, RGDS_PERF_HUD_COLS=64 };
+typedef struct {
+    uint64_t serial;
+    bool valid, gpu_valid;
+    unsigned history_count;
+    double swap_fps, tick_hz, p95_ms, max_ms, cpu_pct_one_core, rss_mib;
+    double work_ms, pace_ms, setup_ms, swap_ms, fragment_pct, tiler_pct;
+    int audio_frames;
+    float history_ms[RGDS_PERF_HISTORY];
+} RgdsPerfSnapshot;
+void rgds_perf_set_hud(bool on);
+void rgds_perf_tick(void);
+const RgdsPerfSnapshot *rgds_perf_snapshot(void);
+void rgds_perf_hud_text(char out[RGDS_PERF_HUD_LINES][RGDS_PERF_HUD_COLS],
+                        unsigned swap_target, unsigned tick_target);
 
 void rgds_perf_init(void);
 uint64_t rgds_perf_now(void);
