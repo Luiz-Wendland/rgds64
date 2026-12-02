@@ -206,8 +206,18 @@ static double mean(const rg64_timing *t){return t&&t->n?(double)t->sum/t->n/1e6:
 void zc_overlay_init(ZcOverlay *h,int enabled){
     h->enabled=enabled;h->parent=getppid();
     if(enabled){h->pixels=malloc(ZC_HUD_W*ZC_HUD_H*4u);if(!h->pixels)h->disabled=1;}
+    const char *profile=getenv("RG64_ZC_PANFROST_PROFILE");
+    if(enabled&&!h->disabled&&profile&&!strcmp(profile,"1")){
+        int ok=rg64_panfrost_profile_discover(&h->panfrost);
+        fprintf(stderr,"[zc-gpu] panfrost_profiling=%s changed=%d\n",
+                ok?"enabled":"unavailable",h->panfrost.changed);
+    }
 }
-void zc_overlay_close(ZcOverlay *h){free(h->pixels);h->pixels=NULL;}
+void zc_overlay_close(ZcOverlay *h){
+    if(!rg64_panfrost_profile_close(&h->panfrost))
+        fprintf(stderr,"[zc-gpu] profiling restoration failed: %s\n",h->panfrost.path);
+    free(h->pixels);h->pixels=NULL;
+}
 int zc_overlay_draw(ZcOverlay *h,rg64 *r,const rg64_zc_control *c,const ZcHudStats *s,
                     int w,int y,int height,uint64_t now){
     if(!h->enabled||h->disabled||w<1||height<1)return 1;

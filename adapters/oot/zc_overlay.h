@@ -3,6 +3,7 @@
 #include "rgds64.h"
 #include "rg64_oot_zc_wire.h"
 #include "rg64_timing.h"
+#include "panfrost_profile.h"
 #include <sys/types.h>
 enum { ZC_HUD_W=512,ZC_HUD_H=384 };
 typedef struct {
@@ -20,6 +21,7 @@ typedef struct {
     uint64_t engine_ns[4],engine_sample_ns;
     unsigned engine_valid;
     int gpu_source;
+    Rg64PanfrostProfile panfrost;
 } ZcOverlay;
 typedef struct {
     uint32_t tasks,presents,queries,batches;
