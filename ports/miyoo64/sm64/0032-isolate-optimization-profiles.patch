@@ -1,0 +1,26 @@
+--- a/super-mario-64/port/Makefile
++++ b/super-mario-64/port/Makefile
+@@ -584,6 +584,23 @@
+ ASFLAGS := -I include -I $(BUILD_DIR) $(foreach d,$(DEFINES),--defsym $(d))
+ 
+ LDFLAGS := $(PLATFORM_LDFLAGS) $(GFX_LDFLAGS)
+ 
++ifeq ($(BANANAOS),1)
++  BANANA_OPT_PROFILE ?= o2
++  ifeq ($(BANANA_OPT_PROFILE),o2)
++    # The pinned native donor baseline.
++  else ifeq ($(BANANA_OPT_PROFILE),o3)
++    CFLAGS := $(filter-out -O%,$(CFLAGS)) -O3
++  else ifeq ($(BANANA_OPT_PROFILE),o2-lto)
++    CFLAGS += -flto=2
++    LDFLAGS += -O2 -flto=2
++  else ifeq ($(BANANA_OPT_PROFILE),o3-lto)
++    CFLAGS := $(filter-out -O%,$(CFLAGS)) -O3 -flto=2
++    LDFLAGS += -O3 -flto=2
++  else
++    $(error unsupported BANANA_OPT_PROFILE)
++  endif
++endif
++
+ ifeq ($(TARGET_HANDHELD),1)
+   # Same float and char semantics as the N64 build on both targets: IDO builds

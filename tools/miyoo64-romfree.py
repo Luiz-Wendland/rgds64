@@ -57,8 +57,8 @@ def generate_headers(cwd, build_dir, spec, cc, cppflags):
                                   for line in lines if line.strip()))
 
 
-def execute(game, work, sdk, jobs, report_path):
-    recipe, cfg, identity = BASE["manifest"](game)
+def execute(game, work, sdk, jobs, report_path, profile="o2"):
+    recipe, cfg, identity = BASE["manifest"](game, profile)
     probe = json.loads((recipe / "romfree.json").read_text())
     if probe["schema"] != 1:
         raise ValueError("unsupported ROM-free recipe")
@@ -138,6 +138,7 @@ def main():
     ap.add_argument("sdk", type=Path)
     ap.add_argument("report", type=Path)
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--profile", choices=("o2", "o3", "o2-lto", "o3-lto"), default="o2")
     args = ap.parse_args()
     try:
         if not 1 <= args.jobs <= 32:
@@ -145,7 +146,7 @@ def main():
         report = args.report.resolve()
         if report.exists() or report.is_relative_to(BASE["ROOT"]):
             raise ValueError("use a new local report path outside this repository")
-        return execute(args.game, args.work.resolve(), args.sdk.resolve(), args.jobs, report)
+        return execute(args.game, args.work.resolve(), args.sdk.resolve(), args.jobs, report, args.profile)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
         print(f"miyoo64-romfree: {exc}", file=sys.stderr)
         return 1

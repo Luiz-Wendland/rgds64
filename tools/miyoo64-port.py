@@ -55,7 +55,7 @@ def stage_support(cfg):
         yield ROOT / "ports" / "common" / name
 
 
-def manifest(game):
+def manifest(game, profile="o2"):
     if not re.fullmatch(r"[a-z0-9-]+", game):
         raise ValueError("invalid game ID")
     path = PORTS / game / "port.json"
@@ -77,6 +77,12 @@ def manifest(game):
         if Path(launcher).name != launcher:
             raise ValueError("launcher path must be a recipe-local filename")
         identity.update((path.parent / launcher).read_bytes())
+    profiles = cfg["build"].get("optimization_profiles", ["o2"])
+    if profile not in profiles or profile not in ("o2", "o3", "o2-lto", "o3-lto"):
+        raise ValueError(f"unsupported optimization profile for {game}: {profile}")
+    if profile != "o2":
+        identity.update(b"\0optimization-profile=" + profile.encode("ascii"))
+        cfg["build"]["make_variables"]["BANANA_OPT_PROFILE"] = profile
     return path.parent, cfg, identity.hexdigest()
 
 
@@ -469,6 +475,8 @@ def stage(recipe_dir, cfg, identity, work, output_dir):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--profile", choices=("o2", "o3", "o2-lto", "o3-lto"), default="o2",
+                    help="prepare/build/stage/verify with the same isolated optimization profile")
     sub = ap.add_subparsers(dest="command", required=True)
     p = sub.add_parser("prepare")
     p.add_argument("game")
@@ -496,7 +504,7 @@ def main():
     v.add_argument("--work", type=Path, help="also verify against the private build receipt and ELF")
     args = ap.parse_args()
     try:
-        recipe, cfg, identity = manifest(args.game)
+        recipe, cfg, identity = manifest(args.game, args.profile)
         if args.command == "prepare":
             prepare(recipe, cfg, identity, args.donor.resolve(), args.work.resolve())
         elif args.command == "preflight":

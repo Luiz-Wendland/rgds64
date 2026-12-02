@@ -37,7 +37,8 @@
     "0028-experimental-vertex-stream.patch",
     "0029-bound-pacing-debt.patch",
     "0030-compose-cached-companion.patch",
-    "0031-measure-fast3d-with-optional-trace.patch"
+    "0031-measure-fast3d-with-optional-trace.patch",
+    "0032-isolate-optimization-profiles.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -91,7 +92,13 @@
         "src/pc/ultra_reimplementation.c"
       ]
     },
-    "audit_aarch64_runtime": true
+    "audit_aarch64_runtime": true,
+    "optimization_profiles": [
+      "o2",
+      "o3",
+      "o2-lto",
+      "o3-lto"
+    ]
   },
   "private_input": {
     "path": "port/baserom.us.z64",
@@ -130,7 +137,8 @@
     "optional RGDS_SM64_VERTEX_STREAM=1 appends mixed-stride batches to an orphaned 1 MiB VBO; EGL pixel parity with donor",
     "SM64 reanchors when at least one presentation period overdue; uses sub-millisecond relative sleep without spin",
     "game and cached companion blit in one state-preserving compositor pass; HUD transfers only dirty row bands where possible",
-    "HUD-only mode avoids benchmark logging and backs off unavailable GPU counters; opt-in trace records actual batches, triangle counts, bytes and texture events"
+    "HUD-only mode avoids benchmark logging and backs off unavailable GPU counters; opt-in trace records actual batches, triangle counts, bytes and texture events",
+    "O2, O3 and LTO builds use profile-specific recipe identities, preventing reuse of stale objects/receipts across profiles"
   ],
   "distribution": "source-and-patches-only",
   "stage": {

@@ -492,3 +492,16 @@ comparison tool reports counters normalized per render and tick rate, with
 unknown values omitted. Partial dashboard redraws are checked against a
 complete redraw for pixel equality. Trace and HUD settings must match in
 both A/B runs, along with scene, rate, resolution and firmware.
+
+### Compiler optimization experiment
+
+The default remains O2/Cortex-A55. Prepare a separate private worktree per
+profile using tools/miyoo64-port.py --profile o3 (or o2-lto, o3-lto) before
+prepare, preflight, build, stage and verify. The ROM-free tool accepts
+--profile as well. The profile is hashed into the preparation identity,
+so a mixed-profile build or stage cannot reuse another receipt. Each
+profile uses the same ABI, original arithmetic flags and source revision;
+no Ofast, fast-math, unsafe aliasing or relaxed floating-point behavior is
+explicitly enabled. O3 and O2+LTO are separate experiments. Full compiler
+validation and same-scene device comparison decide whether either becomes
+the default. Compilation alone cannot establish gameplay parity.
