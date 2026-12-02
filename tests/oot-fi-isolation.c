@@ -14,6 +14,22 @@ static int task(void){
     gx_hr_pass_begin();
     return !gx_render(BASE,NULL)&&!gx.nBad&&oot_gpu_live_end_task();
 }
+static int matches(const unsigned char *p,unsigned split){
+    for(unsigned y=0;y<240;y++)for(unsigned x=0;x<320;x++,p+=4)
+        if(p[0]!=(x<split?255:0)||p[1]!=(x<split?0:255)||p[2]||p[3]!=255)return 0;
+    return 1;
+}
+static int dump(const unsigned char *p,unsigned step){
+    const char *dir=getenv("RG64_FI_TEST_DUMP");
+    if(!dir||!*dir)return 1;
+    char path[4096];
+    int n=snprintf(path,sizeof path,"%s/fi-%u.rgba",dir,step);
+    if(n<0||(size_t)n>=sizeof path)return 0;
+    FILE *f=fopen(path,"wb");if(!f)return 0;
+    size_t size=320u*240u*4u;
+    size_t bytes=fwrite(p,1,size,f);
+    return fclose(f)==0&&bytes==size;
+}
 int main(void){
     int rc=1,started=0;rg64 *r=NULL;
     rg64_fi_packet *p=calloc(1,sizeof *p);
@@ -35,25 +51,32 @@ int main(void){
      * rectangle extent, so the right half remains previous green. */
     dl[5]=0xf801f801u;memcpy(ram,dl,sizeof dl);
     p->magic=RG64_FI_MAGIC;p->version=RG64_FI_VERSION;p->dl=BASE;p->end=BASE+BYTES;
-    p->step=1;p->commands=1;p->command[0].addr=BASE+24;
-    p->command[0].words[0]=0xf6000000u|(636u<<12)|956u;
+    p->commands=1;p->command[0].addr=BASE+24;
     CHECK(!mprotect(ram,BYTES,PROT_READ));
-    CHECK(oot_fi_bind(p,BASE,BASE+BYTES));
-    int result=oot_gpu_live_intermediate_readonly(BASE,&extra,&addr);oot_fi_replay_close();
-    CHECK(result==1&&addr==FB&&extra&&extra!=canonical);
-    uint32_t same;uint64_t g,t;
-    CHECK(oot_gpu_live_completed_color(FB,&same,&g,&t)&&same==canonical&&g==gen&&t==epoch);
-    CHECK(rg64_read_color_rgba(r,extra,pixels,320*240*4));
-    CHECK(pixels[4*(120*320+40)]==255&&pixels[4*(120*320+40)+1]==0);
-    CHECK(pixels[4*(120*320+280)]==0&&pixels[4*(120*320+280)+1]==255);
     CHECK(rg64_read_color_rgba(r,canonical,pixels,320*240*4));
-    CHECK(pixels[0]==0&&pixels[1]==255);
+    CHECK(matches(pixels,0)&&dump(pixels,0));
+    for(unsigned step=1;step<=2;step++){
+        /* Rounded x extent at 1/3 and 2/3 of the 320-pixel motion. */
+        const unsigned split=(320u*step+1)/3;
+        p->step=step;
+        p->command[0].words[0]=0xf6000000u|(((split-1)*4)<<12)|956u;
+        CHECK(oot_fi_bind(p,BASE,BASE+BYTES));
+        int result=oot_gpu_live_intermediate_readonly(BASE,&extra,&addr);oot_fi_replay_close();
+        CHECK(result==1&&addr==FB&&extra&&extra!=canonical);
+        uint32_t same;uint64_t g,t;
+        CHECK(oot_gpu_live_completed_color(FB,&same,&g,&t)&&same==canonical&&g==gen&&t==epoch);
+        CHECK(rg64_read_color_rgba(r,extra,pixels,320*240*4));
+        CHECK(matches(pixels,split)&&dump(pixels,step));
+        CHECK(rg64_read_color_rgba(r,canonical,pixels,320*240*4));
+        CHECK(matches(pixels,0));
+    }
     CHECK(task());
+    uint32_t same;uint64_t g,t;
     CHECK(oot_gpu_live_completed_color(FB,&same,&g,&t)&&t==2&&g!=gen);
     CHECK(rg64_read_color_rgba(r,same,pixels,320*240*4));
-    CHECK(pixels[0]==255&&pixels[1]==0&&pixels[4*(120*320+280)]==255);
+    CHECK(matches(pixels,320)&&dump(pixels,3));
     CHECK(*(const unsigned char*)(uintptr_t)FB==0x5a);
-    puts("FI isolated: substituted rectangle, distinct RGBA, canonical generation unchanged, protected guest RAM");
+    puts("FI isolated: full RGBA at four known positions, canonical generation unchanged, protected guest RAM");
     rc=0;
 done:
     oot_fi_replay_close();

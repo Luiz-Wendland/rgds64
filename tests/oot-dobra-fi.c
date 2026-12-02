@@ -17,7 +17,8 @@ typedef struct {
     rg64_oot_native *n;
     const void *pixels;
     unsigned submissions,draws;
-    int left_red,right_red,lower_blue,fail_swap;
+    unsigned split;
+    int lower_blue,fail_swap;
 } Fixture;
 static int draw(void *p,const DobraLayer *layer,DobraRect rect,int clear){
     Fixture *f=p;f->draws++;
@@ -27,17 +28,24 @@ static int draw(void *p,const DobraLayer *layer,DobraRect rect,int clear){
         return rg64_oot_native_overlay(f->n,f->pixels,16,12,rect.x,rect.y,rect.w,rect.h);
     return 0;
 }
-static int pixel(int x,int y,int r,int g,int b){
-    unsigned char p[4]={0};glReadPixels(x,479-y,1,1,GL_RGBA,GL_UNSIGNED_BYTE,p);
-    if(glGetError()!=GL_NO_ERROR||p[0]!=r||p[1]!=g||p[2]!=b){
-        fprintf(stderr,"pixel (%d,%d)=%u,%u,%u expected %d,%d,%d\n",x,y,p[0],p[1],p[2],r,g,b);return 0;
-    }return 1;
-}
 static int submit(void *p){
     Fixture *f=p;f->submissions++;
-    return !f->fail_swap&&pixel(40,120,f->left_red?255:0,f->left_red?0:255,0)&&
-        pixel(280,120,f->right_red?255:0,f->right_red?0:255,0)&&
-        pixel(160,360,0,0,f->lower_blue?255:0);
+    if(f->fail_swap)return 0;
+    /* Compare complete upper and lower images to an independent oracle,
+     * not just representative pixels. One readback in the test only. */
+    unsigned char *img=malloc(320u*480u*4u);
+    if(!img)return 0;
+    glReadPixels(0,0,320,480,GL_RGBA,GL_UNSIGNED_BYTE,img);
+    int ok=glGetError()==GL_NO_ERROR;
+    for(unsigned y=0;y<480&&ok;y++)for(unsigned x=0;x<320;x++){
+        unsigned char *q=img+4*((479-y)*320+x);
+        int r=y<240&&x<f->split?255:0,g=y<240&&x>=f->split?255:0,b=y>=240&&f->lower_blue?255:0;
+        if(q[0]!=r||q[1]!=g||q[2]!=b||q[3]!=255){
+            fprintf(stderr,"Dobra pixel (%u,%u): %u,%u,%u,%u expected %d,%d,%d,255\n",x,y,q[0],q[1],q[2],q[3],r,g,b);
+            ok=0;break;
+        }
+    }
+    free(img);return ok;
 }
 int main(void){
     int rc=1;rg64_oot_native *n=NULL;
@@ -66,13 +74,14 @@ int main(void){
         p[i].magic=RG64_FI_MAGIC;p[i].version=RG64_FI_VERSION;
         p[i].dl=BASE;p[i].end=BASE+BYTES;p[i].step=i+1;
         p[i].commands=1;p[i].command[0].addr=BASE+24;
-        p[i].command[0].words[0]=0xf6000000u|((i?1196u:636u)<<12)|956u;
+        unsigned split=(320u*(i+1)+1)/3;
+        p[i].command[0].words[0]=0xf6000000u|(((split-1)*4)<<12)|956u;
     }
     CHECK(!mprotect(ram,BYTES,PROT_READ));
     CHECK(rg64_oot_native_task_fi(n,BASE,&commands,60,p,p+1,sizeof *p,&batch)&&batch.mask==7);
     CHECK(rg64_oot_native_fi_select(n,FB,&batch));
     for(unsigned i=0;i<3;i++){
-        f.left_red=1;f.right_red=i!=0;
+        f.split=(320u*(i+1)+1)/3;
         CHECK(rg64_oot_native_prepare_fi(n,&batch,i)==RG64_NATIVE_PRESENTED);
         CHECK(dobra_present(&out,320,480,320,240,&upper,&lower,&ops,&f)==DOBRA_OK);
     }
