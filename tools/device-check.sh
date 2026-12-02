@@ -17,12 +17,24 @@ log="${1:-rgds64-device.log}"
   if [ -x ./rgds64-oot-tmem-feedback-test ]; then
     RG64_OOT_EXPORT_DIRECT=0 ./rgds64-oot-tmem-feedback-test
     RG64_OOT_EXPORT_DIRECT=1 ./rgds64-oot-tmem-feedback-test --direct
+    RG64_OOT_EXPORT_DIRECT=1 RG64_OOT_DEPTH_TMEM=1 ./rgds64-oot-tmem-feedback-test --depth
   fi
   if [ -x ./rgds64-oot-memory-blend-test ]; then
     ./rgds64-oot-memory-blend-test
   fi
   RG64_RECEIVER_DZ=1 RG64_RECEIVER_DZ_STRICT=1 RG64_DECAL_DIRECT=0 ./rgds64-targets --strict-dz
   RG64_RECEIVER_DZ=1 RG64_RECEIVER_DZ_STRICT=1 RG64_DECAL_DIRECT=1 ./rgds64-targets --strict-dz
+  if [ -x ./rgds64-region-copy ]; then
+    ./rgds64-region-copy
+  fi
+  if [ -x ./rgds64-rdp-raster ]; then
+    RG64_RDP_COVERAGE=1 ./rgds64-rdp-raster
+    RG64_RDP_COVERAGE=1 RG64_OOT_RDP_RASTER=1 ./rgds64-oot-rdp-raster-test
+  fi
+  if [ -x ./rgds64-gpu-timer-test ]; then
+    ./rgds64-gpu-timer-test
+    RG64_GPU_TIMERS=1 RG64_RENDERER_METRICS=1 ./rgds64-smoke
+  fi
   ./rgds64-miyoo64-test
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT HUP INT TERM

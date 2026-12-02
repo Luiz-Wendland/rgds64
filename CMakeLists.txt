@@ -91,6 +91,8 @@ add_test(NAME panfrost-profile-lease COMMAND rgds64-panfrost-profile-test)
 add_executable(rgds64-smoke tests/smoke.c)
 target_link_libraries(rgds64-smoke PRIVATE rgds64)
 add_test(NAME gpu-smoke COMMAND rgds64-smoke)
+add_test(NAME gpu-timer-renderer COMMAND rgds64-smoke)
+set_tests_properties(gpu-timer-renderer PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1;RG64_GPU_TIMERS=1")
 set_tests_properties(gpu-smoke PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
 
 add_executable(rgds64-combiner tests/combiner.c)

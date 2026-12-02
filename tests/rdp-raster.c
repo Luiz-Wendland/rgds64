@@ -118,6 +118,22 @@ int main(void){
     CHECK(rg64_draw_material(r,&plain,&mat,v,3)&&cv_at(r,c,1,1,UINT32_MAX)&&cv_at(r,c,6,6,7));
     CHECK(!rg64_draw_rdp_triangle(r,&plain,&mat,v,0x80,0,blend_color)); /* stochastic dither */
     CHECK(rg64_begin(r,clear)); /* unsupported command did not poison context */
+    /* Nonuniform depth, subregion and row order; compare the one-region
+     * encoding draw/readback with independently requested point samples. */
+    uint32_t upload[W*H],region[3*4];
+    for(unsigned i=0;i<W*H;i++){
+        unsigned depth=(i+1)*4000;
+        upload[i]=(depth<<14)|(depth>>4);
+    }
+    CHECK(rg64_depth_upload(r,z2,upload,W*H)&&rg64_scissor(r,1,1,3,3));
+    CHECK(rg64_get_stats(r,&before)&&rg64_read_depth18_region(r,z2,2,1,3,4,region,12)&&rg64_get_stats(r,&after));
+    CHECK(after.readbacks==before.readbacks+1&&after.target_switches==before.target_switches);
+    for(int y=0;y<4;y++)for(int x=0;x<3;x++){
+        uint32_t point=0;
+        CHECK(rg64_read_depth18(r,z2,x+2,4-y,&point)&&point==region[y*3+x]);
+        CHECK(point==(unsigned)((3+y)*W+3+x)*4000u);
+    }
+    CHECK(!rg64_read_depth18_region(r,z2,7,7,2,2,region,12));
     puts("RDP projected: independent 8-sample masks, persistent coverage, all four Z modes, ordered RGB555 blend, no draw readbacks");
     rc=0;
 done:rg64_destroy(r);return rc;

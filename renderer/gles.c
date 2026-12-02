@@ -392,8 +392,11 @@ static int init_gl(rg64 *r, char *out, size_t n) {
     glGenFramebuffers(1,&r->copy_draw_fbo);
     if(!(r->white && r->black && r->target_fbo && r->copy_read_fbo &&
            r->copy_draw_fbo && renderer_error(r)==GL_NO_ERROR))return 0;
-    if(!rg64_gpu_timer_init(&r->gpu_timer)||renderer_error(r)!=GL_NO_ERROR){
-        err(out,n,"GPU timer initialization failed (disable RG64_GPU_TIMERS)");return 0;
+    if(r->gpu_timer.requested){
+        int ok=rg64_gpu_timer_init(&r->gpu_timer);
+        if(renderer_error(r)!=GL_NO_ERROR||!ok){
+            err(out,n,"GPU timer initialization failed (disable RG64_GPU_TIMERS)");return 0;
+        }
     }
     return 1;
 }
@@ -919,7 +922,7 @@ static int copy_color_rect(rg64 *r,uint32_t dst,uint32_t src,const CopyRect *reg
            glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
     glDisable(GL_SCISSOR_TEST);
     if(ok){
-        int timed=rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_COLOR_COPY);
+        int timed=r->gpu_timer.enabled&&rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_COLOR_COPY);
         if(region)glBlitFramebuffer(region->x0,region->y0,region->x1,region->y1,
             region->x0,region->y0,region->x1,region->y1,GL_COLOR_BUFFER_BIT,GL_NEAREST);
         else glBlitFramebuffer(0,0,s->width,s->height,0,0,d->width,d->height,GL_COLOR_BUFFER_BIT,GL_NEAREST);
@@ -948,7 +951,7 @@ static int copy_aux_rect(rg64 *r,GLuint dst,GLuint src,CopyRect d,CopyRect s){
            glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
     glDisable(GL_SCISSOR_TEST);
     if(ok){
-        int timed=rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_AUX_COPY);
+        int timed=r->gpu_timer.enabled&&rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_AUX_COPY);
         glBlitFramebuffer(s.x0,s.y0,s.x1,s.y1,d.x0,d.y0,d.x1,d.y1,GL_COLOR_BUFFER_BIT,GL_NEAREST);
         if(timed)rg64_gpu_timer_end(&r->gpu_timer);
     }
@@ -999,7 +1002,7 @@ static int copy_depth_rect(rg64 *r,uint32_t dst,uint32_t src,const CopyRect *reg
     glDisable(GL_SCISSOR_TEST);
     if(ok){
         uint64_t started=r->shader_metrics?profile_clock():0;
-        int timed=rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_DEPTH_COPY);
+        int timed=r->gpu_timer.enabled&&rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_DEPTH_COPY);
         glBlitFramebuffer(b.x0,b.y0,b.x1,b.y1,b.x0,b.y0,b.x1,b.y1,GL_DEPTH_BUFFER_BIT,GL_NEAREST);
         if(timed)rg64_gpu_timer_end(&r->gpu_timer);
         if(r->shader_metrics){r->depth_blits++;r->depth_blit_ns+=profile_elapsed(started);}
@@ -1019,7 +1022,7 @@ static int copy_depth_rect(rg64 *r,uint32_t dst,uint32_t src,const CopyRect *reg
                glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
             if(ok){
                 uint64_t started=r->shader_metrics?profile_clock():0;
-                int timed=rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_AUX_COPY);
+                int timed=r->gpu_timer.enabled&&rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_AUX_COPY);
                 glBlitFramebuffer(b.x0,b.y0,b.x1,b.y1,b.x0,b.y0,b.x1,b.y1,GL_COLOR_BUFFER_BIT,GL_NEAREST);
                 if(timed)rg64_gpu_timer_end(&r->gpu_timer);
                 if(r->shader_metrics){r->receiver_dz_blits++;r->receiver_dz_blit_ns+=profile_elapsed(started);}
@@ -1158,7 +1161,9 @@ int rg64_draw_background(rg64 *r,uint32_t source,const rg64_background *b){
     uniform1(r,r->bg_height,r->height);
     GLuint cv=active_coverage(r);
     if(!attach_aux(r,0,cv))return 0;
+    int timed=r->gpu_timer.enabled&&rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_DRAW);
     glBindVertexArray(r->present_vao);glDrawArrays(GL_TRIANGLES,0,3);glBindVertexArray(r->vao);
+    if(timed)rg64_gpu_timer_end(&r->gpu_timer);
     if(cv)detach_aux(0,cv);
     if(!gl_ok(r,"draw background")){r->failed=1;return 0;}
     r->stats.draw_calls++;r->stats.triangles++;return 1;
@@ -1215,7 +1220,9 @@ int rg64_read_depth18_many(rg64 *r,uint32_t depth,const int xy[][2],unsigned cou
     const rg64_state state={0};apply_draw_state(r,&state);
     use_program(r,r->depth_probe_program);sample_texture(r,0,depth);
     glUniform2iv(r->depth_probe_coord,(GLsizei)count,&coords[0][0]);
+    int timed=r->gpu_timer.enabled&&rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_PROBE);
     glBindVertexArray(r->present_vao);glDrawArrays(GL_TRIANGLES,0,3);glBindVertexArray(r->vao);
+    if(timed)rg64_gpu_timer_end(&r->gpu_timer);
     uint8_t rgba[RG64_DEPTH_BATCH_MAX][4];
     uint64_t started=r->shader_metrics?profile_clock():0;
     glReadPixels(0,0,(GLsizei)count,1,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
@@ -1283,7 +1290,9 @@ int rg64_read_depth18_region(rg64 *r,uint32_t depth,int x,int y,int w,int h,uint
         const rg64_state state={0};apply_draw_state(r,&state);
         use_program(r,r->depth_export_program);sample_texture(r,0,depth);
         glUniform2i(r->depth_export_origin,x,d->height-y-h);
-        glBindVertexArray(r->present_vao);glDrawArrays(GL_TRIANGLES,0,3);glBindVertexArray(r->vao);
+        int timed=r->gpu_timer.enabled&&rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_PROBE);
+    glBindVertexArray(r->present_vao);glDrawArrays(GL_TRIANGLES,0,3);glBindVertexArray(r->vao);
+    if(timed)rg64_gpu_timer_end(&r->gpu_timer);
         uint64_t started=r->shader_metrics?profile_clock():0;
         glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,values);
         if(r->shader_metrics){r->depth_readbacks++;r->depth_samples+=(uint64_t)w*h;r->depth_readback_ns+=profile_elapsed(started);}
@@ -1329,7 +1338,7 @@ static int present_texture(rg64 *r,uint32_t src,int x,int y,int w,int h,int line
     /* Dedicated shader uses gl_VertexID and an empty VAO.
        No vertex upload or mutation of game texture sampling parameters. */
     glBindVertexArray(r->present_vao);
-    int timed=rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_PRESENT);
+    int timed=r->gpu_timer.enabled&&rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_PRESENT);
     glDrawArrays(GL_TRIANGLES,0,3);
     if(timed)rg64_gpu_timer_end(&r->gpu_timer);
     glBindVertexArray(r->vao);
@@ -1366,7 +1375,7 @@ int rg64_present_color(rg64 *r,uint32_t src,int x,int y,int w,int h,int linear){
             glClearColor(0.f,0.f,0.f,1.f);glClear(GL_COLOR_BUFFER_BIT);
         }
         int bottom=r->surface_height-y-h;
-        int timed=rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_PRESENT);
+        int timed=r->gpu_timer.enabled&&rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_PRESENT);
         glBlitFramebuffer(0,0,s->width,s->height,x,bottom,x+w,bottom+h,
                           GL_COLOR_BUFFER_BIT,linear?GL_LINEAR:GL_NEAREST);
         if(timed)rg64_gpu_timer_end(&r->gpu_timer);
@@ -1559,7 +1568,7 @@ static int draw_one(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
             r->failed=1;return 0;
         }
     }
-    int timed=rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_DRAW);
+    int timed=r->gpu_timer.enabled&&rg64_gpu_timer_begin(&r->gpu_timer,RG64_TIMER_DRAW);
     glDrawArrays(GL_TRIANGLES,(GLint)(r->stream_used/sizeof *v),(GLsizei)count);
     if(timed)rg64_gpu_timer_end(&r->gpu_timer);
     if(direct){
