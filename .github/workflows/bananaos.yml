@@ -18,6 +18,11 @@ jobs:
           repository: cacuracaptors/oot-miyoomini
           ref: 2a7f3799fc56d76db6587f0770b2585de25bf8a5
           path: donor/oot-miyoo
+      - uses: actions/checkout@v4
+        with:
+          repository: mr-finster/miyoo64
+          ref: 68202e05001b6acb6ba7a9ca5b88d3e769955161
+          path: donor/miyoo64
       - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build qemu-user squashfs-tools curl xz-utils file binutils gcc-arm-linux-gnueabihf
       - uses: actions/cache@v4
         with:
@@ -29,7 +34,7 @@ jobs:
         run: bash tools/banana-sdk.sh "$PWD/.banana-downloads" "$PWD/banana-sdk"
       - name: Cross compile for Cortex-A55
         run: |
-          cmake -S . -B build-banana -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$PWD/banana-sdk/toolchain.cmake" -DRG64_OOT_SOURCE="$PWD/donor/oot-miyoo" -DRG64_BUILD_SDL2=ON
+          cmake -S . -B build-banana -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$PWD/banana-sdk/toolchain.cmake" -DRG64_OOT_SOURCE="$PWD/donor/oot-miyoo" -DRG64_BUILD_SDL2=ON -DRG64_MIYOO_SOURCE="$PWD/donor/miyoo64"
           cmake --build build-banana
       - name: Audit target ELF and execute CPU fixture
         run: |
@@ -37,6 +42,8 @@ jobs:
           mkdir -p package
           cp build-banana/rgds64-{smoke,combiner,tiles,targets,oot-replay,oot-window,oot-bridge,oot-bridge-test,oot-zc,oot-zc-test,oot-s2dex-test,miyoo64-test,zc-diagnostics-test,fi-wire-test,panfrost-profile-test,oot-zc-fi-test,fi-snapshot-test,native-menu-test,native-clock-test,native-memory-test,native-layout-test,native-pcm-test,oot-native-test,oot-depth-init-test,oot-opaque-blend-test,native-owner-test,oot-local-test,oot-local-dso-test,oot-local-compat-test} package/
           cp build-banana/rgds64-texture-order build-banana/rgds64-sm64-handheld-smoke build-banana/rgds64-fast3d-probe build-banana/rgds64-fast3d-test build-banana/rgds64-fast3d-gpu-test build-banana/rgds64-adapters-test build-banana/rgds64-rdp-semantics build-banana/rgds64-shader-reuse package/
+          cp build-banana/rgds64-sm64-donor-test build-banana/rgds64-mk64-donor-test build-banana/librgds64-sm64-donor.a build-banana/librgds64-mk64-donor.a package/
+          cp include/rg64_hh_donor.h package/
           cp build-banana/librgds64.a build-banana/librgds64-miyoo64.a build-banana/librgds64-fast3d.a build-banana/librgds64-fast3d-queue.a package/
           cp include/rg64_frame.h include/rg64_fast3d.h include/rgds64_miyoo64.h include/rgds64_miyoo64_frame.h package/
           cp -L build-banana/librgds64-oot-local.so.1 package/

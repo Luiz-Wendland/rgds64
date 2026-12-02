@@ -160,6 +160,25 @@ set_tests_properties(miyoo64-handheld-frame fast3d-pc-gpu shared-adapter-panels 
     ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
 
 
+# Real handheld callback builds use the same adapter source with the
+# actual pinned headers and shader decoder of each title. No ROM required.
+set(RG64_MIYOO_SOURCE "" CACHE PATH "Pinned Miyoo64 checkout for adapter callback tests")
+if(RG64_MIYOO_SOURCE)
+    function(rg64_handheld_donor game gfx)
+        add_library(rgds64-${game}-donor STATIC adapters/miyoo64/donor.c "${gfx}/gfx_cc.c")
+        target_include_directories(rgds64-${game}-donor PUBLIC "${gfx}")
+        target_compile_definitions(rgds64-${game}-donor PUBLIC TARGET_HANDHELD)
+        target_link_libraries(rgds64-${game}-donor PUBLIC rgds64-miyoo64)
+        target_compile_options(rgds64-${game}-donor PRIVATE -Wall -Wextra -Wpedantic)
+        add_executable(rgds64-${game}-donor-test tests/miyoo-donor-api.c)
+        target_link_libraries(rgds64-${game}-donor-test PRIVATE rgds64-${game}-donor m)
+        add_test(NAME ${game}-donor-callbacks COMMAND rgds64-${game}-donor-test)
+        set_tests_properties(${game}-donor-callbacks PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
+    endfunction()
+    rg64_handheld_donor(sm64 "${RG64_MIYOO_SOURCE}/super-mario-64/port/src/hh/gfx")
+    rg64_handheld_donor(mk64 "${RG64_MIYOO_SOURCE}/mario-kart-64/base-psp/src/port/gfx")
+endif()
+
 # Optional real Miyoo interpreter: use a local donor checkout. CI uses the
 # public upstream, never the user's private runtime or game files.
 set(RG64_OOT_SOURCE "" CACHE PATH "Path to a compatible OOT Miyoo checkout")

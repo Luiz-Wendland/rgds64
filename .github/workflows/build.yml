@@ -20,8 +20,13 @@ jobs:
           repository: cacuracaptors/oot-miyoomini
           ref: 2a7f3799fc56d76db6587f0770b2585de25bf8a5
           path: donor/oot-miyoo
+      - uses: actions/checkout@v4
+        with:
+          repository: mr-finster/miyoo64
+          ref: 68202e05001b6acb6ba7a9ca5b88d3e769955161
+          path: donor/miyoo64
       - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build pkg-config libegl1-mesa-dev libgles2-mesa-dev libgl1-mesa-dri libsdl2-dev xvfb xauth
-      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRG64_OOT_SOURCE=${{ github.workspace }}/donor/oot-miyoo -DRG64_BUILD_SDL2=ON -DRG64_TEST_SDL2_WINDOW=ON
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRG64_OOT_SOURCE=${{ github.workspace }}/donor/oot-miyoo -DRG64_BUILD_SDL2=ON -DRG64_TEST_SDL2_WINDOW=ON -DRG64_MIYOO_SOURCE=${{ github.workspace }}/donor/miyoo64
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure
       - name: Compare full shader fixture against pinned Next baseline
@@ -51,11 +56,6 @@ jobs:
       - run: python3 tests/native-sdk.py
       - run: python3 tools/native-library-package.py --help
       - run: sh tools/test-banana-menu.sh
-      - uses: actions/checkout@v4
-        with:
-          repository: mr-finster/miyoo64
-          ref: 68202e05001b6acb6ba7a9ca5b88d3e769955161
-          path: donor/miyoo64
       - name: Verify pinned handheld and PC adapter contracts
         run: |
           python3 tools/check-adapter-contract.py donor/miyoo64
@@ -69,6 +69,8 @@ jobs:
           mkdir -p package
           cp build/rgds64-smoke build/rgds64-combiner build/rgds64-tiles build/rgds64-targets build/rgds64-oot-replay build/rgds64-oot-window build/rgds64-oot-bridge build/rgds64-oot-bridge-test build/rgds64-oot-zc build/rgds64-oot-zc-test build/rgds64-oot-s2dex-test build/rgds64-miyoo64-test build/rgds64-zc-diagnostics-test build/rgds64-fi-wire-test build/rgds64-panfrost-profile-test build/rgds64-oot-zc-fi-test build/rgds64-fi-snapshot-test build/rgds64-native-menu-test build/rgds64-native-clock-test build/rgds64-native-memory-test build/rgds64-native-layout-test build/rgds64-native-pcm-test build/rgds64-oot-native-test build/rgds64-oot-depth-init-test build/rgds64-oot-opaque-blend-test build/rgds64-native-owner-test build/rgds64-oot-local-test build/rgds64-oot-local-dso-test build/rgds64-oot-local-compat-test package/
           cp build/rgds64-texture-order build/rgds64-sm64-handheld-smoke build/rgds64-fast3d-probe build/rgds64-fast3d-test build/rgds64-fast3d-gpu-test build/rgds64-adapters-test build/rgds64-rdp-semantics build/rgds64-shader-reuse package/
+          cp build/rgds64-sm64-donor-test build/rgds64-mk64-donor-test build/librgds64-sm64-donor.a build/librgds64-mk64-donor.a package/
+          cp include/rg64_hh_donor.h package/
           cp build/librgds64.a build/librgds64-miyoo64.a build/librgds64-fast3d.a build/librgds64-fast3d-queue.a package/
           cp include/rg64_frame.h include/rg64_fast3d.h include/rgds64_miyoo64.h include/rgds64_miyoo64_frame.h package/
           cp -L build/librgds64-oot-local.so.1 package/
