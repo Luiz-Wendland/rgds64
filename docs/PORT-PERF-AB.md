@@ -184,3 +184,26 @@ is diagnostic (some materials use frame-dependent noise). Never publish
 framebuffer data or ROM-derived captures. The raw log contains hashes only.
 Full efficiency logs emit benchmark_segment_ready after a continuous
 65-second normal-speed epoch (operator still verifies route/temperature).
+
+### Paired reports and decisions
+
+All three comparison tools accept --output-dir NEW_DIRECTORY and write
+comparison.json and comparison.md. Example legacy A/B (same route, HUD off,
+RGDS_PERF=0 for both builds, external sampler on both):
+
+```sh
+python3 tools/banana-external-report.py --compare --route courtyard --output-dir compare-old A1.external.log B1.external.log A2.external.log B2.external.log A3.external.log B3.external.log
+python3 tools/banana-throughput-report.py --output-dir compare-renderer A1.log B1.log A2.log B2.log A3.log B3.log
+```
+
+The throughput comparator requires identical reference pixels and triangle
+count, duration and thermal/clock-policy gates; --vary vertex_stream or
+keep_depth permits exactly that experimental condition to differ. The old
+034f98a and b186027 binaries can be compared using the external sampler
+without recompiling them, but they cannot retroactively provide frozen
+throughput or schema-2 engine counters. Keep O2/donor upload/normal clear
+as the default and do not promote alternatives merely because CI passes.
+Use at least three alternating matched pairs, inspect actual pixels/audio,
+and remove an optimization only after measuring its marginal effect and
+checking correctness. A difference inside measured run-to-run variation
+is inconclusive, not a proof of no benefit.

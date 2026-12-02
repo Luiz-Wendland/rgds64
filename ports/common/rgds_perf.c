@@ -59,13 +59,24 @@ static RgdsGpuSample sample_gpu(void)
 }
 static void gpu_metric(char out[320],uint64_t now,RgdsPerfSnapshot *sample)
 {
-    snprintf(out,320,"gpu=N/D gpu_status=backoff");
-    sample->gpu_status="backoff";
+    sample->gpu_status=rgds_gpu_status(gpu_previous.status);
+    snprintf(out,320,"gpu=N/D gpu_status=%s gpu_sampling=backoff",sample->gpu_status);
     if(!trace&&gpu_previous.status!=RGDS_GPU_OK&&now<gpu_retry_after)return;
     RgdsGpuSample next=sample_gpu();
     RgdsGpuDelta d=rgds_gpu_delta(&gpu_previous,&next,frequency);
     if(next.status!=RGDS_GPU_OK&&!trace)gpu_retry_after=now+5*frequency;
     sample->gpu_status=rgds_gpu_status(d.status);
+    static int previous_status=-1;
+    if(trace&&(int)d.status!=previous_status){
+        fprintf(stderr,"[rgds-perf] gpu_diagnostic status=%s clients=%u fds=%u missing=%u profiling=%d\n",
+            sample->gpu_status,next.count,next.fds,next.missing,profile.active?state(profile.path):-1);
+        for(unsigned i=0;i<next.count;i++){
+            const RgdsGpuClient *client=&next.client[i];
+            fprintf(stderr,"[rgds-perf] gpu_client id=%" PRIu64 " fragment_ns=%" PRIu64 " vertex_tiler_ns=%" PRIu64 "\n",
+                client->id,client->frag,client->tiler);
+        }
+    }
+    previous_status=d.status;
     char value[96]="gpu=N/D";
     if(d.status==RGDS_GPU_OK){
         sample->gpu_valid=true;sample->fragment_pct=d.frag_pct;sample->tiler_pct=d.tiler_pct;

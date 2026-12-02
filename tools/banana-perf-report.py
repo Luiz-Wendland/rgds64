@@ -6,6 +6,8 @@ import math
 import re
 import statistics
 from pathlib import Path
+import runpy
+write_report = runpy.run_path(str(Path(__file__).with_name('banana-comparison-output.py')))['write_report']
 
 SESSION = ("firmware", "board", "thermal_zone", "trace", "gpu_profile", "internal",
            "vertex_stream", "keep_depth", "readback_requested")
@@ -150,6 +152,7 @@ def main():
     p.add_argument("--seconds",type=int,default=60)
     p.add_argument("--warmup",type=int,default=5)
     p.add_argument("--vary",choices=("vertex_stream","keep_depth","skip_clear"))
+    p.add_argument("--output-dir",type=Path,help="new directory for comparison.json and comparison.md")
     p.add_argument("logs",nargs="+",type=Path,help="baseline candidate pairs A1 B1 A2 B2 ...")
     a=p.parse_args()
     if a.level<1 or a.area<1 or a.seconds<5 or a.warmup<0 or len(a.logs)%2:
@@ -162,10 +165,11 @@ def main():
                     raise ValueError("repeated pairs have different executable or conditions")
         common=set.intersection(*(set(pair["relative_change_pct"]) for pair in pairs))
         medians={k:statistics.median(pair["relative_change_pct"][k] for pair in pairs) for k in sorted(common)}
-        print(json.dumps(dict(route=a.route,scene=[a.level,a.area],pairs=pairs,median_relative_change_pct=medians,
+        write_report(dict(route=a.route,scene=[a.level,a.area],pairs=pairs,median_relative_change_pct=medians,
+            method="normal-speed efficiency",
             limits="GBM startup only, not physical flips. Window p95 median, not global p95. "
                    "Clocks and temperature are point samples. Same route, power, brightness and panel output "
-                   "are operator-verified. Use at least three alternating pairs."),indent=2,allow_nan=False))
+                   "are operator-verified. Use at least three alternating pairs."),a.output_dir)
     except (ValueError,KeyError,OSError) as exc:
         p.exit(2,f"BananaOS capture: {exc}\n")
 if __name__=="__main__":

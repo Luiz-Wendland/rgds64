@@ -1,5 +1,6 @@
 /* Included after gfx_run in the real Fast3D translation unit. All data
  * referenced by commands stays alive because no game iteration runs here. */
+#include <inttypes.h>
 #include <SDL2/SDL.h>
 #include <GLES3/gl3.h>
 #include "rgds_gles_pixel_transfer.h"
@@ -13,6 +14,8 @@ typedef struct {
     Gfx *commands;
     uint64_t hz,next_temp;
     long start_temp,peak_temp;
+    char gpu[384];
+    RgdsBananaMetrics initial;
 } Sm64Throughput;
 static uint64_t sm64_tp_now(void *ctx){(void)ctx;return SDL_GetPerformanceCounter();}
 static bool sm64_tp_pose(void *opaque){
@@ -34,7 +37,11 @@ static const char *sm64_tp_stop(void *opaque){
     if(rgds_sm64_lifecycle_resumed())return "suspended";
     uint64_t now=sm64_tp_now(b);
     if(now>=b->next_temp){
-        long t=rgds_metric_number("/sys/class/thermal/thermal_zone0/temp");
+        const RgdsBananaMetrics current=rgds_banana_sample(b->gpu);
+        if(current.cpu_min_khz!=b->initial.cpu_min_khz||current.cpu_max_khz!=b->initial.cpu_max_khz||
+           strcmp(current.cpu_governor,b->initial.cpu_governor)||strcmp(current.gpu_governor,b->initial.gpu_governor))
+            return "clock_policy_changed";
+        long t=current.temp_mc;
         if(t<0)return "temperature_unavailable";
         if(t>b->peak_temp)b->peak_temp=t;
         if(t>=75000)return "thermal_stop";
@@ -72,7 +79,9 @@ void rgds_sm64_throughput_maybe(Gfx *commands,int level,int area){
     /* At end of produce_one_frame, not inside game logic or save code.
      * Exit when the measurement ends; never resume a modified GL state. */
     Sm64Throughput b={.commands=commands,.hz=SDL_GetPerformanceFrequency()};
-    b.start_temp=rgds_metric_number("/sys/class/thermal/thermal_zone0/temp");
+    rgds_banana_gpu_path(b.gpu,sizeof b.gpu);
+    b.initial=rgds_banana_sample(b.gpu);
+    b.start_temp=b.initial.temp_mc;
     b.peak_temp=b.start_temp;
     RgdsThroughputResult result={"invalid",0,0};
     uint64_t before_hash=0,after_hash=0;
@@ -111,8 +120,11 @@ void rgds_sm64_throughput_maybe(Gfx *commands,int level,int area){
     fprintf(stderr,"[rgds-throughput] result status=%s level=%d area=%d seconds=%.6f "
         "poses=%" PRIu64 " poses_per_second=%.3f batch=8 warmup_poses=32 "
         "reference_batches=%" PRIu64 " reference_triangles=%" PRIu64 " reference_vertex_bytes=%" PRIu64
-        " reference_hash=%016" PRIx64 " final_hash=%016" PRIx64 " start_temp_mc=%ld peak_temp_mc=%ld\n",
+        " reference_hash=%016" PRIx64 " final_hash=%016" PRIx64 " start_temp_mc=%ld peak_temp_mc=%ld "
+        "cpu_governor=%s gpu_governor=%s cpu_min_khz=%ld cpu_max_khz=%ld cpu_khz=%ld gpu_hz=%ld\n",
         result.status,level,area,seconds,result.poses,seconds>0?result.poses/seconds:0,
-        reference.batches,reference.triangles,reference.vertex_bytes,before_hash,after_hash,b.start_temp,b.peak_temp);
+        reference.batches,reference.triangles,reference.vertex_bytes,before_hash,after_hash,b.start_temp,b.peak_temp,
+        b.initial.cpu_governor,b.initial.gpu_governor,b.initial.cpu_min_khz,b.initial.cpu_max_khz,
+        b.initial.cpu_khz,b.initial.gpu_hz);
     exit(strcmp(result.status,"complete")?1:0);
 }
