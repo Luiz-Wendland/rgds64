@@ -97,12 +97,13 @@ def execute(game, work, sdk, jobs, report_path):
         with ThreadPoolExecutor(max_workers=jobs) as workers:
             units = list(workers.map(compile_one, sources))
         link = probe["link"]
-        platform = next((x for x in units if x["source"] == link["unit"]), None)
-        if platform is None or platform["status"] != "compiled":
-            raise ValueError("platform translation unit did not compile")
+        link_units = [link["unit"], *link.get("additional_units", [])]
+        compiled = {u["source"] for u in units if u["status"] == "compiled"}
+        if any(unit not in compiled for unit in link_units):
+            raise ValueError("a platform translation unit did not compile")
         binary = tmp / "platform-link-probe"
         BASE["run"](cc, *flags, "-I" + str(inside(cwd, link["include"])),
-                    inside(recipe, link["probe"]), objects[link["unit"]],
+                    inside(recipe, link["probe"]), *(objects[unit] for unit in link_units),
                     *shlex.split(sdk_vars["BANANA_LINK_PATHS"]),
                     sdk_vars["BANANA_SDL"], sdk_vars["BANANA_GLES"], "-o", binary, cwd=cwd)
         elf = BASE["output"]("readelf", "-h", binary)
