@@ -112,6 +112,8 @@ if(RG64_OOT_SOURCE)
         target_link_libraries(rgds64-oot-zc-test PRIVATE rgds64-oot-zc-client)
         add_test(NAME oot-zc-shared COMMAND rgds64-oot-zc-test $<TARGET_FILE:rgds64-oot-zc>)
         set_tests_properties(oot-zc-shared PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1" TIMEOUT 60)
+        add_test(NAME oot-zc-shared-statics COMMAND rgds64-oot-zc-test $<TARGET_FILE:rgds64-oot-zc> --shared-statics)
+        set_tests_properties(oot-zc-shared-statics PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1" TIMEOUT 60)
         add_executable(rgds64-oot-window adapters/oot/window.c adapters/oot/sequence.c
             adapters/oot/replay_support.c)
         target_link_libraries(rgds64-oot-window PRIVATE rgds64-oot-adapter)

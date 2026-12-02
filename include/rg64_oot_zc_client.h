@@ -4,6 +4,12 @@
 /* Map actual guest RAM at BASE before the game initializes it. The returned
  * fd is CLOEXEC; parent owns the fd and mapping. Never overwrite a mapping. */
 int rg64_zc_map_ram(uint32_t bytes);
+/* Opt-in: remap an explicitly page-isolated, writable, non-executable
+ * guest static region to the SAME memfd at its guest offset. Only before
+ * game threads or worker can access the region. Caller must establish
+ * isolation with its linker script; never pass arbitrary process memory.
+ * Returns 1 on success; failure is fatal to this experimental session. */
+int rg64_zc_share_static(int fd,uint32_t address,uint32_t bytes);
 typedef struct rg64_zc rg64_zc;
 /* The rest of the 16 MiB range can contain the ARM32 ELF's static assets:
  * mirror its readable mappings once and update changed writable pages only.

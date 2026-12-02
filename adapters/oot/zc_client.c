@@ -13,6 +13,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -21,13 +22,13 @@
 #endif
 extern char **environ;
 enum { MAX_MAPS=128 };
-typedef struct {uint32_t lo,hi;int writable;} Range;
+typedef struct {uint32_t lo,hi;int writable,shared;} Range;
 struct rg64_zc {
     int sock;pid_t child;pthread_mutex_t lock;
     uint8_t *mirror,*baseline;
     rg64_zc_control *control;
     uint32_t shared,end,sequence;
-    uint64_t static_copied,static_scanned;
+    uint64_t static_copied,static_scanned,static_shared;
     int profile;
     rg64_timing refresh_time,task_time,request_time;
     Range maps[MAX_MAPS];unsigned count;
@@ -50,6 +51,36 @@ int rg64_zc_map_ram(uint32_t bytes){
     }
     return fd;
 }
+int rg64_zc_share_static(int fd,uint32_t addr,uint32_t bytes){
+    struct stat st;
+    if(fd<0||sysconf(_SC_PAGESIZE)!=4096||addr<RG64_ZC_BASE+(4u<<20)||
+       addr>=RG64_ZC_BASE+RG64_ZC_SPAN||!bytes||bytes>RG64_ZC_BASE+RG64_ZC_SPAN-addr||
+       (addr&4095u)||(bytes&4095u)||fstat(fd,&st)||st.st_size!=RG64_ZC_FILE_BYTES)return 0;
+    /* Verify that every page of the explicitly isolated section is
+       presently readable/writable/private, with no execute permission. */
+    FILE *f=fopen("/proc/self/maps","r");
+    if(!f)return 0;
+    char line[1024],perms[5];unsigned long long lo,hi;
+    uint32_t cursor=addr,end=addr+bytes;
+    while(cursor<end&&fgets(line,sizeof line,f)){
+        if(sscanf(line,"%llx-%llx %4s",&lo,&hi,perms)!=3||hi<=cursor)continue;
+        if(lo>cursor||strcmp(perms,"rw-p"))break;
+        cursor=hi>end?end:(uint32_t)hi;
+    }
+    fclose(f);
+    if(cursor!=end)return 0;
+    off_t offset=(off_t)(addr-RG64_ZC_BASE);
+    void *copy=mmap(NULL,bytes,PROT_READ|PROT_WRITE,MAP_SHARED,fd,offset);
+    if(copy==MAP_FAILED)return 0;
+    memcpy(copy,(const void*)(uintptr_t)addr,bytes);
+    /* The source pages have been checked above. This is intentionally
+       MAP_FIXED: the game ABI must retain every native guest address.
+       Do not retry or continue if replacement fails. */
+    void *mapped=mmap((void*)(uintptr_t)addr,bytes,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_FIXED,fd,offset);
+    int ok=mapped==(void*)(uintptr_t)addr;
+    munmap(copy,bytes);
+    return ok;
+}
 static int fail(rg64_zc *z,const char *why){
     if(z&&!__atomic_exchange_n(&z->failed,1,__ATOMIC_ACQ_REL))fprintf(stderr,"RGDS64 zero-copy: %s\n",why);
     return 0;
@@ -60,19 +91,29 @@ int rg64_zc_failed(rg64_zc *z){
 }
 /* Discover stable mappings above actual guest RAM, excluding the bridge's
  * high-address alias. Copy only readable mappings, never unmapped holes. */
-static int collect_maps(rg64_zc *z){
+static int collect_maps(rg64_zc *z,int fd){
+    struct stat st;if(fstat(fd,&st)<0)return 0;
     FILE *f=fopen("/proc/self/maps","r");if(!f)return 0;
-    char line[1024],perms[5];unsigned long long lo,hi;
+    char line[1024],perms[5];unsigned long long lo,hi,off,ino;
+    unsigned maj,min;
     uint32_t start=RG64_ZC_BASE+z->shared,cursor=start;
     while(fgets(line,sizeof line,f)){
-        if(sscanf(line,"%llx-%llx %4s",&lo,&hi,perms)!=3||perms[0]!='r'||hi<=start||lo>=z->end)continue;
+        if(sscanf(line,"%llx-%llx %4s %llx %x:%x %llu",&lo,&hi,perms,&off,&maj,&min,&ino)!=7||
+           perms[0]!='r'||hi<=start||lo>=z->end)continue;
         uint32_t a=lo<start?start:(uint32_t)lo,b=hi>z->end?z->end:(uint32_t)hi;
         if(a>=b||a<cursor||z->count==MAX_MAPS){fclose(f);return 0;}
-        z->maps[z->count++]=(Range){a,b,perms[1]=='w'};
-        const uint8_t *src=(const uint8_t*)(uintptr_t)a;
-        memcpy(z->mirror+(a-RG64_ZC_BASE),src,b-a);
-        if(perms[1]=='w')memcpy(z->baseline+(a-start),src,b-a);
-        z->static_copied+=b-a;cursor=b;
+        int shared=perms[3]=='s'&&ino==(unsigned long long)st.st_ino&&
+            maj==major(st.st_dev)&&min==minor(st.st_dev)&&
+            off+(a-lo)==(uint64_t)(a-RG64_ZC_BASE);
+        z->maps[z->count++]=(Range){a,b,perms[1]=='w',shared};
+        if(shared)z->static_shared+=b-a;
+        else{
+            const uint8_t *src=(const uint8_t*)(uintptr_t)a;
+            memcpy(z->mirror+(a-RG64_ZC_BASE),src,b-a);
+            if(perms[1]=='w')memcpy(z->baseline+(a-start),src,b-a);
+            z->static_copied+=b-a;
+        }
+        cursor=b;
     }
     int ok=!ferror(f);fclose(f);return ok;
 }
@@ -93,7 +134,7 @@ static void refresh_static(rg64_zc *z){
     /* Compare against the last CPU image, not the mirror: the GPU worker
        may have synchronized a static render target into that mirror. */
     for(unsigned i=0;i<z->count;i++){
-        Range r=z->maps[i];if(!r.writable)continue;
+        Range r=z->maps[i];if(!r.writable||r.shared)continue;
         for(uint32_t p=r.lo;p<r.hi;){
             uint32_t n=r.hi-p;if(n>4096)n=4096;
             const uint8_t *src=(const uint8_t*)(uintptr_t)p;uint8_t *old=z->baseline+(p-start);
@@ -174,7 +215,7 @@ rg64_zc *rg64_zc_open(const char *worker,int fd,uint32_t shared,uint32_t end,int
     z->control->shared_bytes=shared;z->control->end=end;
     size_t static_len=end-(RG64_ZC_BASE+shared);
     z->baseline=calloc(static_len?static_len:1,1);
-    if(!z->baseline||!collect_maps(z)||socketpair(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0,sv)<0)goto bad;
+    if(!z->baseline||!collect_maps(z,fd)||socketpair(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0,sv)<0)goto bad;
     if(fd==RG64_ZC_SOCK_FD||fd==RG64_ZC_MEM_FD||sv[1]==RG64_ZC_SOCK_FD||sv[1]==RG64_ZC_MEM_FD)goto bad;
     posix_spawn_file_actions_t fa;int rc=posix_spawn_file_actions_init(&fa);
     if(rc)goto bad;
@@ -190,8 +231,8 @@ rg64_zc *rg64_zc_open(const char *worker,int fd,uint32_t shared,uint32_t end,int
     close(sv[1]);sv[1]=-1;z->sock=sv[0];sv[0]=-1;
     rg64_zc_reply r;
     if(!receive(z,&r,15000)||r.sequence||r.op!=RG64_ZC_HELLO||r.status||r.count)goto bad;
-    fprintf(stderr,"RGDS64 zero-copy: ready shared=%u static_initial_copy=%llu window=%d\n",
-        shared,(unsigned long long)z->static_copied,window);return z;
+    fprintf(stderr,"RGDS64 zero-copy: ready shared=%u static_shared=%llu static_initial_copy=%llu window=%d\n",
+        shared,(unsigned long long)z->static_shared,(unsigned long long)z->static_copied,window);return z;
 bad:
     if(sv[0]>=0)close(sv[0]);if(sv[1]>=0)close(sv[1]);
     rg64_zc_close(z);return NULL;
@@ -218,10 +259,15 @@ int rg64_zc_sync_color(rg64_zc *z,uint32_t addr,uint32_t bytes){
     for(uint32_t i=0;ok&&i<r.count;i++){
         uint32_t a=r.colors[i],b=a+RG64_ZC_COLOR_BYTES;
         if(a<shared_end)a=shared_end;
-        if(a<b){
-            const uint8_t *src=z->mirror+(a-RG64_ZC_BASE);
-            memcpy((void*)(uintptr_t)a,src,b-a);memcpy(z->baseline+(a-shared_end),src,b-a);
-            z->static_copied+=b-a;
+        for(unsigned j=0;j<z->count&&a<b;j++){
+            Range m=z->maps[j];
+            if(m.hi<=a||m.lo>=b)continue;
+            uint32_t lo=m.lo>a?m.lo:a,hi=m.hi<b?m.hi:b;
+            if(!m.shared){
+                const uint8_t *src=z->mirror+(lo-RG64_ZC_BASE);
+                memcpy((void*)(uintptr_t)lo,src,hi-lo);
+                memcpy(z->baseline+(lo-shared_end),src,hi-lo);z->static_copied+=hi-lo;
+            }
         }
     }
     if(!ok)fail(z,"color sync failed");pthread_mutex_unlock(&z->lock);return ok;
@@ -257,8 +303,8 @@ int rg64_zc_stats(rg64_zc *z,rg64_zc_reply *r,uint64_t *copied){
     pthread_mutex_lock(&z->lock);
     int ok=request(z,RG64_ZC_STATS,0,0,0,0,r);*copied=z->static_copied;
     if(z->profile){
-        fprintf(stderr,"[zc-static] scanned_bytes=%llu copied_bytes=%llu\n",
-            (unsigned long long)z->static_scanned,(unsigned long long)z->static_copied);
+        fprintf(stderr,"[zc-static] shared_static_bytes=%llu scanned_bytes=%llu copied_bytes=%llu\n",
+            (unsigned long long)z->static_shared,(unsigned long long)z->static_scanned,(unsigned long long)z->static_copied);
         rg64_timing_log("client","refresh",&z->refresh_time);
         rg64_timing_log("client","task_roundtrip",&z->task_time);
         rg64_timing_log("client","ipc_all_ops",&z->request_time);

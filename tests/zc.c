@@ -10,8 +10,13 @@
 #endif
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"zero-copy test failed at %d: %s\n",__LINE__,#x);goto done;}}while(0)
 int main(int argc,char **argv){
-    if(argc<2||argc>3||(argc==3&&strcmp(argv[2],"--window")))return 2;
-    int window=argc==3,rc=1,fd=-1;
+    if(argc<2||argc>4)return 2;
+    int window=0,share=0,rc=1,fd=-1;
+    for(int i=2;i<argc;i++){
+        if(!strcmp(argv[i],"--window"))window=1;
+        else if(!strcmp(argv[i],"--shared-statics"))share=1;
+        else return 2;
+    }
     const uint32_t base=RG64_ZC_BASE,shared=4u<<20,color=base+0x10000,depth=base+0x40000;
     const uint32_t static_base=base+shared,end=static_base+8192;
     rg64_zc *z=NULL;void *statics=MAP_FAILED;
@@ -31,9 +36,10 @@ int main(int argc,char **argv){
     memcpy(dl,first,sizeof first);memcpy(static_dl,second,sizeof second);
     memset(fb,0x5a,RG64_ZC_COLOR_BYTES);
     CHECK(mprotect((uint8_t*)statics+4096,4096,PROT_READ)==0);
+    if(share)CHECK(rg64_zc_share_static(fd,static_base,4096));
     z=rg64_zc_open(argv[1],fd,shared,end,window);CHECK(z);
     rg64_zc_reply r;uint64_t copied=0,initial=0;
-    CHECK(rg64_zc_stats(z,&r,&initial)&&initial==8192&&r.readbacks==0);
+    CHECK(rg64_zc_stats(z,&r,&initial)&&initial==(share?4096u:8192u)&&r.readbacks==0);
     CHECK(rg64_zc_task(z,base,&r)&&r.tasks==1&&r.readbacks==0);
     CHECK(rg64_zc_present(z,color));
     CHECK(fb[0]==0x5a&&fb[1]==0x5a);
@@ -63,7 +69,7 @@ int main(int argc,char **argv){
     CHECK(rg64_zc_task(z,static_base,&r)&&r.tasks==3&&r.readbacks==1);
     CHECK(rg64_zc_sync_color(z,color,RG64_ZC_COLOR_BYTES));
     CHECK(fb[0]==0x00&&fb[1]==0x3f&&fb[RG64_ZC_COLOR_BYTES-2]==0xff);
-    CHECK(rg64_zc_stats(z,&r,&copied)&&r.readbacks==2&&copied==initial+4096);
+    CHECK(rg64_zc_stats(z,&r,&copied)&&r.readbacks==2&&copied==initial+(share?0u:4096u));
     const uint32_t clear_depth[]={0xfe000000u,depth,0xff10013fu,depth,
         0xef300000u,0,0xf7000000u,0xfffcfffcu,
         0xf6000000u|(1276u<<12)|956u,0,0xdf000000u,0};
