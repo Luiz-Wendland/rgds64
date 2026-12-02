@@ -14,6 +14,37 @@
 
 extern u16 gRaceState; /* main.c defines this as u16; suppress the historical alternate declaration. */
 extern s16 D_800E5520[]; /* capacity reserved for each decoded stock outline */
+extern u8 common_texture_portrait_mario[];
+extern u16 common_tlut_portrait_mario[];
+extern u8 common_texture_portrait_luigi[];
+extern u16 common_tlut_portrait_luigi[];
+extern u8 common_texture_portrait_yoshi[];
+extern u16 common_tlut_portrait_yoshi[];
+extern u8 common_texture_portrait_toad[];
+extern u16 common_tlut_portrait_toad[];
+extern u8 common_texture_portrait_donkey_kong[];
+extern u16 common_tlut_portrait_donkey_kong[];
+extern u8 common_texture_portrait_wario[];
+extern u16 common_tlut_portrait_wario[];
+extern u8 common_texture_portrait_peach[];
+extern u16 common_tlut_portrait_peach[];
+extern u8 common_texture_portrait_bowser[];
+extern u16 common_tlut_portrait_bowser[];
+extern u8 common_texture_portrait_question_mark[];
+extern u16 common_tlut_portrait_bomb_kart_and_question_mark[];
+extern s32 gLapCountByPlayerId[];
+
+static bool read_portrait(Mk64RaceHud *out,unsigned id)
+{
+    static const u8 *const image[]={common_texture_portrait_mario,common_texture_portrait_luigi,common_texture_portrait_yoshi,common_texture_portrait_toad,common_texture_portrait_donkey_kong,common_texture_portrait_wario,common_texture_portrait_peach,common_texture_portrait_bowser,common_texture_portrait_question_mark};
+    static const u16 *const palette[]={common_tlut_portrait_mario,common_tlut_portrait_luigi,common_tlut_portrait_yoshi,common_tlut_portrait_toad,common_tlut_portrait_donkey_kong,common_tlut_portrait_wario,common_tlut_portrait_peach,common_tlut_portrait_bowser,common_tlut_portrait_bomb_kart_and_question_mark};
+    if (id >= MK64_HUD_PORTRAITS) return false;
+    if (out->portrait_mask & (1u<<id)) return true;
+    /* These are fixed-size stock symbols from yamls/us/common_data.yml.
+     * They are already resident after the private asset loader succeeds. */
+    return mk64_hud_set_portrait(out,id,image[id],1024,(const u8 *)palette[id],512);
+}
+
 
 bool mk64_hud_read_donor(Mk64RaceHud *out)
 {
@@ -79,7 +110,15 @@ bool mk64_hud_read_donor(Mk64RaceHud *out)
             .world_x=p->pos[0], .world_z=p->pos[2], .character=(uint8_t)p->characterId, .seat=(uint8_t)i,
             .rank=rank >= 0 && rank < MK64_HUD_RACERS ? (uint8_t)(rank + 1) : 0,
             .kind=ghost ? MK64_HUD_GHOST : (type & PLAYER_HUMAN) ? MK64_HUD_HUMAN : MK64_HUD_CPU,
+            .hidden=course==COURSE_YOSHI_VALLEY && !in.finished && gLapCountByPlayerId[i]<3,
         };
     }
-    return mk64_hud_capture(out, &in);
+    if (!mk64_hud_capture(out,&in)) return false;
+    if (in.mode == MK64_HUD_GP || in.mode == MK64_HUD_VERSUS)
+        for (unsigned i=0;i<out->racer_count;++i) {
+            const Mk64HudRacer *r=&out->racers[i];
+            if (r->rank && r->rank<=4)
+                (void)read_portrait(out,r->hidden ? MK64_HUD_QUESTION : r->character);
+        }
+    return true;
 }

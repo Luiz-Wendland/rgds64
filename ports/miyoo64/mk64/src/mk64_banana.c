@@ -34,7 +34,7 @@ static RgdsOotMenu menu SAVESTATE_EXCLUDE;
 static Mk64RaceHud racing SAVESTATE_EXCLUDE;
 static bool snapshot_pending SAVESTATE_EXCLUDE, snapshot_valid SAVESTATE_EXCLUDE;
 static const char *hud_dump_path SAVESTATE_EXCLUDE;
-static bool profile_video SAVESTATE_EXCLUDE;
+static bool profile_video SAVESTATE_EXCLUDE, native_hud SAVESTATE_EXCLUDE;
 static struct { uint64_t hud, upload, compose, swap, hz; unsigned count; } samples SAVESTATE_EXCLUDE;
 static uint32_t hud[MK64_HUD_W * MK64_HUD_H] SAVESTATE_EXCLUDE;
 static uint32_t page[RGDS_OOT_W*RGDS_OOT_H] SAVESTATE_EXCLUDE;
@@ -76,6 +76,8 @@ void mk64_banana_init(const char *name, int w, int h)
     hud_dump_path=getenv("MK64_RGDS_HUD_DUMP");
     const char *profile=getenv("MK64_RGDS_PROFILE");
     profile_video=profile && !strcmp(profile,"1");
+    const char *art=getenv("MK64_RGDS_NATIVE_HUD");
+    native_hud=art && !strcmp(art,"1");
     samples.hz=profile_video ? SDL_GetPerformanceFrequency() : 0;
     const char *skip=getenv("MK64_NOPACE");
     nopace=skip && !strcmp(skip,"1");
@@ -293,7 +295,8 @@ void mk64_banana_present(const Uint32 *pixels,int w,int h)
     const uint64_t t0=measure ? SDL_GetPerformanceCounter() : 0;
     const bool show=stacked && layout_hud &&
         (snapshot_pending ? snapshot_valid : mk64_hud_read_donor(&racing)) &&
-        mk64_hud_draw(&racing,hud,MK64_HUD_W,sizeof hud/sizeof hud[0]);
+        ((native_hud && mk64_hud_draw_native(&racing,hud,MK64_HUD_W,sizeof hud/sizeof hud[0])) ||
+         mk64_hud_draw(&racing,hud,MK64_HUD_W,sizeof hud/sizeof hud[0]));
     snapshot_pending=false;
     if (measure) samples.hud+=SDL_GetPerformanceCounter()-t0;
     if (show) dump_hud_diagnostic();

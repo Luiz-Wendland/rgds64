@@ -16,6 +16,7 @@ bool mk64_hud_capture(Mk64RaceHud *out, const Mk64HudInput *in)
     out->active = false;
     out->map_width = out->map_height = 0;
     out->racer_count = 0;
+    out->portrait_mask = 0;
     if (!in || !in->active || in->mode < MK64_HUD_GP || in->mode > MK64_HUD_BATTLE)
         return false;
     out->active = true;
@@ -46,7 +47,7 @@ bool mk64_hud_capture(Mk64RaceHud *out, const Mk64HudInput *in)
         if (src->kind > MK64_HUD_GHOST)
             continue;
         Mk64HudRacer *r = &out->racers[out->racer_count++];
-        *r = (Mk64HudRacer){.character=src->character, .seat=src->seat, .kind=src->kind,
+        *r = (Mk64HudRacer){.character=src->character, .seat=src->seat, .kind=src->kind, .hidden=ranked && src->hidden,
             .rank=ranked && src->kind != MK64_HUD_GHOST && src->rank <= MK64_HUD_RACERS ? src->rank : 0};
         const float x = src->world_x * in->marker_scale;
         const float y = src->world_z * in->marker_scale;
@@ -133,18 +134,21 @@ static uint8_t outline_pixel(const Mk64RaceHud *hud, int x, int y)
     return x & 1 ? pair & 15 : pair >> 4;
 }
 
-static void draw_map(Surface s, const Mk64RaceHud *hud)
+static void draw_map(Surface s, const Mk64RaceHud *hud, bool native)
 {
-    const int x = 111, y = 55, w = 203, h = 176;
-    fill(s, x, y, w, h, 0xffa6bdc7);
-    fill(s, x+1, y+1, w-2, h-2, 0xffdbe9e9);
+    const int x = native ? 164 : 111, y = native ? 45 : 55;
+    const int w = native ? 150 : 203, h = native ? 185 : 176;
+    if (!native) {
+        fill(s, x, y, w, h, 0xffa6bdc7);
+        fill(s, x+1, y+1, w-2, h-2, 0xffdbe9e9);
+    }
     if (!hud->map_width || !hud->map_height ||
         hud->map_width > MK64_HUD_MAP_MAX || hud->map_height > MK64_HUD_MAP_MAX ||
         (hud->map_width & 1)) {
         text(s, x + 10, y + h / 2, 2, "MAP UNAVAILABLE", 0xff47586a);
         return;
     }
-    const int max_w = w - 24, max_h = h - 24;
+    const int max_w = w - (native ? 8 : 24), max_h = h - (native ? 8 : 24);
     int sw = max_w, sh = max_w * hud->map_height / hud->map_width;
     if (sh > max_h) {
         sh = max_h;
@@ -162,6 +166,11 @@ static void draw_map(Surface s, const Mk64RaceHud *hud)
             if (intensity) {
                 /* I4 is the donor silhouette: darkens the inset with a
                  * 16-level ramp. No derived textures distributed. */
+                if (native) {
+                    const unsigned gray = 24 + intensity * 15;
+                    row[dx] = UINT32_C(0xff000000) | gray * UINT32_C(0x010101);
+                    continue;
+                }
                 const unsigned r = 219 - intensity * 10;
                 const unsigned g = 233 - intensity * 9;
                 const unsigned b = 233 - intensity * 7;
@@ -190,7 +199,7 @@ static void draw_map(Surface s, const Mk64RaceHud *hud)
             const int z = human ? 4 : 2;
             fill(s, mx-z-1, my-z-1, 2*z+3, 2*z+3, 0xfff9fcf6);
             fill(s, mx-z, my-z, 2*z+1, 2*z+1,
-                 kind == MK64_HUD_GHOST ? 0xffa7a1b4 : color_for(r->character));
+                 kind == MK64_HUD_GHOST || r->hidden ? 0xffa7a1b4 : color_for(r->character));
         }
     }
 }
@@ -243,17 +252,115 @@ bool mk64_hud_draw(const Mk64RaceHud *hud, uint32_t *pixels, size_t stride, size
         fill(s, 6, y, 99, 20, human ? 0xffaac8d4 : 0xffc4d2d8);
         fill(s, 6, y+1, 99, 17, human ? 0xffd5edf7 : 0xfff3f6f6);
         fill(s, 6, y+1, 3, 17, color_for(selected->character));
-        if (ranked) {
+        if (ranked && !selected->hidden) {
             const char serial[2] = {(char)('0' + rank), 0};
             text(s, 12, y+3, 2, serial, 0xff28384b);
         } else if (human && selected->seat <= 3) {
             const char p[3] = {'P', (char)('1' + selected->seat), 0};
             text(s, 11, y+5, 1, p, 0xff28384b);
         }
-        const char *label = selected->kind == MK64_HUD_GHOST ? "GHOST" :
+        const char *label = selected->hidden ? "UNKNOWN" : selected->kind == MK64_HUD_GHOST ? "GHOST" :
             selected->character < 8 ? driver[selected->character] : "KART";
         text(s, 29, y+3, 2, label, 0xff28384b);
     }
-    draw_map(s, hud);
+    draw_map(s, hud, false);
+    return true;
+}
+
+/* Palette bytes use the same big-endian convention as the donor's CI
+ * importer. Transparent entries remain transparent, not black rectangles. */
+bool mk64_hud_set_portrait(Mk64RaceHud *hud, unsigned id, const uint8_t *indices,
+    size_t index_bytes, const uint8_t *palette, size_t palette_bytes)
+{
+    if (!hud || id >= MK64_HUD_PORTRAITS) return false;
+    hud->portrait_mask &= (uint16_t)~(1u << id);
+    if (!indices || !palette || index_bytes != MK64_HUD_PORTRAIT_PIXELS ||
+        palette_bytes != 512) return false;
+    bool visible = false;
+    for (size_t i = 0; i < MK64_HUD_PORTRAIT_PIXELS; ++i) {
+        const unsigned ix = indices[i] * 2u;
+        const unsigned v = (unsigned)palette[ix] << 8 | palette[ix + 1];
+        const unsigned r = (v >> 11) & 31, g = (v >> 6) & 31, b = (v >> 1) & 31;
+        const unsigned a = (v & 1) ? 255 : 0;
+        hud->portraits[id][i] = (a << 24) | (((r << 3) | (r >> 2)) << 16) |
+            (((g << 3) | (g >> 2)) << 8) | ((b << 3) | (b >> 2));
+        visible |= a != 0;
+    }
+    if (visible) hud->portrait_mask |= (uint16_t)(1u << id);
+    return visible;
+}
+
+static const Mk64HudRacer *by_rank(const Mk64RaceHud *hud, unsigned rank)
+{
+    for (unsigned i=0; i<hud->racer_count && i<MK64_HUD_RACERS; ++i)
+        if (hud->racers[i].rank == rank && hud->racers[i].kind != MK64_HUD_GHOST)
+            return &hud->racers[i];
+    return NULL;
+}
+
+static void portrait(Surface s, const uint32_t *art, int x, int y, int size)
+{
+    /* All callers use bounded fixed rectangles; nearest preserves the ROM
+     * artwork. The source palette has one-bit alpha. */
+    for (int j=0; j<size; ++j)
+        for (int i=0; i<size; ++i) {
+            const uint32_t pixel=art[(j*32/size)*32 + i*32/size];
+            if (pixel >> 24) fill(s,x+i,y+j,1,1,pixel);
+        }
+}
+
+bool mk64_hud_draw_native(const Mk64RaceHud *hud, uint32_t *pixels, size_t stride, size_t capacity)
+{
+    if (!hud || !hud->active || !pixels || stride < MK64_HUD_W ||
+        stride > capacity/MK64_HUD_H || hud->mode < MK64_HUD_GP ||
+        hud->mode >= MK64_HUD_BATTLE || !hud->map_width || !hud->map_height ||
+        hud->map_width > MK64_HUD_MAP_MAX || hud->map_height > MK64_HUD_MAP_MAX ||
+        (hud->map_width & 1)) return false;
+    const bool ranked=hud->mode != MK64_HUD_TIME_TRIAL;
+    const Mk64HudRacer *slots[4]={0};
+    if (ranked) {
+        if (!hud->portrait_mask) return false;
+        for (unsigned i=0; i<4; ++i) {
+            slots[i]=by_rank(hud,i+1);
+            if (!slots[i]) continue;
+            const unsigned id=slots[i]->hidden ? MK64_HUD_QUESTION : slots[i]->character;
+            if (id >= MK64_HUD_PORTRAITS || !(hud->portrait_mask & (1u<<id)))
+                return false;
+        }
+    }
+    Surface s={pixels,stride};
+    fill(s,0,0,MK64_HUD_W,MK64_HUD_H,0xff181a20);
+    char label[20];
+    if (hud->lap && hud->lap <= hud->max_laps && hud->max_laps <= 9) {
+        snprintf(label,sizeof label,"LAP %u/%u",hud->lap,hud->max_laps);
+        text(s,12,13,2,label,0xfff1dce7);
+    }
+    if (hud->time_valid) {
+        const uint32_t cs=hud->time_cs <= 599999 ? hud->time_cs : 599999;
+        snprintf(label,sizeof label,"%02u:%02u.%02u",(unsigned)(cs/6000),
+            (unsigned)(cs/100%60),(unsigned)(cs%100));
+        text(s,208,13,2,label,0xffd0f3a4);
+    }
+    if (ranked) {
+        for (unsigned i=0; i<4; ++i) {
+            const Mk64HudRacer *r=slots[i];
+            if (!r) continue;
+            const int size=hud->finished ? 48 : 40;
+            const int x=hud->finished ? 14+(int)(i%2)*64 : 19;
+            const int y=hud->finished ? 58+(int)(i/2)*65 : 48+(int)i*45;
+            const bool focus=r->kind == MK64_HUD_HUMAN && !r->hidden;
+            fill(s,x-2,y-2,size+4,size+4,focus ? 0xfff2ce50 : 0xff383b44);
+            fill(s,x,y,size,size,0xff000000);
+            portrait(s,hud->portraits[r->hidden?MK64_HUD_QUESTION:r->character],x,y,size);
+            if (!r->hidden) {
+                const char rank[2]={(char)('1'+i),0};
+                fill(s,x,y+size-16,14,16,0xff181a20);
+                text(s,x+2,y+size-15,2,rank,0xfffff5c7);
+            }
+        }
+    } else {
+        text(s,14,66,2,"TIME TRIAL",0xfff1dce7);
+    }
+    draw_map(s,hud,true);
     return true;
 }

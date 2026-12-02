@@ -10,6 +10,10 @@ enum {
     MK64_HUD_MAP_MAX = 128,
     MK64_HUD_MAP_BYTES = MK64_HUD_MAP_MAX * MK64_HUD_MAP_MAX / 2,
     MK64_HUD_RACERS = 8,
+    MK64_HUD_PORTRAIT_SIZE = 32,
+    MK64_HUD_PORTRAIT_PIXELS = 32 * 32,
+    MK64_HUD_QUESTION = 8,
+    MK64_HUD_PORTRAITS = 9,
 };
 
 enum Mk64HudMode { MK64_HUD_GP, MK64_HUD_TIME_TRIAL, MK64_HUD_VERSUS, MK64_HUD_BATTLE };
@@ -21,6 +25,7 @@ typedef struct {
     uint8_t seat;      /* human controller/slot, 0..3 */
     uint8_t rank;      /* 1..8, 0 means unknown/unranked */
     uint8_t kind;      /* Mk64HudRacerKind */
+    bool hidden;       /* original Yoshi Valley rank concealment */
 } Mk64HudRacerInput;
 
 typedef struct {
@@ -41,7 +46,7 @@ typedef struct {
 typedef struct {
     int16_t x, y;       /* texture pixel coordinates, not screen coordinates */
     uint8_t character, seat, rank, kind;
-    bool on_map;
+    bool on_map, hidden;
 } Mk64HudRacer;
 
 typedef struct {
@@ -53,6 +58,9 @@ typedef struct {
     uint8_t lap, max_laps, racer_count;
     Mk64HudRacer racers[MK64_HUD_RACERS];
     uint8_t outline_i4[MK64_HUD_MAP_BYTES];
+    /* Owned decoded CI8 art; validity is per snapshot, never a donor pointer. */
+    uint16_t portrait_mask;
+    uint32_t portraits[MK64_HUD_PORTRAITS][MK64_HUD_PORTRAIT_PIXELS];
 } Mk64RaceHud;
 
 /* Capture on the game thread. Never retains the outline/source pointer.
@@ -63,6 +71,14 @@ bool mk64_hud_capture(Mk64RaceHud *out, const Mk64HudInput *in);
  * Returns false and leaves the destination untouched if inactive/invalid.
  * Output is opaque ARGB8888, stride and capacity in uint32_t pixels. */
 bool mk64_hud_draw(const Mk64RaceHud *hud, uint32_t *pixels, size_t stride, size_t capacity);
+
+/* Decode stock 32x32 CI8 plus a 256-entry big-endian RGBA5551 palette. */
+bool mk64_hud_set_portrait(Mk64RaceHud *, unsigned id, const uint8_t *indices,
+    size_t index_bytes, const uint8_t *palette, size_t palette_bytes);
+
+/* Opt-in, stock-art split HUD. False leaves destination untouched; caller
+ * can fall back to the established dashboard. No game simulation changes. */
+bool mk64_hud_draw_native(const Mk64RaceHud *, uint32_t *pixels, size_t stride, size_t capacity);
 
 /* Adapter built only against the pinned Miyoo64 donor with its ARM64 pointer fix. */
 bool mk64_hud_read_donor(Mk64RaceHud *out);

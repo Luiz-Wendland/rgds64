@@ -9,6 +9,9 @@ mkdir -p data
 if [ -f "$entry/data/profile-video" ]; then
     export MK64_RGDS_PROFILE=1
 fi
+if [ -f "$entry/data/test-native-hud" ]; then
+    export MK64_RGDS_NATIVE_HUD=1
+fi
 . "$entry/rgds-panels.sh"
 if [ -f "$entry/data/test-single-panel" ] || ! rgds_restore_companion_panel /run/banana/panel-off /sys/class/backlight; then
     export MK64_RGDS_STACK=0
