@@ -127,6 +127,35 @@ int main(int argc,char **argv){
         nanosleep(&delay,NULL);
     }
     CHECK(seen&&r.readbacks==5);
+    /* Exercise the game-specific preview tags via actual IPC and donor
+       display lists. Color and depth both alias the last VI framebuffer;
+       neither is registered as a main image. The export is exceptional. */
+    const uint32_t small_z=future+64u*112u*2u,portrait=base+0x1a0000;
+    const uint32_t preview_dl[]={
+        small_z&0xffffffu,0x5a434004u,future&0xffffffu,0x5a434005u,
+        0xed000000u,(256u<<12)|448u,
+        0xff10003fu,small_z,0xef300000u,0,
+        0xf7000000u,0xfffcfffcu,0xf6000000u|(252u<<12)|444u,0,
+        0xff10003fu,future,0xf7000000u,0x07c107c1u,
+        0xf6000000u|(252u<<12)|444u,0,
+        0,0x5a434006u,portrait&0xffffffu,0x5a434007u,
+        0xff10013fu,future,0xed000000u,(1280u<<12)|960u,0xdf000000u,0
+    };
+    memcpy(dl,preview_dl,sizeof preview_dl);
+    CHECK(rg64_zc_task(z,base,&r)&&r.tasks==8&&r.readbacks==6);
+    const uint8_t *portrait_bytes=(const uint8_t*)(uintptr_t)portrait;
+    for(unsigned i=0;i<64u*112u*2u;i+=2)
+        CHECK(portrait_bytes[i]==0x07&&portrait_bytes[i+1]==0xc1);
+    CHECK(rg64_zc_sync_color(z,future,RG64_ZC_COLOR_BYTES));
+    const uint8_t *main_bytes=(const uint8_t*)(uintptr_t)future;
+    CHECK(main_bytes[0]==0xf8&&main_bytes[1]==1&&main_bytes[RG64_ZC_COLOR_BYTES-2]==0xf8);
+    CHECK(rg64_zc_stats(z,&r,&copied)&&r.readbacks==7);
+    prior_presents=r.presents;
+    rg64_zc_vi(z,small_z);
+    for(int i=0;i<10;i++){nanosleep(&delay,NULL);CHECK(rg64_zc_stats(z,&r,&copied));}
+    CHECK(r.presents==prior_presents&&r.readbacks==7);
+    rg64_zc_vi(z,future);
+    CHECK(rg64_zc_present(z,future));
     printf("zero-copy passed: tasks=%u presents=%u shared_ram_copy=0 normal_present_readbacks=0 exceptional_readbacks=%u static_copied=%llu\n",
         r.tasks,r.presents,r.readbacks,(unsigned long long)copied);
     rc=0;

@@ -108,3 +108,5 @@ The next milestone is the first real boot/gameplay in an isolated Ports
 entry, not another capture replay score.
 
 - Live follow-up: S2DEX background rendering, explicit resident pause copies, generation-based depth/VI caching, optional shared game statics, and stage timings are implemented in the next batch. Physical gameplay, exact coverage and player preview compatibility remain open. Keep the public renderer and game-side ROM-free build gates separate from the private full game build.
+
+- Live follow-up 2: explicit isolated 64x112 player preview, protocol v2 completed-generation VI guard and bounded trace, known-far depth tiles, consistent static snapshots. Exact fatal fill state and visible flicker cause remain to be confirmed on hardware; portrait coverage/export is exceptional and not full RDP emulation.

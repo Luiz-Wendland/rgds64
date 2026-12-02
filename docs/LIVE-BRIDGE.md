@@ -135,3 +135,58 @@ the scan/copy byte counters are reported independently.
 Do not conflate source implementation, ROM-free CI, and a validated
 menu-to-gameplay transition. The next device run must use a matching
 new ARM32 game build and worker; do not repeat the old 40-run matrix.
+
+## Live follow-up 2: unsupported fill and flicker (issue #2)
+
+The physical run of `b257e06` exercised 324 S2DEX backgrounds (one
+upload), opened the native ALSA route, then failed after 2,079 tasks at
+`unsupported fill target`. The log did not identify the rejected
+width/format. The pinned game source shows a concrete unsupported
+operation in `Player_DrawPauseImpl`: 64x112 color and depth inside the
+main framebuffer allocation, with depth clear before SETZIMG. This is
+a source-confirmed compatibility gap, not proof of the failed command.
+
+The live adapter now supports explicit portrait tags 0x5a434004..007:
+declare depth and color addresses, end the preview, export the RGBA5551
+texture. Private 64x112 GPU color/depth/scratch objects isolate this
+lifetime from main VI color/depth even at overlapping guest addresses.
+The preview uses its own viewport normalization, scissor, fill and
+depth attachment. Its export is a bounded 14 KiB exceptional GPU
+readback to the real shared heap, not a normal presentation readback.
+The game replaces its legacy preview copy/coverage/AA pass with this
+explicit export; exact coverage and visual fidelity remain unverified.
+Software donor pause/preview tags 0x54585434..39 are suppressed in
+live mode so they cannot write stale software pixels over GPU-owned
+memory. Other unknown formats, dimensions and aliases still fail with
+the first target state/rectangle diagnostic rather than corrupt memory.
+
+Protocol v2 publishes the latest completed client task with VI.
+The worker presents only a completed full-size color generation for
+mailbox requests; unknown or invalidated targets defer without loading
+RAM. Explicit diagnostic presents retain their old semantics. This is
+a candidate fix for stale/unrendered VI selections, not a complete
+swapchain ownership/fence implementation and not proof of the reported
+flicker cause. `RG64_ZC_TRACE=1` streams a bounded sequence of task,
+VI request/defer/swap, and target-bind events; the last 256 worker
+events are retained on failure. Traces contain local addresses and
+must not be posted publicly in raw form. Requested vs delivered task
+epochs and `vi_newer_than_request` expose latest-value replacement.
+Use trace off for separate performance comparison.
+
+Depth: 16x16 tile masks identify only samples provably still at the
+far clear value. A depth-writing triangle conservatively invalidates
+its intersecting tiles, non-far clears invalidate affected tiles,
+and full far clears restore known-far bits. Other samples use the
+existing GPU readback/cache. No approximate shadow/decal bias is
+enabled. Static refresh takes one CPU snapshot per changed page for
+consistent baseline/mirror bytes and counts changed pages; this does
+not remove the remaining scan or replace resource ownership barriers.
+Shared static pages remain opt-in until tested on the real game.
+
+Tests cover small-target clear/draw/depth/texture export, main-target
+preservation, delayed VI publication and mixed far/non-far depth reads
+over the real protocol. Run the normal CI gates once for the batch.
+Next device checkpoint is a scene-labeled run from file selection
+through movement, pause/inventory and transition; capture first visible
+flicker and correlate monotonic timestamps, VI generation and swaps.
+Do not report a root cause or gameplay FPS without that evidence.

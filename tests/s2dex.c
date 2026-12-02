@@ -101,10 +101,22 @@ int main(void){
     gx.zimgRaw=(uint8_t*)(uintptr_t)pd;
     gx.fillColor=0x07c107c1u;
     oot_gpu_fill(0xf6000000u|(124u<<12)|444u,0);
+    /* Two overlapping triangles at different depths on the small target.
+       Shade-only combiner, independent of any game texture. The second,
+       farther red triangle must fail depth compare over the blue one. */
+    gx.geom=GX_G_ZBUFFER;gx.omH=0;gx.omL=GX_RM_Z_CMP|GX_RM_Z_UPD;
+    gx.combW0=(15u<<5)|31u;
+    gx.combW1=(15u<<24)|(7u<<21)|(7u<<18)|(4u<<6)|(7u<<3)|4u;
+    GxVtx p={.sx=8,.sy=8,.sz=.25f,.w=1,.b=255,.a=255};
+    GxVtx q=p,v=p;q.sx=30;v.sy=30;
+    oot_gpu_tri(&p,&q,&v);
+    p.sz=q.sz=v.sz=.75f;p.r=q.r=v.r=255;p.b=q.b=v.b=0;
+    oot_gpu_tri(&p,&q,&v);
     CHECK(oot_gpu_port_command(0x5a434006u,0));
     CHECK(oot_gpu_port_command(0x5a434007u,tex));
     CHECK(oot_gpu_live_end_task());
-    for(unsigned y=0;y<112;y++)for(unsigned x=0;x<64;x++){
+    CHECK(saved[2*(10*64+10)]==0&&saved[2*(10*64+10)+1]==0x3f);
+    for(unsigned y=32;y<112;y++)for(unsigned x=0;x<64;x++){
         unsigned i=2*(y*64+x);
         CHECK(saved[i]==(x<32?0x07:0xf8)&&saved[i+1]==(x<32?0xc1:1));
     }

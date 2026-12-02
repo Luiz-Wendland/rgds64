@@ -45,7 +45,7 @@ static struct {
     unsigned nc,nd;
     uint32_t bound_c,bound_d;
     int bound_w,bound_h;
-    unsigned trace_binds;
+    unsigned trace_binds;int trace;
     struct {uint32_t color_addr,depth_addr,color,depth,scratch;int phase,color_clear,depth_clear,valid;uint64_t draws,exports;} preview;
     int sc[4],failed,live,approx_blend,approx_depth,approx_fog,approx_alpha;
     uint64_t triangles,rectangles,uploads,bg_draws,bg_uploads,bg_hits,bg_resident,generation;
@@ -137,7 +137,7 @@ static int bind(uint32_t color,uint32_t depth){
         a.bound_w=(color&&(color==a.preview.color||color==a.preview.scratch))?PW:W;
         a.bound_h=(color&&(color==a.preview.color||color==a.preview.scratch))?PH:H;
         a.sc[0]=-1;
-        if(a.live&&getenv("RG64_ZC_TRACE")&&a.trace_binds<2048){
+        if(a.live&&a.trace&&a.trace_binds<2048){
             fprintf(stderr,"[zc-bind] ms=%.3f task=%llu color_id=%u depth_id=%u size=%dx%d\n",
                 oot_gpu_now_ms(),(unsigned long long)a.live_epoch,color,depth,a.bound_w,a.bound_h);
             a.trace_binds++;
@@ -752,7 +752,7 @@ int oot_gpu_start(rg64 *r){
 }
 int oot_gpu_live_start(rg64 *r){
     if(!r||a.r||!rg64_enable_sampled_depth(r)||!oot_gpu_start(r))return 0;
-    a.live=1;return 1;
+    a.live=1;const char *trace=getenv("RG64_ZC_TRACE");a.trace=trace&&strcmp(trace,"0");return 1;
 }
 int oot_gpu_live_begin_task(void){
     if(!a.live||a.failed||a.copy_pending)return 0;
