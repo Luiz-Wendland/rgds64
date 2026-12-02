@@ -8,9 +8,9 @@
 #include <unistd.h>
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"live FI line %d: %s\n",__LINE__,#x);goto done;}}while(0)
 static int wait_presents(rg64_zc *z,uint32_t want,rg64_zc_reply *r){
-    const struct timespec delay={0,5000000};
+    const struct timespec delay={0,5000000};uint64_t copied=0;
     for(int i=0;i<400;i++){
-        if(!rg64_zc_stats(z,r,NULL))return 0;
+        if(!rg64_zc_stats(z,r,&copied))return 0;
         if(r->presents>=want)return r->presents==want;
         nanosleep(&delay,NULL);
     }
@@ -38,10 +38,10 @@ int main(int argc,char **argv){
     memcpy(dl,clear,sizeof clear);
     memset(fb,0x5a,RG64_ZC_COLOR_BYTES);
     z=rg64_zc_open(argv[1],fd,bytes,end,0);CHECK(z);
-    rg64_zc_reply r;
+    rg64_zc_reply r;uint64_t copied=0;
     CHECK(rg64_zc_task(z,base,&r)&&r.tasks==1);
     CHECK(rg64_zc_present(z,color));
-    CHECK(rg64_zc_stats(z,&r,NULL)&&r.presents==1);
+    CHECK(rg64_zc_stats(z,&r,&copied)&&r.presents==1);
     rg64_zc_ui(z,2);
     const struct timespec pause={0,30000000};nanosleep(&pause,NULL);
     packet(a,base,end,1);packet(b,base,end,2);
