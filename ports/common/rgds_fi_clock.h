@@ -15,4 +15,17 @@ static inline int rgds_fi_due_delivery(unsigned mask,uint64_t age){
     if(age>=50000000u)return (mask&4u)?2:-2;
     return rgds_fi_due(mask,age);
 }
+/* Lock to the previous admitted 50 ms epoch only for small VI jitter.
+ * Large gaps, menu changes and missing batches reset the phase. This
+ * never duplicates a pose or makes a new VI wait a whole extra cycle. */
+static inline uint64_t rgds_fi_anchor(uint64_t previous,uint64_t now){
+    if(!previous||previous>UINT64_MAX-50000000u)return now;
+    uint64_t expected=previous+50000000u;
+    uint64_t diff=now>=expected?now-expected:expected-now;
+    return diff<=6000000u?expected:now;
+}
+static inline int rgds_fi_due_at(unsigned mask,uint64_t start,uint64_t now,int delivery){
+    if(now<start)return -1;
+    return delivery?rgds_fi_due_delivery(mask,now-start):rgds_fi_due(mask,now-start);
+}
 #endif

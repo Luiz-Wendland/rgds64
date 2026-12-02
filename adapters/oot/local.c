@@ -69,7 +69,8 @@ struct rg64_oot_local {
     uint64_t task_serial,fi_start,fi_dropped,fi_swaps,fi_draws;
     uint64_t fi_cancel_generation,fi_late,fi_no_batch;
     unsigned fi_slot,fi_active;
-    int delivery;
+    int delivery,phase_lock,frame_log;
+    uint64_t fi_anchor,phase_locked,phase_resync,vi_coalesced;
     FrameMode frame_mode[3];
     uint64_t mode_last_swap,window_canonical,window_intermediate,window_drop;
     unsigned window_target;
@@ -118,6 +119,9 @@ static int init(void *p){
     rgds_telemetry_empty(&s->sensors);
     const char *delivery=getenv("RGDS_NATIVE_FI_DELIVERY");
     s->delivery=!delivery||strcmp(delivery,"0");
+    const char *phase=getenv("RGDS_NATIVE_FI_PHASE_LOCK"),*frame_log=getenv("RGDS_NATIVE_FRAME_LOG");
+    s->phase_lock=s->delivery&&(!phase||strcmp(phase,"0"));
+    s->frame_log=frame_log&&!strcmp(frame_log,"1");
     const char *pace=getenv("RGDS_NATIVE_PACE");
     s->pace=c->window&&!c->swap_interval&&pace&&!strcmp(pace,"1");
     const char *trace=getenv("RGDS_NATIVE_VISUAL_TRACE");
@@ -388,7 +392,10 @@ static int tick(void *p){
     poll_events(s);
     uint64_t vi=atomic_load_explicit(&s->vi,memory_order_acquire);
     uint32_t seq=(uint32_t)(vi>>32);
-    if(seq&&seq!=s->vi_seen){s->vi_seen=seq;s->pending_addr=(uint32_t)vi;s->pending=1;}
+    if(seq&&seq!=s->vi_seen){
+        if(s->vi_seen){uint32_t delta=seq-s->vi_seen;if(delta>1&&delta<0x80000000u)s->vi_coalesced+=delta-1;}
+        s->vi_seen=seq;s->pending_addr=(uint32_t)vi;s->pending=1;
+    }
     uint32_t ui=atomic_load_explicit(&s->ui,memory_order_acquire);
     int ui_changed=ui!=s->drawn_ui;
     int open=menu_open(ui);
@@ -399,12 +406,12 @@ static int tick(void *p){
 #endif
         cancel_fi(s);for(unsigned i=0;i<3;i++)s->fi[i].mask=0;
         s->clock=(RgdsPresentClock){0};s->swap_window=(RgdsSwapWindow){0};s->sample_valid=0;s->hud_dirty=1;s->last_game_swap=0;
-        s->mode_last_swap=0;s->window_target=0;
+        s->mode_last_swap=0;s->window_target=0;s->fi_anchor=0;
     }
     int old_w=s->width,old_h=s->height;
     if(s->display.window&&!rgds_display_size(&s->display,&s->width,&s->height))return error(s,"invalid drawable");
     int resize=old_w!=s->width||old_h!=s->height;
-    if(resize){cancel_fi(s);
+    if(resize){cancel_fi(s);s->fi_anchor=0;
 #ifdef RG64_HAVE_DOBRA
         s->touch_valid=0;s->pressed_action=0;
 #endif
@@ -437,29 +444,34 @@ static int tick(void *p){
                 for(unsigned i=0;i<3;i++){
                     Rg64NativeFiBatch *b=&s->fi[i];
                     if(b->mode==view_fps(ui)&&rg64_oot_native_fi_select(s->native,addr,b)){
-                        s->fi_slot=i;s->fi_active=b->mask;s->fi_start=now;s->pending=0;active_mode(s)->groups++;break;
+                        s->fi_slot=i;s->fi_active=b->mask;
+                        uint64_t start=s->phase_lock?rgds_fi_anchor(s->fi_anchor,now):now;
+                        if(s->fi_anchor&&start!=now)s->phase_locked++;
+                        else s->phase_resync++;
+                        s->fi_anchor=s->fi_start=start;
+                        s->pending=0;active_mode(s)->groups++;break;
                     }
                 }
-                if(!s->fi_active){s->fi_no_batch++;s->frame_mode[mode_index(view_fps(ui))].no_batch++;}
+                if(!s->fi_active){s->fi_anchor=0;s->fi_no_batch++;s->frame_mode[mode_index(view_fps(ui))].no_batch++;}
             }
         }
         if(s->fi_active){
             Rg64NativeFiBatch *b=&s->fi[s->fi_slot];addr=b->addr;
             int current=rg64_oot_native_fi_matches(s->native,addr,b);
             int selected=s->delivery?rg64_oot_native_fi_selected(s->native,b):current;
-            if(!selected){s->fi_cancel_generation++;cancel_fi(s);if(!current)return 1;force=1;}
+            if(!selected){s->fi_cancel_generation++;s->fi_anchor=0;cancel_fi(s);if(!current)return 1;force=1;}
             else{
-                uint64_t age=now-s->fi_start;
-                fi_index=s->delivery?rgds_fi_due_delivery(s->fi_active,age):rgds_fi_due(s->fi_active,age);
+                uint64_t age=now>=s->fi_start?now-s->fi_start:0;
+                fi_index=rgds_fi_due_at(s->fi_active,s->fi_start,now,s->delivery);
                 if(fi_index==-2){
-                    s->fi_late++;cancel_fi(s);
+                    s->fi_late++;s->fi_anchor=0;cancel_fi(s);
                     /* 30 B has no canonical snapshot by design. Only use
                      * the live framebuffer if the original VI still matches. */
                     if(!current)return 1;
                     force=1;fi_index=-1;
                 }else if(fi_index<0)return 1;
                 else{
-                    if(age>=50000000u&&fi_index==2){s->fi_late++;active_mode(s)->late_canonical++;}
+                    if(age>=50000000u&&fi_index==2){s->fi_late++;s->fi_anchor=0;active_mode(s)->late_canonical++;}
                     drop_fi(s,s->fi_active&((1u<<(unsigned)fi_index)-1u));
                     s->fi_active&=~((2u<<(unsigned)fi_index)-1u);
                 }
@@ -545,7 +557,7 @@ static int tick(void *p){
                 }
                 if(rgds_swap_window_record(&s->swap_window,done,1000000000u,&s->sample)){
                     s->sample_valid=1;s->hud_dirty=1;
-                    if(s->profiling)fprintf(stderr,"[native-frame-window] target=%u host_fps=%.2f canonical=%llu interpolated=%llu dropped=%llu max_ms=%.2f\n",
+                    if(s->profiling||s->frame_log)fprintf(stderr,"[native-frame-window] target=%u host_fps=%.2f canonical=%llu interpolated=%llu dropped=%llu max_ms=%.2f\n",
                         fps,s->sample.swaps_per_second,(unsigned long long)(m->canonical-s->window_canonical),
                         (unsigned long long)(m->intermediate-s->window_intermediate),
                         (unsigned long long)(m->drop_canonical+m->drop_intermediate-s->window_drop),s->sample.max_interval_ms);
@@ -582,6 +594,8 @@ static void close_owner(void *p){
         rg64_timing_log("native","swap",&s->swap_time);
         rg64_timing_log("native","host_game_interval",&s->game_interval);
     }
+    if(s->task_serial)fprintf(stderr,"[native-fi-phase] locked=%llu resync=%llu coalesced_vi_notifications=%llu phase_lock=%d\n",
+        (unsigned long long)s->phase_locked,(unsigned long long)s->phase_resync,(unsigned long long)s->vi_coalesced,s->phase_lock);
     if(s->task_serial)fprintf(stderr,"[native-fi-schedule] canonical_tasks=%llu intermediate_swaps=%llu dropped=%llu host_swaps=%llu menu_swaps=%llu intermediate_draws=%llu generation_cancels=%llu late_groups=%llu no_batch=%llu\n",
         (unsigned long long)s->task_serial,(unsigned long long)s->fi_swaps,
         (unsigned long long)s->fi_dropped,(unsigned long long)s->swaps,(unsigned long long)s->menu_swaps,

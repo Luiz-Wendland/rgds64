@@ -212,7 +212,10 @@ int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
     }
     if(!rg64_oot_native_task(n,dl,commands))return 0;
     uint32_t id;uint64_t gen,task;
-    if(valid&&!invalid_pose&&(good==want||(mode==60&&good&&budget_stop))&&
+    int late_before_copy=n->attach&&oot_gpu_now_ms()-t0>48.0;
+    if(valid&&!invalid_pose&&good&&late_before_copy){
+        n->cooldown=1;n->fi_late_reject++;n->fi_budget_skips++;
+    }else if(valid&&!invalid_pose&&(good==want||(mode==60&&good&&budget_stop))&&
        oot_gpu_live_completed_color(common,&id,&gen,&task)&&task==n->tasks){
         unsigned mask=mode==30&&want==2?2:good|4;
         if(mask&4){
