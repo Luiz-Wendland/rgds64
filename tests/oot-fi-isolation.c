@@ -70,6 +70,19 @@ int main(void){
         CHECK(rg64_read_color_rgba(r,canonical,pixels,320*240*4));
         CHECK(matches(pixels,0));
     }
+    uint64_t counts[4];oot_gpu_fi_copy_counts(counts);
+    /* Partial fills must copy previous color, even with lazy snapshots. */
+    CHECK(counts[0]>=2);
+    /* Full clear needs no previous color. Compare the entire output. */
+    p->step=1;p->command[0].words[0]=dl[6];
+    CHECK(oot_fi_bind(p,BASE,BASE+BYTES));
+    int full=oot_gpu_live_intermediate_readonly(BASE,&extra,&addr);oot_fi_replay_close();
+    CHECK(full==1&&rg64_read_color_rgba(r,extra,pixels,320*240*4)&&matches(pixels,320));
+    uint64_t after[4];oot_gpu_fi_copy_counts(after);
+    const char *opt=getenv("RGDS_NATIVE_FI_OPT");
+    if(opt&&!strcmp(opt,"0"))CHECK(after[0]==counts[0]+1);
+    else CHECK(after[0]==counts[0]&&after[2]>counts[2]);
+    CHECK(rg64_read_color_rgba(r,canonical,pixels,320*240*4)&&matches(pixels,0));
     CHECK(task());
     uint32_t same;uint64_t g,t;
     CHECK(oot_gpu_live_completed_color(FB,&same,&g,&t)&&t==2&&g!=gen);

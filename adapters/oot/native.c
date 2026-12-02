@@ -29,6 +29,9 @@ struct rg64_oot_native {
     double canonical_ms,fi_step_ms[2];
     unsigned cooldown;
     uint64_t fi_requests,fi_attempts,fi_batches,fi_budget_skips,fi_rejected,fi_presents,fi_partial;
+    uint64_t fi_invalid_packet,fi_replay_reject,fi_color_mismatch,fi_generation_reject,fi_late_reject;
+    unsigned fi_reject_streak,fi_retry;
+    const char *fi_previous_reason;
 };
 static atomic_int used;
 static int owner(rg64_oot_native *n){return n&&pthread_equal(n->owner,pthread_self());}
@@ -125,9 +128,13 @@ int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
      * previous measured wall cost estimates the budget, not GPU time. */
     int valid=bytes==sizeof(rg64_fi_packet)&&((mode==30&&(want==1||want==2))||(mode==60&&want==3));
     n->fi_requests++;
+    if(!valid)n->fi_invalid_packet++;
     /* Use observed per-pose wall cost, reserving a canonical render and
      * presentation margin. Retry after one task rather than seven. A 60 Hz
      * request may admit one real intermediate if only that fits. */
+    /* Back off repeated unsupported replay, but periodically probe to
+     * recover after scene transitions. Do not skip the canonical task. */
+    if(valid&&n->attach&&n->fi_retry){n->fi_retry--;n->fi_budget_skips++;valid=0;}
     if(valid&&n->attach&&(n->cooldown||n->canonical_ms>44.0)){
         if(n->cooldown)n->cooldown--;
         n->fi_budget_skips++;valid=0;
@@ -143,14 +150,23 @@ int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
                 budget_stop=1;break;
             }
             const rg64_fi_packet *p=packets[i];uint32_t addr=0;
-            if(p->step!=i+1||!oot_fi_bind(p,(uint32_t)dl,n->end)){invalid_pose=1;break;}
+            if(p->step!=i+1||!oot_fi_bind(p,(uint32_t)dl,n->end)){n->fi_invalid_packet++;invalid_pose=1;break;}
             double start=oot_gpu_now_ms();
             int rc=oot_gpu_live_intermediate_readonly((uint32_t)dl,&b->ids[i],&addr);
             oot_fi_replay_close();
             n->fi_step_ms[i]=oot_gpu_now_ms()-start;
             if(rc<0)return fail(n);
-            if(!rc||!addr||(common&&common!=addr)){invalid_pose=1;break;}
-            common=addr;good|=1u<<i;
+            if(!rc){
+                const char *why=oot_gpu_fi_last_reason();
+                n->fi_replay_reject++;
+                if(n->fi_previous_reason&&!strcmp(n->fi_previous_reason,why))n->fi_reject_streak++;
+                else n->fi_reject_streak=1;
+                n->fi_previous_reason=why;
+                if(n->fi_reject_streak>=3&&n->attach)n->fi_retry=2;
+                invalid_pose=1;break;
+            }
+            if(!addr||(common&&common!=addr)){n->fi_color_mismatch++;invalid_pose=1;break;}
+            common=addr;good|=1u<<i;n->fi_reject_streak=0;n->fi_previous_reason=NULL;
         }
         if(budget_stop){
             n->fi_budget_skips++;
@@ -168,10 +184,13 @@ int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
             if(!b->ids[2])b->ids[2]=rg64_color_create(n->r,320,240);
             if(!b->ids[2]||!rg64_copy_color(n->r,b->ids[2],id))return fail(n);
         }
-        b->addr=common;b->generation=gen;b->task=task;b->mode=mode;b->mask=mask;n->fi_batches++;
-        if(good!=want)n->fi_partial++;
+        b->addr=common;b->generation=gen;b->task=task;b->mode=mode;b->mask=mask;
+    }else if(valid&&!invalid_pose&&good)n->fi_generation_reject++;
+    if(b->mask&&n->attach&&oot_gpu_now_ms()-t0>48.0){
+        b->mask=0;n->cooldown=1;n->fi_late_reject++;n->fi_budget_skips++;
     }
-    if(valid&&n->attach&&oot_gpu_now_ms()-t0>48.0){b->mask=0;n->cooldown=1;n->fi_budget_skips++;}
+    /* Count only admitted batches, not candidates dropped after replay. */
+    if(b->mask){n->fi_batches++;if(good!=want)n->fi_partial++;}
     return 1;
 }
 int rg64_oot_native_fi_matches(rg64_oot_native *n,uintptr_t addr,const Rg64NativeFiBatch *b){
@@ -313,6 +332,9 @@ int rg64_oot_native_close(rg64_oot_native *n){
         (unsigned long long)n->fi_rejected,(unsigned long long)n->fi_budget_skips,
         (unsigned long long)n->fi_presents,(unsigned long long)n->presents,
         (unsigned long long)n->fi_requests,(unsigned long long)n->fi_partial,n->canonical_ms,n->fi_step_ms[0],n->fi_step_ms[1]);
+    if(n->fi_requests)fprintf(stderr,"[native-fi-admission] invalid_packet=%llu replay_reject=%llu color_mismatch=%llu generation_reject=%llu late_reject=%llu\\n",
+        (unsigned long long)n->fi_invalid_packet,(unsigned long long)n->fi_replay_reject,(unsigned long long)n->fi_color_mismatch,
+        (unsigned long long)n->fi_generation_reject,(unsigned long long)n->fi_late_reject);
     zc_capture_close(&n->capture);
     gx_tex_flush();oot_gpu_stop();free(n);
     return 1;

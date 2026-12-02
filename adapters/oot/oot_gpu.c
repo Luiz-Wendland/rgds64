@@ -49,6 +49,9 @@ typedef struct {
     BgTex bg[MAX_BG];
 } AdapterResources;
 static AdapterResources resources,fi_resources;
+/* Share only content-keyed textures across isolated read-only poses. */
+static AdapterResources *fi_texture_owner;
+static AdapterResources *texture_resources(void){return fi_texture_owner?fi_texture_owner:&resources;}
 typedef struct {
     rg64 *r;
     Img color[MAX_IMAGES],depth[MAX_IMAGES];
@@ -102,9 +105,37 @@ typedef struct {
     uint8_t pixels[W*H*4];
 } AdapterState;
 static AdapterState a,fi_saved;
+static uint32_t fi_color_pending,fi_depth_pending;
+static int fi_lazy;
+static const char *fi_last_reason;
+static struct {
+    uint64_t passes,color_copies,depth_copies,color_avoided,depth_avoided;
+    uint64_t full_color,full_depth,texture_hits,texture_misses,texture_upload_bytes;
+} fi_metrics;
+enum { FI_REASON_CAP=32 };
+static struct { const char *name; uint64_t count; unsigned cmd; } fi_reasons[FI_REASON_CAP];
+static unsigned fi_reason_count;
+static uint64_t fi_reason_overflow;
+static void fi_reason(const char *why){
+    if(fi_last_reason)return;
+    fi_last_reason=why;
+    for(unsigned i=0;i<fi_reason_count;i++)if(!strcmp(fi_reasons[i].name,why)){
+        fi_reasons[i].count++;return;
+    }
+    if(fi_reason_count==FI_REASON_CAP){fi_reason_overflow++;return;}
+    fi_reasons[fi_reason_count].name=why;
+    fi_reasons[fi_reason_count].count=1;
+    fi_reasons[fi_reason_count++].cmd=(unsigned)gx.curCmd;
+}
+const char *oot_gpu_fi_last_reason(void){return fi_last_reason?fi_last_reason:"none";}
+void oot_gpu_fi_copy_counts(uint64_t out[4]){
+    out[0]=fi_metrics.color_copies;out[1]=fi_metrics.depth_copies;
+    out[2]=fi_metrics.color_avoided;out[3]=fi_metrics.depth_avoided;
+}
 
 static int fail(const char *why){
-    if(!a.failed){
+    if(!a.failed&&a.fi_read_only)fi_reason(why);
+    if(!a.failed&&!a.fi_read_only){
         fprintf(stderr,"oot-gpu: %s (cmd=%08x task=%llu)\n",why,gx.curCmd,(unsigned long long)a.live_epoch);
         fprintf(stderr,"[zc-target] width=%u height=%u stride=%u fmt=%u siz=%u hr=%d alias=%d cycle=%u fill=%08x scissor=%u,%u,%u,%u preview_phase=%d\n",
             (unsigned)gx.cimgRawW,(unsigned)(a.preview.phase==2?PH:gx.cimgRawW==W?H:0),
@@ -128,7 +159,40 @@ static void rgba16(uint16_t c,uint8_t p[4]){
     p[2]=(uint8_t)((b<<3)|(b>>2));p[3]=(c&1)?255:0;
 }
 static uint16_t be16(const uint8_t *p){return (uint16_t)((p[0]<<8)|p[1]);}
+/* Materialize at first actual use; never resurrect a target invalidated
+ * by a cross-kind alias in this pose. Canonical images are read-only. */
+static int fi_materialize(Img *im,int depth){
+    if(!fi_lazy)return 1;
+    unsigned i=(unsigned)(im-(depth?a.depth:a.color));
+    uint32_t *pending=depth?&fi_depth_pending:&fi_color_pending;
+    uint32_t bit=1u<<i;
+    if(!(*pending&bit))return 1;
+    *pending&=~bit;
+    if(!im->initialized){
+        if(depth)fi_metrics.depth_avoided++;else fi_metrics.color_avoided++;
+        return 1;
+    }
+    uint32_t src=depth?fi_saved.depth[i].id:fi_saved.color[i].id;
+    int ok=depth?rg64_copy_depth(a.r,im->id,src):rg64_copy_color(a.r,im->id,src);
+    if(!ok)return fail(depth?"FI depth snapshot":"FI color snapshot");
+    if(depth)fi_metrics.depth_copies++;else fi_metrics.color_copies++;
+    return 1;
+}
+static void fi_discard_clear(uintptr_t addr,int depth,const int b[4]){
+    if(!fi_lazy||b[0]>0||b[1]>0||b[2]<W||b[3]<H||
+       gx.scissorX0||gx.scissorY0||gx.scissorX1<W||gx.scissorY1<H)return;
+    Img *list=depth?a.depth:a.color;
+    unsigned count=depth?a.nd:a.nc;
+    uint32_t *pending=depth?&fi_depth_pending:&fi_color_pending;
+    for(unsigned i=0;i<count;i++)if(list[i].addr==addr&&list[i].initialized&&(*pending&(1u<<i))){
+        *pending&=~(1u<<i);
+        if(depth){fi_metrics.depth_avoided++;fi_metrics.full_depth++;}
+        else {fi_metrics.color_avoided++;fi_metrics.full_color++;}
+        return;
+    }
+}
 static int load_color(Img *im){
+    if(!fi_materialize(im,0))return 0;
     if(im->initialized)return 1;
     const uint8_t *src=(const uint8_t *)im->addr;
     for(int y=0;y<H;++y)for(int x=0;x<W;++x)
@@ -212,6 +276,7 @@ static int depth_ram_available(const Img *d){
     return 1;
 }
 static int init_depth(Img *d){
+    if(!fi_materialize(d,1))return 0;
     if(d->initialized)return 1;
     const uint8_t *p=(const uint8_t *)d->addr;
     int all_far=1;
@@ -335,15 +400,18 @@ static void depth_triangle(const GxVtx *p,const GxVtx *q,const GxVtx *r){
 static uint32_t texture(const GxTex *t){
     if(!t||!t->px)return 0;
     if(t->w<=0||t->h<=0||t->w>4096||t->h>4096){fail("texture dimensions");return 0;}
-    Tex *slot=&resources.tex[0];
+    AdapterResources *cache=texture_resources();
+    Tex *slot=&cache->tex[0];
     for(unsigned i=0;i<MAX_TEX;++i){
-        Tex *e=&resources.tex[i];
+        Tex *e=&cache->tex[i];
         if(e->id&&e->key==t->key&&e->w==t->w&&e->h==t->h){
             if(a.profile)a.texture_hits++;
-            e->age=++resources.age;return e->id;
+            if(a.fi_read_only)fi_metrics.texture_hits++;
+            e->age=++cache->age;return e->id;
         }
         if(!e->id||(slot->id&&e->age<slot->age))slot=e;
     }
+    if(a.fi_read_only)fi_metrics.texture_misses++;
     uint32_t id=0;
     /* The donor key includes decoded texture content. Retain the exact
      * existing LRU identity policy; only recycle same-sized GPU storage.
@@ -365,8 +433,9 @@ static uint32_t texture(const GxTex *t){
         }
         a.texture_creations++;
     }
+    if(a.fi_read_only)fi_metrics.texture_upload_bytes+=(uint64_t)t->w*t->h*4u;
     a.texture_upload_bytes+=(uint64_t)t->w*t->h*4u;
-    *slot=(Tex){t->key,++resources.age,t->w,t->h,id};a.uploads++;
+    *slot=(Tex){t->key,++cache->age,t->w,t->h,id};a.uploads++;
     return id;
 }
 static void tile(rg64_tile *out,const GxTile *t,const GxTex *tex,int filter){
@@ -804,6 +873,7 @@ void oot_gpu_fill(uint32_t w0,uint32_t w1){
         }
         if(hi!=lo){fail("alternating fill words not implemented");return;}
         if(gx.cimgRaw&&gx.cimgRaw==gx.zimgRaw){
+            fi_discard_clear((uintptr_t)gx.zimgRaw,1,b);
             Img *d=image((uintptr_t)gx.zimgRaw,1);
             if(!d||!init_depth(d))return;
             float z=(float)gx_zdecomp(hi>>2)/262143.f;
@@ -819,6 +889,7 @@ void oot_gpu_fill(uint32_t w0,uint32_t w1){
                     a.probe_events,a.probe_x,a.probe_y,(unsigned)gx.curCmd,
                     (unsigned)(uintptr_t)gx.zimgRaw,fminf(z,1.f));
         }else{
+            fi_discard_clear((uintptr_t)gx.cimgRaw,0,b);
             if(!target(0))return;
             uint8_t c[4];rgba16(hi,c);float clear[4]={c[0]/255.f,c[1]/255.f,c[2]/255.f,c[3]/255.f};
             if(!scissor(b[0]>(int)gx.scissorX0?b[0]:(int)gx.scissorX0,
@@ -889,13 +960,14 @@ static void bg_palette(uint8_t out[512]){
 static uint32_t bg_texture(const OotBg *bg,const uint8_t *src,unsigned w,unsigned h,size_t bytes){
     uint8_t pal[512]={0};
     if(bg->imageFmt==2)bg_palette(pal);
-    BgTex *slot=&resources.bg[0];
+    AdapterResources *cache=texture_resources();
+    BgTex *slot=&cache->bg[0];
     for(unsigned i=0;i<MAX_BG;i++){
-        BgTex *e=&resources.bg[i];
+        BgTex *e=&cache->bg[i];
         if(e->id&&e->w==w&&e->h==h&&e->fmt==bg->imageFmt&&e->siz==bg->imageSiz&&
            e->pal==(bg->imagePal&15u)&&e->bytes==bytes&&!memcmp(e->tlut,pal,sizeof pal)&&
            !memcmp(e->raw,src,bytes)){
-            e->age=++resources.age;a.bg_hits++;return e->id;
+            e->age=++cache->age;a.bg_hits++;return e->id;
         }
         if(!e->id||(slot->id&&e->age<slot->age))slot=e;
     }
@@ -923,7 +995,7 @@ static uint32_t bg_texture(const OotBg *bg,const uint8_t *src,unsigned w,unsigne
         if(!id){free(raw);free(rgba);fail("S2DEX background upload");return 0;}
     }
     free(rgba);free(slot->raw);
-    *slot=(BgTex){.age=++resources.age,.id=id,.w=w,.h=h,.fmt=bg->imageFmt,
+    *slot=(BgTex){.age=++cache->age,.id=id,.w=w,.h=h,.fmt=bg->imageFmt,
         .siz=bg->imageSiz,.pal=bg->imagePal&15u,.bytes=bytes,.raw=raw};
     memcpy(slot->tlut,pal,sizeof pal);a.bg_uploads++;a.uploads++;return id;
 }
@@ -1522,12 +1594,22 @@ int oot_gpu_finish(const char *path,oot_gpu_timing *timing){
  * -1 means GL state cannot be restored and the session must stop. */
 int oot_gpu_readonly_intermediate(void){return a.fi_read_only;}
 static int live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr,int read_only){
-    if(!a.live||a.failed||a.fi_pass||a.copy_pending||a.preview.phase||!out_id||!out_addr)return 0;
-    if(read_only&&(gx_ge_scanning()||gx_fast||a.rdp_raster||a.memory_blend||a.color_quantize||a.depth_tmem))return 0;
+    fi_last_reason=NULL;
+    if(!a.live||a.failed||a.fi_pass||a.copy_pending||a.preview.phase||!out_id||!out_addr){fi_reason("adapter_state");return 0;}
+    if(read_only){
+        if(gx_ge_scanning()){fi_reason("geometry_scan");return 0;}
+        if(gx_fast){fi_reason("software_fast_mode");return 0;}
+        if(a.rdp_raster||a.memory_blend||a.color_quantize||a.depth_tmem){fi_reason("incompatible_rdp_option");return 0;}
+    }
     if(!rg64_flush(a.r)||!rg64_bind_target(a.r,0,0))return -1;
     fi_saved=a;GxState original=gx;AdapterResources normal=resources;
     int solid_alpha=gx_solid_alpha;
     resources=fi_resources;
+    const char *opt=getenv("RGDS_NATIVE_FI_OPT");
+    fi_lazy=read_only&&(!opt||strcmp(opt,"0"));
+    fi_color_pending=fi_depth_pending=0;
+    if(read_only)fi_metrics.passes++;
+    if(fi_lazy)fi_texture_owner=&normal;
     a.fi_pass=1;a.fi_read_only=read_only;a.trace=0;a.bound_c=a.bound_d=0;a.sc[0]=-1;
     /* Preview commands are explicitly rejected; never alias preview IDs. */
     memset(&a.preview,0,sizeof a.preview);
@@ -1537,15 +1619,22 @@ static int live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr,int
     for(unsigned i=0;i<a.nc&&ok;i++){
         if(!resources.color[i])resources.color[i]=rg64_color_create(a.r,W,H);
         a.color[i].id=resources.color[i];
-        ok=a.color[i].id&&(!a.color[i].initialized||
-            rg64_copy_color(a.r,a.color[i].id,fi_saved.color[i].id));
+        ok=a.color[i].id!=0;
+        if(ok&&a.color[i].initialized){
+            if(fi_lazy)fi_color_pending|=1u<<i;
+            else {ok=rg64_copy_color(a.r,a.color[i].id,fi_saved.color[i].id);if(read_only&&ok)fi_metrics.color_copies++;}
+        }
     }
     for(unsigned i=0;i<a.nd&&ok;i++){
         if(!resources.depth[i])resources.depth[i]=rg64_depth_create(a.r,W,H);
         a.depth[i].id=resources.depth[i];
-        ok=a.depth[i].id&&(!a.depth[i].initialized||
-            rg64_copy_depth(a.r,a.depth[i].id,fi_saved.depth[i].id));
+        ok=a.depth[i].id!=0;
+        if(ok&&a.depth[i].initialized){
+            if(fi_lazy)fi_depth_pending|=1u<<i;
+            else {ok=rg64_copy_depth(a.r,a.depth[i].id,fi_saved.depth[i].id);if(read_only&&ok)fi_metrics.depth_copies++;}
+        }
     }
+    if(!ok)fi_reason("snapshot_allocation_or_copy");
     if(ok){
         oot_gpu_reset_cpu_texture_memo();
         ok=oot_gpu_live_begin_task();
@@ -1555,13 +1644,22 @@ static int live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr,int
             ok=gx_render(dl,NULL)==0&&!gx.nBad&&oot_gpu_live_end_task();
         }
     }
+    if(!ok&&!fi_last_reason)fi_reason(gx.nBad?"donor_bad_command":"donor_render_or_end");
     uint32_t id=0,addr=0;uint64_t gen=0,task=0;
     if(ok)ok=oot_gpu_complete_task(&id,&addr)&&
         oot_gpu_live_completed_color(addr,&id,&gen,&task)&&task==a.live_epoch;
+    if(!ok&&!fi_last_reason)fi_reason("no_completed_pose_color");
     if(ok){
         if(!*out_id)*out_id=rg64_color_create(a.r,W,H);
         ok=*out_id&&rg64_copy_color(a.r,*out_id,id);
+        if(!ok)fi_reason("pose_output_copy");
     }
+    for(unsigned i=0;i<MAX_IMAGES;i++){
+        if(fi_color_pending&(1u<<i))fi_metrics.color_avoided++;
+        if(fi_depth_pending&(1u<<i))fi_metrics.depth_avoided++;
+    }
+    fi_color_pending=fi_depth_pending=0;
+    fi_lazy=0;fi_texture_owner=NULL;
     /* Flush before restoring the canonical target and CPU state. Scratch
      * resources remain resident across passes, never as canonical targets. */
     int restored=rg64_flush(a.r)&&rg64_bind_target(a.r,0,0);
@@ -1577,6 +1675,18 @@ static int live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr,int
 int oot_gpu_live_intermediate(uint32_t dl,uint32_t *id,uint32_t *addr){return live_intermediate(dl,id,addr,0);}
 int oot_gpu_live_intermediate_readonly(uint32_t dl,uint32_t *id,uint32_t *addr){return live_intermediate(dl,id,addr,1);}
 void oot_gpu_stop(void){
+    if(fi_metrics.passes){
+        fprintf(stderr,"[native-fi-copy] passes=%llu color_copies=%llu depth_copies=%llu color_avoided=%llu depth_avoided=%llu full_color=%llu full_depth=%llu texture_hits=%llu texture_misses=%llu texture_upload_bytes=%llu\\n",
+            (unsigned long long)fi_metrics.passes,(unsigned long long)fi_metrics.color_copies,(unsigned long long)fi_metrics.depth_copies,
+            (unsigned long long)fi_metrics.color_avoided,(unsigned long long)fi_metrics.depth_avoided,
+            (unsigned long long)fi_metrics.full_color,(unsigned long long)fi_metrics.full_depth,
+            (unsigned long long)fi_metrics.texture_hits,(unsigned long long)fi_metrics.texture_misses,
+            (unsigned long long)fi_metrics.texture_upload_bytes);
+    }
+    for(unsigned i=0;i<fi_reason_count;i++)fprintf(stderr,"[native-fi-reject] reason=%s count=%llu first_cmd=%08x\\n",
+        fi_reasons[i].name,(unsigned long long)fi_reasons[i].count,fi_reasons[i].cmd);
+    if(fi_reason_overflow)fprintf(stderr,"[native-fi-reject] reason=other count=%llu\\n",(unsigned long long)fi_reason_overflow);
+    memset(&fi_metrics,0,sizeof fi_metrics);fi_reason_count=0;fi_reason_overflow=0;fi_last_reason=NULL;
     if(a.depth_tmem)fprintf(stderr,"[oot-depth-tmem] exports=%llu far_exports=%llu hits=%llu\n",
         (unsigned long long)a.tmem_depth_exports,(unsigned long long)a.tmem_depth_far_exports,(unsigned long long)a.tmem_depth_hits);
     if(a.rdp_raster)fprintf(stderr,"[oot-rdp-raster] triangles=%llu fallback=%llu (projected diagnostic)\n",

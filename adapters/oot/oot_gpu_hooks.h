@@ -38,6 +38,9 @@ int oot_gpu_live_end_task(void);
 /* Render one isolated GPU intermediate, caller owns a private RAM map. */
 int oot_gpu_live_intermediate(uint32_t dl,uint32_t *color_id,uint32_t *address);
 int oot_gpu_readonly_intermediate(void);
+const char *oot_gpu_fi_last_reason(void);
+/* Actual copies and avoided copies: color, depth, color avoided, depth avoided. */
+void oot_gpu_fi_copy_counts(uint64_t out[4]);
 int oot_gpu_live_intermediate_readonly(uint32_t dl,uint32_t *color_id,uint32_t *address);
 int oot_gpu_live_color(uint32_t address,uint32_t *id);
 int oot_gpu_live_color_generation(uint32_t address,uint32_t *id,uint64_t *generation);
