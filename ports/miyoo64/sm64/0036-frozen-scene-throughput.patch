@@ -1,0 +1,26 @@
+--- a/super-mario-64/port/src/pc/gfx/gfx_pc.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_pc.c
+@@ -1780,6 +1780,10 @@
+     gfx_rapi->end_frame();
+     gfx_wapi->swap_buffers_begin();
+ }
+ 
++#ifdef RGDS_BANANAOS
++#include "rgds_sm64_throughput.inc"
++#endif
++
+ void gfx_end_frame(void) {
+     if (!dropped_frame) {
+--- a/super-mario-64/port/src/pc/pc_main.c
++++ b/super-mario-64/port/src/pc/pc_main.c
+@@ -165,6 +165,10 @@
+         gfx_run(rgds_tick_commands);
+         gfx_end_frame();
+     }
++#ifdef RGDS_BANANAOS
++    extern void rgds_sm64_throughput_maybe(Gfx *,int,int);
++    rgds_sm64_throughput_maybe(rgds_tick_commands,gCurrLevelNum,gCurrAreaIndex);
++#endif
+ }
+ 
+ #ifdef TARGET_WEB

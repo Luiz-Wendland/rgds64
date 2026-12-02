@@ -41,7 +41,8 @@
     "0032-isolate-optimization-profiles.patch",
     "0033-cache-vertex-layouts-and-discard-transient-depth.patch",
     "0034-bananaos-measured-session.patch",
-    "0035-separate-fast3d-host-work.patch"
+    "0035-separate-fast3d-host-work.patch",
+    "0036-frozen-scene-throughput.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -146,7 +147,8 @@
     "normal Ports launch emits schema-2 summary with actual display settings and clocks; opt-in detailed capture preserves Panfrost profiling state on clean exit; mixed windows discarded",
     "capture identifies executable by SHA256; trace-only gfx_run duration is distinct from mixed host work and physical panel timing",
     "Panfrost samples deduplicate DRM clients, aggregate distinct same-device clients, report explicit invalid reason and raw engine time delta",
-    "normal packaged shutdown exports immutable per-session CSV JSON Markdown reports from raw log after runtime cleanup"
+    "normal packaged shutdown exports immutable per-session CSV JSON Markdown reports from raw log after runtime cleanup",
+    "explicit frozen-scene throughput waits for stable target area, uses real Fast3D, drains GLES every eight poses, excludes panel swaps and simulation, stops for thermal or lifecycle events"
   ],
   "distribution": "source-and-patches-only",
   "stage": {
@@ -306,6 +308,14 @@
     {
       "common": "rgds_gpu_fdinfo.h",
       "target": "port/src/pc/gfx/rgds_gpu_fdinfo.h"
+    },
+    {
+      "common": "rgds_throughput.h",
+      "target": "port/src/pc/gfx/rgds_throughput.h"
+    },
+    {
+      "common": "rgds_sm64_throughput.inc",
+      "target": "port/src/pc/gfx/rgds_sm64_throughput.inc"
     }
   ],
   "stage_support": [

@@ -25,6 +25,8 @@ sh "$repo/tests/banana-panels.sh"
 "$run/texture-index"
 "$compiler" -std=c99 -Wall -Wextra -Werror -I"$common" "$repo/tests/banana-gpu-fdinfo.c" -lm -o "$run/gpu-fdinfo"
 "$run/gpu-fdinfo"
+"$compiler" -std=c99 -Wall -Wextra -Werror -I"$common" "$repo/tests/banana-throughput.c" -o "$run/throughput"
+"$run/throughput"
 [ "$#" -gt 0 ] || exit 0
 p=$(CDPATH= cd -- "$1/super-mario-64/port" && pwd)
 c="$p/src/pc"

@@ -162,3 +162,25 @@ the candidate-segment marker is not A/B certification. The raw run.log is
 preserved. If the process was killed, regenerate on the device with
 sh rgds-perf-export.sh run.log state from the package directory. No Python
 on BananaOS and no shell wrapper around the running game are required.
+
+### Independent uncapped renderer throughput
+
+For a frozen-scene throughput test, cool the device below 50 C, remove
+benchmark.flag (unless deliberately using full logging for both builds),
+and write a line such as `16 1` to state/throughput.flag (use your actual
+level and area). Launch through Ports. At the end of 150 consecutive game
+iterations in that area, the test pauses PCM/rumble and replays the live
+Fast3D display list without advancing simulation, input, audio or saves.
+It warms 32 poses, records one reference pose's batch/triangle/byte counts
+and pixel hash, then renders for 30 seconds with glFinish every eight
+poses. No SDL swap, no panel composition, no frame-rate limiter. This is
+frozen-scene renderer throughput, NOT gameplay FPS, and not equivalent to
+BananaDS Max. It exits to Ports afterward; remove throughput.flag to play
+normally. A hot start, unavailable thermal sensor, suspend, termination,
+GL error or temperature >=75 C invalidates/aborts the test. The report
+includes elapsed time, poses/s, reference workload/hash and temperature.
+Match exact scene/camera and reference hash for comparisons. Final hash
+is diagnostic (some materials use frame-dependent noise). Never publish
+framebuffer data or ROM-derived captures. The raw log contains hashes only.
+Full efficiency logs emit benchmark_segment_ready after a continuous
+65-second normal-speed epoch (operator still verifies route/temperature).

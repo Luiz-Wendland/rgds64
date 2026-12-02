@@ -11,6 +11,13 @@ export SM64_RGDS_PACKAGED=1
 export SDL_VIDEODRIVER=offscreen
 export SDL_BANANA_PANELS=stack
 export SM64_RGDS_STACK=1
+# A dedicated test is explicitly armed by a level/area marker. The game
+# itself validates the target and exits after its frozen-scene measurement.
+if [ -z "${RGDS_PERF_THROUGHPUT+x}" ] && [ -f "$entry/state/throughput.flag" ]; then
+    if IFS= read -r scene < "$entry/state/throughput.flag"; then
+        export RGDS_PERF_THROUGHPUT="$scene"
+    fi
+fi
 # Capture useful metrics from normal Ports launches. Detailed benchmarking
 # is explicit; never change clock governors or force SDL readback.
 if [ -z "${RGDS_PERF+x}" ]; then

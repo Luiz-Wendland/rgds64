@@ -17,6 +17,7 @@ static bool enabled, trace, record, hud;
 static unsigned target_swap,target_tick,mode_flags,mode_filter,mode_strength;
 static int mode_width,mode_height;
 static uint64_t epoch,window_id,between_sum;
+static double epoch_seconds;
 static unsigned late_intervals,between_count,total_intervals;
 static char gpu_path[384];
 static Rg64PanfrostProfile profile;
@@ -91,7 +92,7 @@ void rgds_perf_reset_window(void)
     snapshot=(RgdsPerfSnapshot){.serial=++serial,.cpu_pct_one_core=-1,.rss_mib=-1,.audio_frames=-1};
     frames = count = ticks = 0;
     late_intervals=between_count=total_intervals=0;between_sum=0;
-    ++epoch;window_id=0;
+    ++epoch;window_id=0;epoch_seconds=0;
     fast3d=(RgdsFast3DStats){0};render_calls=0;
     audio_frames=-1;
     draw_sum = pace_sum = blit_sum = swap_sum = max_interval = last_frame = 0;
@@ -279,6 +280,11 @@ void rgds_perf_present(uint64_t start, uint64_t drawn,
         mode_filter,mode_strength,trace?"full":"summary",total_intervals,late_intervals,sample.between_ms,
         sample.work_ms,render_calls?fast3d.host_ticks*scale/render_calls:-1.0,
         device.cpu_khz,device.cpu_min_khz,device.cpu_max_khz,device.cpu_governor,device.gpu_hz,device.gpu_governor,device.temp_mc);
+    if(trace&&level_id>0&&area_id>0&&target_tick==30&&!(mode_flags&64u)){
+        if(epoch_seconds<65&&epoch_seconds+elapsed>=65)
+            fprintf(stderr,"[rgds-perf] benchmark_segment_ready epoch=%" PRIu64 " elapsed_s=%.3f\n",epoch,epoch_seconds+elapsed);
+        epoch_seconds+=elapsed;
+    }
     frames = count = ticks = 0;
     late_intervals=between_count=total_intervals=0;between_sum=0;
     fast3d=(RgdsFast3DStats){0};render_calls=0;
