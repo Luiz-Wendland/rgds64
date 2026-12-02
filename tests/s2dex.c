@@ -70,7 +70,20 @@ int main(void){
     oot_gpu_bg(DESC,1);CHECK(oot_gpu_live_end_task());
     CHECK(rg64_get_stats(r,&b)&&b.readbacks==a.readbacks&&b.color_copies==a.color_copies+1);
     oot_gpu_background_stats(after);CHECK(after[3]==1);
-    puts("S2DEX software-reference comparison, cached source and GPU self-copy passed");rc=0;
+    /* Pause uses the former Z address as a color destination. Make an
+       initialized depth target there first, then switch roles explicitly. */
+    const uint32_t depth=BASE+0xc0000u;
+    gx.zimgRaw=(uint8_t*)(uintptr_t)depth;
+    select_fb(depth);gx.omH=3u<<20;gx.fillColor=0xfffcfffcu;
+    oot_gpu_fill(0xf6000000u|(1276u<<12)|956u,0);CHECK(oot_gpu_live_end_task());
+    uint32_t word=0;CHECK(oot_gpu_live_depth(depth,10,10,&word)&&word==0xfffcu);
+    select_fb(FB);CHECK(rg64_get_stats(r,&a));
+    CHECK(oot_gpu_port_command(0x5a434001u,FB));
+    CHECK(oot_gpu_port_command(0x5a434003u,depth));
+    CHECK(oot_gpu_live_end_task()&&oot_gpu_resident_copies()==1);
+    CHECK(oot_gpu_resident_copy(depth,FB,0)&&oot_gpu_resident_copies()==2);
+    CHECK(rg64_get_stats(r,&b)&&b.readbacks==a.readbacks);
+    puts("S2DEX reference, cached source, resident copies and depth/color role transition passed");rc=0;
 done:
     if(r)oot_gpu_stop();gx_tex_flush();munmap(ram,SIZE);return rc;
 }

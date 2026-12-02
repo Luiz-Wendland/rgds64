@@ -60,4 +60,12 @@ anchor = """    static int inited;
 if code.count(anchor) != 1:
     raise SystemExit("unsupported gx_render init")
 code = code.replace(anchor, "    gx_reset_frame();")
+include = '#include "gfx_priv.h"'
+if code.count(include) != 1:
+    raise SystemExit("unexpected RSP include")
+code = code.replace(include, include + '\n#include "oot_gpu_hooks.h"')
+anchor = "            case GX_NOOP:\n"
+if code.count(anchor) != 1:
+    raise SystemExit("unsupported RSP no-op dispatch")
+code = code.replace(anchor, anchor + "                if (oot_gpu_port_command(w1,w0)) break;\n")
 (out / "gfx_rsp.c").write_text(code, encoding="utf-8")

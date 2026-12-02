@@ -46,7 +46,9 @@ static struct {
     uint32_t bound_c,bound_d;
     int sc[4],failed,live,approx_blend,approx_depth,approx_fog,approx_alpha;
     uint64_t triangles,rectangles,uploads,bg_draws,bg_uploads,bg_hits,bg_resident,generation;
-    uint64_t depth_cache_hits;
+    uint64_t depth_cache_hits,resident_copies;
+    uint32_t copy_source;
+    int copy_pending;
     struct {uint32_t address;int x,y;uint32_t word;uint64_t generation;} depth_cache[64];
     int probe_x,probe_y,probe_truncated;
     unsigned probe_events;
@@ -95,6 +97,9 @@ static Img *image(uintptr_t addr,int depth){
        for ordinary color draws. Partial overlaps are always unsupported. */
     Img *other=depth?a.color:a.depth;unsigned count=depth?a.nc:a.nd;
     for(unsigned i=0;i<count;++i)if(overlaps(other[i].addr,addr)){
+        /* Only live, exact-address role changes are supported. The active
+           color and depth attachments may NEVER alias in a draw. */
+        if(a.live&&other[i].addr==addr)continue;
         fail("color/depth alias outside explicit depth clear");return NULL;
     }
     if(*n==MAX_IMAGES){fail("image registry exhausted");return NULL;}
@@ -151,7 +156,8 @@ static int init_depth(Img *d){
 static int target(int use_depth){
     if(a.failed)return 0;
     if(gx.hrActive||gx.cimgRawW!=W||gx.cimg.siz!=2||gx.cimg.fmt!=0||
-       !gx.cimgRaw||gx.cimgRaw==gx.zimgRaw)return fail("unsupported color target (need RGBA16 320x240)");
+       !gx.cimgRaw||((!a.live||use_depth)&&gx.cimgRaw==gx.zimgRaw))
+        return fail("unsupported color target (need RGBA16 320x240)");
     Img *c=image((uintptr_t)gx.cimgRaw,0);
     Img *d=NULL;
     if(use_depth){
@@ -161,14 +167,24 @@ static int target(int use_depth){
     }
     return c&&bind(c->id,d?d->id:0)&&current_scissor();
 }
-static void mark_color_write(void){
-    if(a.live)for(unsigned i=0;i<a.nc;++i)if(a.color[i].id==a.bound_c){
-        a.color[i].dirty=1;a.color[i].generation=++a.generation;
+static void color_written(Img *c){
+    if(!a.live)return;
+    c->dirty=1;c->generation=++a.generation;
+    for(unsigned i=0;i<a.nd;i++)if(a.depth[i].addr==c->addr){
+        a.depth[i].initialized=0;a.depth[i].generation=++a.generation;
     }
 }
+static void mark_color_write(void){
+    if(a.live)for(unsigned i=0;i<a.nc;++i)if(a.color[i].id==a.bound_c)color_written(&a.color[i]);
+}
 static void mark_depth_write(void){
-    if(a.live)for(unsigned i=0;i<a.nd;++i)if(a.depth[i].id==a.bound_d)
-        a.depth[i].generation=++a.generation;
+    if(a.live)for(unsigned i=0;i<a.nd;++i)if(a.depth[i].id==a.bound_d){
+        Img *d=&a.depth[i];d->generation=++a.generation;
+        for(unsigned j=0;j<a.nc;j++)if(a.color[j].addr==d->addr){
+            a.color[j].initialized=0;a.color[j].dirty=0;
+            a.color[j].generation=++a.generation;
+        }
+    }
 }
 static uint32_t texture(const GxTex *t){
     if(!t||!t->px)return 0;
@@ -600,11 +616,17 @@ static int export_color(Img *c){
 }
 void oot_gpu_reading(const void *p){
     uintptr_t addr=(uintptr_t)p;
-    for(unsigned i=0;i<a.nc;++i)if(addr>=a.color[i].addr&&addr-a.color[i].addr<W*H*2u){
-        if(a.live){if(a.color[i].dirty)export_color(&a.color[i]);return;}
+    for(unsigned i=0;i<a.nc;++i)if(a.color[i].initialized&&addr>=a.color[i].addr&&addr-a.color[i].addr<W*H*2u){
+        if(a.live){
+            /* Internal TMEM readback writes into the mirror; the ARM32
+               private-static refresh may overwrite it later. Keep dirty
+               until an explicit parent synchronization confirms ownership. */
+            if(a.color[i].dirty&&export_color(&a.color[i]))a.color[i].dirty=1;
+            return;
+        }
         fail("framebuffer-to-TMEM read not implemented");return;
     }
-    for(unsigned i=0;i<a.nd;++i)if(addr>=a.depth[i].addr&&addr-a.depth[i].addr<W*H*2u){
+    for(unsigned i=0;i<a.nd;++i)if(a.depth[i].initialized&&addr>=a.depth[i].addr&&addr-a.depth[i].addr<W*H*2u){
         fail("depth-to-TMEM read not implemented");return;
     }
 }
@@ -617,13 +639,51 @@ int oot_gpu_live_start(rg64 *r){
     a.live=1;return 1;
 }
 int oot_gpu_live_begin_task(void){
-    if(!a.live||a.failed)return 0;
+    if(!a.live||a.failed||a.copy_pending)return 0;
     a.triangles=a.rectangles=0;
     return 1;
 }
 int oot_gpu_live_end_task(void){
-    return a.live&&!a.failed&&rg64_flush(a.r);
+    return a.live&&!a.failed&&(!a.copy_pending||fail("incomplete resident copy command"))&&rg64_flush(a.r);
 }
+/* A narrow opt-in guest command for full-screen color-to-color copies.
+ * Both addresses are encoded in consecutive G_NOOP words, not a native
+ * pointer to a mutable game-side descriptor. Used for OoT pause/transition.
+ * No general RDP coverage/depth resolve is implied. */
+int oot_gpu_resident_copy(uint32_t src,uint32_t dst,int opaque){
+    if(!a.live||a.failed||!valid_range(src,W*H*2u)||!valid_range(dst,W*H*2u)||
+       (src!=dst&&overlaps(src,dst)))return fail("resident copy bounds/alias");
+    Img *s=image(src,0),*d=image(dst,0);
+    if(!s||!d)return 0;
+    if(src==dst){
+        if(!opaque)return 1;
+        return fail("opaque self-copy unsupported");
+    }
+    uint32_t old_c=a.bound_c,old_d=a.bound_d;int old_sc[4];memcpy(old_sc,a.sc,sizeof old_sc);
+    if(opaque){
+        rg64_background b={.width=W,.height=H,.step_s=1024,.step_t=1024,.bottom_up=1,.force_opaque=1};
+        if(!bind(d->id,0)||!scissor(0,0,W,H)||!rg64_draw_background(a.r,s->id,&b))
+            return fail("opaque resident copy");
+    }else if(!rg64_copy_color(a.r,d->id,s->id))return fail("resident copy");
+    color_written(d);a.resident_copies++;
+    if(!bind(old_c,old_d))return 0;
+    if(old_c&&old_sc[0]>=0&&!scissor(old_sc[0],old_sc[1],old_sc[2],old_sc[3]))return 0;
+    return 1;
+}
+int oot_gpu_port_command(uint32_t tag,uint32_t word){
+    if(tag<0x5a434001u||tag>0x5a434003u)return 0;
+    if(!a.live){fail("resident copy command outside live mode");return 1;}
+    uint32_t address=0x80000000u|(word&0xffffffu);
+    if(tag==0x5a434001u){
+        if(a.copy_pending||!valid_range(address,W*H*2u))fail("invalid resident copy source");
+        else {a.copy_pending=1;a.copy_source=address;}
+    }else{
+        if(!a.copy_pending)fail("resident copy without source");
+        else {a.copy_pending=0;oot_gpu_resident_copy(a.copy_source,address,tag==0x5a434003u);}
+    }
+    return 1;
+}
+uint64_t oot_gpu_resident_copies(void){return a.resident_copies;}
 int oot_gpu_live_color(uint32_t address,uint32_t *id){
     if(!a.live||a.failed||!id)return 0;
     Img *im=image(address,0);
