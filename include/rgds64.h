@@ -161,6 +161,12 @@ uint64_t rg64_decal_depth_blits(const rg64 *r);
 enum { RG64_COLOR_RGBA8=0, RG64_COLOR_RGBA5551=1,
        RG64_COLOR_DITHER_MAGIC=2, RG64_COLOR_DITHER_BAYER=3 };
 int rg64_set_material_quantization(rg64 *r,unsigned mode);
+/* Diagnostic donor source-alpha-over-memory subset. Requires a resident
+ * RGBA16-compatible color target and RGB555 quantization mode. Snapshot
+ * before EACH primitive, with ordered integer blending and opaque output.
+ * No CPU readback; expensive on tile GPUs, never enabled by default.
+ * Other blend selectors and RDP hidden coverage are not represented. */
+int rg64_set_material_memory_blend(rg64 *r,int enabled);
 int rg64_flush(rg64 *r);
 int rg64_get_stats(const rg64 *r, rg64_stats *out);
 

@@ -257,8 +257,8 @@ static void sample_source(Source *s,unsigned mask,unsigned modes,unsigned i){
     emit(s,"ivec4 t%u=sample_tile(tex%u,transform%u,cm%u,clipwh%u,%s);\n",
          i,i,i,i,i,mode==2?"true":"false");
 }
-int rg64_combiner_fragment_mode(const rg64_combiner *c,unsigned cycles,unsigned modes,int resident_decal,int rdp9,unsigned quantization,char *out,size_t n){
-    if(!c||!out||!n||(cycles!=1&&cycles!=2)||resident_decal<0||resident_decal>RG64_DEPTH_RECEIVER_WRITE||quantization>RG64_COLOR_DITHER_BAYER)return 0;
+int rg64_combiner_fragment_mode(const rg64_combiner *c,unsigned cycles,unsigned modes,int resident_decal,int rdp9,unsigned quantization,int memory_blend,char *out,size_t n){
+    if(!c||!out||!n||(cycles!=1&&cycles!=2)||resident_decal<0||resident_decal>RG64_DEPTH_RECEIVER_WRITE||quantization>RG64_COLOR_DITHER_BAYER||(memory_blend&&!quantization))return 0;
     Source s={out,n,1};
     unsigned mask=rg64_combiner_textures(c,cycles);
     emit(&s,"#version 300 es\nprecision highp float;precision highp int;\n"
@@ -280,6 +280,7 @@ int rg64_combiner_fragment_mode(const rg64_combiner *c,unsigned cycles,unsigned 
         emit(&s,"uniform highp sampler2D resident_dz;\n" RG64_RECEIVER_DZ_GLSL);
     if(resident_decal==RG64_DEPTH_RECEIVER_WRITE)
         emit(&s,"layout(location=1) out vec4 receiver_dz;\n" RG64_RECEIVER_DZ_GLSL);
+    if(memory_blend)emit(&s,"uniform highp sampler2D memory_color;\n");
     if(modes)tile_source(&s);
     emit(&s,"void main(){ivec4 comb=ivec4(0);ivec4 sh=ivec4(floor(clamp(affine_shade!=0?shade*gl_FragCoord.w:shade,0.0,1.0)*255.0+0.5));\n");
     /* Read Z from a distinct immutable depth snapshot, never the active FBO.
@@ -320,9 +321,17 @@ int rg64_combiner_fragment_mode(const rg64_combiner *c,unsigned cycles,unsigned 
          "if(result.a<b[4*y+x]*16+8)discard;}\n"
          "if(fog_blend!=0){int fa=fog_blend==2?fog_color.a:fog_blend==3?result.a:fog_blend==4?255:sh.a;result.rgb=(fog_color.rgb*fa+result.rgb*(255-fa))/255;}\n"
          "if(opaque_after_alpha_test!=0)result.a=255;\n");
-    /* Donor-compatible RGB555 write for non-memory blends only. Keep
-     * expanded bits for display and exact subsequent 16-bit export.
-     * Pattern is emitted only in the opted-in program variant. */
+    /* Donor subset: read RGB555 memory, with or without low-bit
+     * replication according to the current color-dither policy. Integer
+     * source-over divides by 255 and truncates, then the donor writes A1.
+     * Fog and alpha rejection have already happened. */
+    if(memory_blend){
+        emit(&s,"ivec3 mem5=ivec3(floor(texelFetch(memory_color,ivec2(gl_FragCoord.xy),0).rgb*255.0+0.5))>>3;\n");
+        emit(&s,quantization>=RG64_COLOR_DITHER_MAGIC?"ivec3 mem8=mem5<<3;\n":"ivec3 mem8=(mem5<<3)|(mem5>>2);\n");
+        emit(&s,"result.rgb=(result.rgb*result.a+mem8*(255-result.a))/255;result.a=255;\n");
+    }
+    /* Expanded RGB555 storage preserves the exact subsequent 16-bit
+     * export. Pattern follows the blend, not the incoming color. */
     if(quantization>=RG64_COLOR_DITHER_MAGIC){
         emit(&s,quantization==RG64_COLOR_DITHER_MAGIC?
             "const int cd[16]=int[16](7,1,6,0,3,5,2,4,4,2,5,3,0,6,1,7);\n":
@@ -339,5 +348,5 @@ int rg64_combiner_fragment_mode(const rg64_combiner *c,unsigned cycles,unsigned 
 }
 
 int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes,int resident_decal,char *out,size_t n){
-    return rg64_combiner_fragment_mode(c,cycles,modes,resident_decal,0,0,out,n);
+    return rg64_combiner_fragment_mode(c,cycles,modes,resident_decal,0,0,0,out,n);
 }

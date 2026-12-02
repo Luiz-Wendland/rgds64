@@ -57,7 +57,8 @@ typedef struct {
     int bound_w,bound_h;
     unsigned trace_binds;int trace,legacy_raster,legacy_blender,restore_depth,opaque_blender;
     uint64_t opaque_blend_draws;
-    int selector_blender,color_quantize,export_direct;
+    int selector_blender,color_quantize,export_direct,memory_blend;
+    uint64_t memory_blend_draws;
     uint64_t quantized_draws,dithered_draws;
     uint64_t selector_supported,selector_unsupported;
     uint64_t depth_imports,depth_import_skipped;
@@ -538,16 +539,21 @@ static int material(rg64_state *s,rg64_material *m,int kind,int copy){
         m->coverage_times_alpha=0;
     }
     if(!target(s->depth_test||s->depth_write))return 0;
-    if(a.color_quantize){
+    if(a.color_quantize||a.memory_blend){
         unsigned mode=RG64_COLOR_RGBA8;
-        /* Donor RGB dithering happens after the blender. Do not dither
-         * before GL memory blending or claim exact unsupported modes. */
-        if(selector_exact&&!s->blend&&!copy&&gx.cimg.siz==2){
+        int memory=a.memory_blend&&selector_exact&&s->blend&&!copy&&gx.cimg.siz==2;
+        /* Both setters flush old work before changing policy. Disable
+         * memory mode before submitting unsupported/ordinary materials. */
+        if(!rg64_set_material_memory_blend(a.r,memory))return fail("material memory blend");
+        if(memory||(a.color_quantize&&selector_exact&&!s->blend&&!copy&&gx.cimg.siz==2)){
             unsigned cd=(gx.omH>>6)&3u;
             mode=RG64_COLOR_RGBA5551;
-            if(gx_pontilhado&&cd!=3)
+            /* Donor option 1 suppresses dithering on memory-dependent
+             * FORCE_BL draws. Option 2 uses the requested pattern. */
+            if(gx_pontilhado&&cd!=3&&(!memory||gx_pontilhado==2))
                 mode=(gx_pontilhado==1||cd==1)?RG64_COLOR_DITHER_BAYER:RG64_COLOR_DITHER_MAGIC;
             a.quantized_draws++;
+            if(memory)a.memory_blend_draws++;
             if(mode>=RG64_COLOR_DITHER_MAGIC)a.dithered_draws++;
         }
         if(!rg64_set_material_quantization(a.r,mode))return fail("material color quantization");
@@ -1025,10 +1031,14 @@ int oot_gpu_start(rg64 *r){
     memset(&a,0,sizeof a);a.r=r;a.sc[0]=-1;a.probe_x=-1;a.bound_w=W;a.bound_h=H;
     const char *selectors=getenv("RG64_OOT_BLEND_SELECTORS");
     a.selector_blender=selectors&&!strcmp(selectors,"1");
+    const char *memory=getenv("RG64_OOT_MEMORY_BLEND");
+    a.memory_blend=memory&&!strcmp(memory,"1");
     const char *direct_export=getenv("RG64_OOT_EXPORT_DIRECT");
     a.export_direct=direct_export&&!strcmp(direct_export,"1");
     const char *quantize=getenv("RG64_OOT_COLOR_QUANTIZE");
     a.color_quantize=quantize&&!strcmp(quantize,"1");
+    if(a.memory_blend&&!a.selector_blender)
+        fprintf(stderr,"[oot-memory-blend] requires RG64_OOT_BLEND_SELECTORS=1\n");
     if(a.color_quantize&&!a.selector_blender)
         fprintf(stderr,"[oot-color-quantize] requires RG64_OOT_BLEND_SELECTORS=1 for supported draws\n");
     const char *mask=getenv("RG64_OOT_TEXTURE_MASK");
@@ -1497,7 +1507,9 @@ int oot_gpu_live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr){
     return ok?1:0;
 }
 void oot_gpu_stop(void){
-    if(a.color_quantize)fprintf(stderr,"[oot-color-quantize] quantized=%llu dithered=%llu\n",
+    if(a.memory_blend)fprintf(stderr,"[oot-memory-blend] draws=%llu (diagnostic per-primitive copy)\n",
+        (unsigned long long)a.memory_blend_draws);
+    if(a.color_quantize||a.memory_blend)fprintf(stderr,"[oot-color-quantize] quantized=%llu dithered=%llu\n",
         (unsigned long long)a.quantized_draws,(unsigned long long)a.dithered_draws);
     if(a.texture_mask_enabled)fprintf(stderr,"[oot-texture-mask] skipped_unused_slots=%llu\n",(unsigned long long)a.texture_slots_skipped);
     if(a.selector_blender)fprintf(stderr,"[oot-blend-selectors] supported=%llu fallback=%llu (memory blend approximate)\n",

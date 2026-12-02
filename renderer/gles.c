@@ -52,7 +52,7 @@ struct rg64 {
     size_t capacity, stream_used;
     /* This context is exclusively owned by RGDS64. All mutations of these
      * GL states must go through the helpers below. */
-    GLuint current_program, bound_textures[4];
+    GLuint current_program, bound_textures[5];
     unsigned active_unit;
     int depth_enabled, depth_write, depth_func, blend_enabled, blend_func_set;
     int basic_affine;
@@ -65,13 +65,15 @@ struct rg64 {
     rg64_state batch_state;
     rg64_material batch_material;
     int batch_has_material,batch_resident_decal;
-    uint32_t decal_scratch,decal_source;
+    uint32_t decal_scratch,decal_source,blend_scratch;
     uint64_t decal_depth_blits;
     rg64_stats stats;
     rg64_profile profile;
     int profiling, failed, context_lost;
     int shader_metrics, receiver_dz, decal_direct, texture_batch_safe, canonical_shaders, rdp9;
     unsigned color_quantization;
+    int material_memory_blend;
+    uint64_t memory_blend_copies,memory_blend_bytes,memory_blend_copy_ns;
     int batch_canonical;
     uint32_t dependency_w0,dependency_w1,dependency_cycles;
     unsigned dependency_mask;
@@ -136,7 +138,7 @@ static void sample_texture(rg64 *r,unsigned unit,GLuint id){
 }
 static void delete_texture(rg64 *r,GLuint id){
     glDeleteTextures(1,&id);
-    for(unsigned i=0;i<4;++i)if(r->bound_textures[i]==id)r->bound_textures[i]=0;
+    for(unsigned i=0;i<5;++i)if(r->bound_textures[i]==id)r->bound_textures[i]=0;
 }
 static void depth_mask(rg64 *r,int enabled){
     if(r->depth_write!=enabled){glDepthMask(enabled?GL_TRUE:GL_FALSE);r->depth_write=enabled;}
@@ -224,14 +226,14 @@ static GLuint link_program(rg64 *r,GLuint v,GLuint f,char *out,size_t n){
     return program;
 }
 static const char *vertex_source = "#version 300 es\nlayout(location=0) in vec4 p;layout(location=1) in vec2 uv;layout(location=2) in vec4 c;out vec2 t;out vec4 shade;uniform highp int affine_shade;void main(){gl_Position=p;t=uv;shade=affine_shade!=0?c*p.w:c;}\n";
-static MaterialProgram *material_program(rg64 *r,const rg64_material *m,int resident_decal,unsigned quantization){
+static MaterialProgram *material_program(rg64 *r,const rg64_material *m,int resident_decal,unsigned quantization,int memory_blend){
     uint32_t w0=m->combine_w0&0xffffffu,w1=m->combine_w1;
     /* One-cycle shader generation never observes the first packed bank.
      * Keep both banks in two-cycle mode; do not canonicalize uniforms or
      * change draw order. This removes only proven dead selector bits. */
     if(r->canonical_shaders&&m->cycles==1){w0&=0x1ffu;w1&=0x0ffc01ffu;}
     unsigned tile_modes=m->tile[0].mode|((unsigned)m->tile[1].mode<<2);
-    unsigned modes=tile_modes|((unsigned)resident_decal<<4)|(quantization<<6);
+    unsigned modes=tile_modes|((unsigned)resident_decal<<4)|(quantization<<6)|((unsigned)memory_blend<<8);
     MaterialProgram *slot=&r->shaders[0];
     for(unsigned i=0;i<PROGRAM_CACHE_SIZE;++i){
         MaterialProgram *p=&r->shaders[i];
@@ -245,7 +247,7 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m,int resi
     rg64_combiner c;
     char fragment[8192],log[1024]="shader compile failed";
     rg64_decode_combiner(&c,w0,w1);
-    if(!rg64_combiner_fragment_mode(&c,m->cycles,tile_modes,resident_decal,r->rdp9,quantization,fragment,sizeof fragment))return NULL;
+    if(!rg64_combiner_fragment_mode(&c,m->cycles,tile_modes,resident_decal,r->rdp9,quantization,memory_blend,fragment,sizeof fragment))return NULL;
     GLuint f=shader(r,GL_FRAGMENT_SHADER,fragment,log,sizeof log);
     if(!f){fprintf(stderr,"rgds64: %s\n",log);return NULL;}
     GLuint program=link_program(r,r->material_vertex_shader,f,log,sizeof log);
@@ -270,6 +272,7 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m,int resi
         uniform1(r,glGetUniformLocation(program,"resident_z"),2);
     if(resident_decal==RG64_DEPTH_RECEIVER_DECAL)
         uniform1(r,glGetUniformLocation(program,"resident_dz"),3);
+    if(memory_blend)uniform1(r,glGetUniformLocation(program,"memory_color"),4);
     if(!gl_ok(r,"initialize material program")){
         use_program(r,0);glDeleteProgram(program);return NULL;
     }
@@ -512,6 +515,9 @@ void rg64_destroy(rg64 *r) {
             (unsigned long long)r->receiver_dz_blits,(unsigned long long)r->receiver_dz_blit_ns,
             (unsigned long long)r->direct_decal_batches,(unsigned long long)r->direct_decal_attach_ns,
             (unsigned long long)r->decal_snapshot_bytes);
+        fprintf(stderr,"[rg64-memory-blend] copies=%llu logical_rgba_bytes=%llu copy_wall_ns=%llu\n",
+            (unsigned long long)r->memory_blend_copies,(unsigned long long)r->memory_blend_bytes,
+            (unsigned long long)r->memory_blend_copy_ns);
         fprintf(stderr,"[rg64-resource-metrics] texture_create=%llu texture_update=%llu texture_delete=%llu texture_bytes=%llu texture_flush_avoided=%llu scissor_noops=%llu vertex_upload_ns=%llu vertex_bytes=%llu batch_break_state=%llu batch_break_material=%llu batch_break_decal=%llu\n",
             (unsigned long long)r->texture_creates,(unsigned long long)r->texture_updates,
             (unsigned long long)r->texture_deletes,(unsigned long long)r->texture_uploaded_bytes,
@@ -1127,7 +1133,7 @@ static int valid_draw(const rg64 *r,const rg64_state *s,const rg64_material *m,c
     }
     return !m||((m->cycles==1||m->cycles==2)&&valid_tile(&m->tile[0])&&valid_tile(&m->tile[1]));
 }
-static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count,int resident_decal){
+static int draw_one(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count,int resident_decal,int memory_blend){
     if(!valid_draw(r,s,m,v,count))return 0;
     size_t bytes=count*sizeof *v;
     int direct=r->decal_direct&&resident_decal;
@@ -1140,7 +1146,8 @@ static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
         find_image(r->depths,r->active_depth):NULL;
     GLuint dz=receiver?receiver->receiver_dz:0;
     int variant=dz?RG64_DEPTH_RECEIVER_WRITE:resident_decal;
-    MaterialProgram *p=m?material_program(r,m,variant,s->blend?0:r->color_quantization):NULL;
+    MaterialProgram *p=m?material_program(r,m,variant,
+        s->blend&&!memory_blend?0:r->color_quantization,memory_blend):NULL;
     if(m&&!p)return 0;
     uint64_t started=profile_start(r);
     if(m){
@@ -1169,6 +1176,7 @@ static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
         p->last=*m;p->last_affine=affine;p->uniforms_valid=1;
         if(p->textures&1)sample_texture(r,0,s->texture?s->texture:r->black);
         if(p->textures&2)sample_texture(r,1,m->texture1?m->texture1:r->black);
+        if(memory_blend)sample_texture(r,4,r->blend_scratch);
         if(resident_decal)sample_texture(r,2,source);
         if(resident_decal==RG64_DEPTH_RECEIVER_DECAL){
             Image *scratch=find_image(r->depths,source);
@@ -1197,7 +1205,9 @@ static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
     }
     glBufferSubData(GL_ARRAY_BUFFER,(GLintptr)r->stream_used,(GLsizeiptr)bytes,v);
     if(r->shader_metrics){r->vertex_upload_ns+=profile_elapsed(vertex_started);r->vertex_uploaded_bytes+=bytes;}
-    apply_draw_state(r,s);
+    rg64_state draw_state=*s;
+    if(memory_blend)draw_state.blend=0; /* shader already blended */
+    apply_draw_state(r,&draw_state);
     /* A second output is enabled only on real depth-writing draws. The
      * same fragment/depth tests therefore govern both Z and its DZ code.
      * R8 metadata output has alpha=1, so ordinary SRC_ALPHA blending replaces
@@ -1253,6 +1263,33 @@ static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
     if(r->profiling)r->profile.draw_driver_ns+=profile_elapsed(started);
     return 1;
 }
+/* Read/modify/write must observe the destination before each primitive,
+ * including overlapping triangles in a single submitted batch. The
+ * ordinary GLES path still batches unchanged. This diagnostic path
+ * copies only on explicit opt-in and never samples an attached color. */
+static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count,int resident_decal){
+    if(!valid_draw(r,s,m,v,count))return 0;
+    if(!m||!s->blend||!r->material_memory_blend)
+        return draw_one(r,s,m,v,count,resident_decal,0);
+    if(!r->active_color||!r->color_quantization)return 0;
+    Image *scratch=find_image(r->colors,r->blend_scratch);
+    if(scratch&&(scratch->width!=r->width||scratch->height!=r->height)){
+        if(!rg64_color_delete(r,r->blend_scratch))return 0;
+        r->blend_scratch=0;
+    }
+    if(!r->blend_scratch)r->blend_scratch=rg64_color_create(r,r->width,r->height);
+    if(!r->blend_scratch)return 0;
+    for(size_t i=0;i<count;i+=3){
+        uint64_t started=r->shader_metrics?profile_clock():0;
+        if(!rg64_copy_color(r,r->blend_scratch,r->active_color)){r->failed=1;return 0;}
+        if(r->shader_metrics){
+            r->memory_blend_copies++;r->memory_blend_bytes+=(uint64_t)r->width*r->height*4u;
+            r->memory_blend_copy_ns+=profile_elapsed(started);
+        }
+        if(!draw_one(r,s,m,v+i,3,resident_decal,1)){r->failed=1;return 0;}
+    }
+    return 1;
+}
 /* Compare semantic fields, not struct padding. Never reorder primitives. */
 static int state_equal(const rg64_state *a,const rg64_state *b){
     return a->depth_test==b->depth_test&&a->depth_write==b->depth_write&&
@@ -1294,6 +1331,12 @@ int rg64_set_material_quantization(rg64 *r,unsigned mode){
     if(r->color_quantization==mode)return 1;
     if(!rg64_flush(r))return 0;
     r->color_quantization=mode;return 1;
+}
+int rg64_set_material_memory_blend(rg64 *r,int enabled){
+    if(!r||r->failed||(enabled!=0&&enabled!=1))return 0;
+    if(r->material_memory_blend==enabled)return 1;
+    if(!rg64_flush(r))return 0;
+    r->material_memory_blend=enabled;return 1;
 }
 int rg64_get_stats(const rg64 *r,rg64_stats *out){
     if(!r||!out)return 0;
