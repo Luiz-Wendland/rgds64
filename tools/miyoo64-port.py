@@ -170,6 +170,68 @@ def preflight(cfg, identity, work, sdk, compiler, headers):
     print("AArch64 compile-only preflight passed:", len(probe["sources"]), "C units. No game link.")
 
 
+def audit_aarch64_runtime(binary, rootfs):
+    """Validate the loader and DT_NEEDED closure, without running target code."""
+    rootfs = rootfs.resolve(strict=True)
+    libdirs = (rootfs / "lib", rootfs / "usr/lib")
+    needed_pattern = re.compile(r"\(NEEDED\).*?\[([^\]]+)\]")
+    interpreter_pattern = re.compile(r"Requesting program interpreter: ([^\]]+)")
+
+    def inside_rootfs(guest_path):
+        # Absolute symlinks inside an extracted rootfs are guest-relative.
+        parts = list(guest_path.parts[1:])
+        resolved = []
+        redirects = 0
+        while parts:
+            name, *parts = parts
+            if name == "..":
+                if not resolved:
+                    raise ValueError(f"SDK runtime path escapes rootfs: {guest_path}")
+                resolved.pop()
+                continue
+            candidate = rootfs.joinpath(*resolved, name)
+            if candidate.is_symlink():
+                redirects += 1
+                if redirects > 40:
+                    raise ValueError(f"SDK runtime symlink loop: {guest_path}")
+                target = candidate.readlink()
+                if target.is_absolute():
+                    resolved.clear()
+                parts = list(target.parts[1:] if target.is_absolute() else target.parts) + parts
+            else:
+                resolved.append(name)
+        return rootfs.joinpath(*resolved)
+
+    program_headers = output("readelf", "-lW", binary)
+    interpreter = interpreter_pattern.search(program_headers)
+    if not interpreter or interpreter[1] != "/lib/ld-linux-aarch64.so.1":
+        raise ValueError("expected the BananaOS AArch64 Linux interpreter")
+    pending = [binary, inside_rootfs(Path(interpreter[1]))]
+    seen = set()
+    while pending:
+        path = pending.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        elf = output("readelf", "-hW", path)
+        if not re.search(r"Class:\s+ELF64\b", elf) or not re.search(r"Machine:\s+AArch64\b", elf):
+            raise ValueError(f"runtime dependency is not AArch64 ELF64: {path}")
+        dynamic = output("readelf", "-dW", path)
+        if "(RPATH)" in dynamic or "(RUNPATH)" in dynamic:
+            raise ValueError(f"unexpected RPATH/RUNPATH in runtime: {path}")
+        for name in needed_pattern.findall(dynamic):
+            if not re.fullmatch(r"[A-Za-z0-9_+.-]+", name) or name in (".", ".."):
+                raise ValueError(f"invalid runtime library name: {name}")
+            choices = [inside_rootfs(Path("/") / directory.relative_to(rootfs) / name)
+                       for directory in libdirs]
+            lib = next((candidate for candidate in choices if candidate.is_file()), None)
+            if lib is None:
+                raise ValueError(f"runtime library missing from BananaOS rootfs: {name} ({path.name})")
+            pending.append(lib)
+    return {"interpreter": interpreter[1], "library_count": len(seen - {binary}),
+            "libraries": sorted(str(p.relative_to(rootfs)) for p in seen - {binary})}
+
+
 def build(cfg, identity, work, sdk, jobs):
     src = checked_work(cfg, identity, work)
     recipe = cfg["build"]
@@ -192,6 +254,9 @@ def build(cfg, identity, work, sdk, jobs):
     dynamic = output("readelf", "-d", binary)
     if "(RPATH)" in dynamic or "(RUNPATH)" in dynamic:
         raise ValueError("build unexpectedly embeds a library search path")
+    if recipe.get("audit_aarch64_runtime"):
+        audit = audit_aarch64_runtime(binary, sdk / "rootfs")
+        print(f"BananaOS ELF runtime verified: {audit['library_count']} AArch64 libraries.")
     receipt = {"game": cfg["game"], "recipe_sha256": identity,
                "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest()}
     (work / ".rgds64-build.json").write_text(json.dumps(receipt, indent=2) + "\n")

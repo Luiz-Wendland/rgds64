@@ -112,11 +112,14 @@ def execute(game, work, sdk, jobs, report_path):
         if ("AArch64" not in elf or "(RPATH)" in dyn or "(RUNPATH)" in dyn
                 or not set(link["needed"]).issubset(needed)):
             raise ValueError("unexpected ROM-free platform probe ELF dependencies")
+        runtime = (BASE["audit_aarch64_runtime"](binary, sdk / "rootfs")
+                   if cfg["build"].get("audit_aarch64_runtime") else None)
 
     counts = {kind: sum(u["status"] == kind for u in units)
               for kind in ("compiled", "needs-generated-asset", "error")}
     report = {"game": game, "recipe_sha256": identity, "counts": counts,
-              "platform_probe": {"linked": True, "executed": False, "needed": needed},
+              "platform_probe": {"linked": True, "executed": False, "needed": needed,
+                                 "aarch64_runtime": runtime},
               "full_game_linked": False, "units": units}
     with report_path.open("x", encoding="utf-8") as f:
         json.dump(report, f, indent=2)
