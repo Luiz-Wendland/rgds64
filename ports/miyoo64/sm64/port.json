@@ -9,7 +9,8 @@
   "patches": [
     "0001-bananaos-gles.patch",
     "0002-sdl-gbm-platform.patch",
-    "0003-bananaos-pcm.patch"
+    "0003-bananaos-pcm.patch",
+    "0004-native-toolchain-fixes.patch"
   ],
   "build": {
     "kind": "make-bananaos",
