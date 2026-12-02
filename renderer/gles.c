@@ -26,6 +26,8 @@ typedef struct {
 
 #define BATCH_VERTICES 3072
 #define STREAM_VERTICES 32768u
+/* Half-open GL framebuffer coordinates, never guest addresses. */
+typedef struct {int x0,y0,x1,y1;} CopyRect;
 typedef struct Image {
     GLuint id, receiver_dz;
     int width, height, linear;
@@ -67,6 +69,8 @@ struct rg64 {
     rg64_material batch_material;
     int batch_has_material,batch_resident_decal;
     uint32_t decal_scratch,decal_source,blend_scratch;
+    CopyRect decal_valid;
+    int decal_region,memory_blend_region;
     uint64_t decal_depth_blits;
     rg64_stats stats;
     rg64_profile profile;
@@ -371,6 +375,10 @@ static rg64 *allocate_renderer(int w,int h,char *out,size_t n){
     r->strict_decal=r->receiver_dz&&strict&&!strcmp(strict,"1");
     const char *direct=getenv("RG64_DECAL_DIRECT");
     r->decal_direct=direct&&strcmp(direct,"1")==0;
+    const char *region=getenv("RG64_DECAL_REGION");
+    r->decal_region=region&&!strcmp(region,"1");
+    const char *blend_region=getenv("RG64_MEMORY_BLEND_REGION");
+    r->memory_blend_region=blend_region&&!strcmp(blend_region,"1");
     const char *safe=getenv("RG64_TEXTURE_BATCH_SAFE");
     r->texture_batch_safe=safe&&!strcmp(safe,"1");
     const char *canonical=getenv("RG64_SHADER_CANONICAL");
@@ -600,7 +608,7 @@ int rg64_clear(rg64 *r,unsigned mask,const float rgba[4],float depth){
         glClearColor(rgba[0],rgba[1],rgba[2],rgba[3]);bits|=GL_COLOR_BUFFER_BIT;
     }
     if(mask&RG64_CLEAR_DEPTH){
-        if(r->active_depth==r->decal_source)r->decal_source=0;
+        if(r->active_depth==r->decal_source||r->active_depth==r->decal_scratch)r->decal_source=0;
         depth_mask(r,1);glClearDepthf(depth);bits|=GL_DEPTH_BUFFER_BIT;
     }
     glClear(bits);int ok=renderer_error(r)==GL_NO_ERROR;
@@ -787,7 +795,7 @@ int rg64_depth_upload(rg64 *r,uint32_t id,const uint32_t *samples,size_t count){
     bind_texture(r,0,id);
     glTexSubImage2D(GL_TEXTURE_2D,0,0,0,p->width,p->height,
                     GL_DEPTH_COMPONENT,GL_UNSIGNED_INT,samples);
-    if(id==r->decal_source)r->decal_source=0;
+    if(id==r->decal_source||id==r->decal_scratch)r->decal_source=0;
     if(!gl_ok(r,"sampled depth upload")||!clear_receiver_dz(r,p->receiver_dz,1))return 0;
     r->stats.upload_bytes+=(uint64_t)count*sizeof(*samples);
     return 1;
@@ -841,10 +849,12 @@ static int delete_image(rg64 *r,uint32_t id,int depth){
 }
 int rg64_color_delete(rg64 *r,uint32_t id){return delete_image(r,id,0);}
 int rg64_depth_delete(rg64 *r,uint32_t id){return delete_image(r,id,1);}
-int rg64_copy_color(rg64 *r,uint32_t dst,uint32_t src){
+static int copy_color_rect(rg64 *r,uint32_t dst,uint32_t src,const CopyRect *region){
     if(!r||!dst||!src||dst==src)return 0;
     Image *d=find_image(r->colors,dst),*s=find_image(r->colors,src);
-    if(!d||!s||!rg64_flush(r))return 0;
+    if(!d||!s||(region&&(s->width!=d->width||s->height!=d->height||
+       region->x0<0||region->y0<0||region->x1>s->width||region->y1>s->height||
+       region->x0>=region->x1||region->y0>=region->y1))||!rg64_flush(r))return 0;
     glBindFramebuffer(GL_READ_FRAMEBUFFER,r->copy_read_fbo);
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,src,0);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER,r->copy_draw_fbo);
@@ -852,7 +862,11 @@ int rg64_copy_color(rg64 *r,uint32_t dst,uint32_t src){
     int ok=glCheckFramebufferStatus(GL_READ_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE&&
            glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
     glDisable(GL_SCISSOR_TEST);
-    if(ok)glBlitFramebuffer(0,0,s->width,s->height,0,0,d->width,d->height,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+    if(ok){
+        if(region)glBlitFramebuffer(region->x0,region->y0,region->x1,region->y1,
+            region->x0,region->y0,region->x1,region->y1,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+        else glBlitFramebuffer(0,0,s->width,s->height,0,0,d->width,d->height,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+    }
     /* Detach immediately so a deleted image never remains alive via a copy FBO. */
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);
     glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);
@@ -864,10 +878,15 @@ int rg64_copy_color(rg64 *r,uint32_t dst,uint32_t src){
     return ok;
 }
 
-int rg64_copy_depth(rg64 *r,uint32_t dst,uint32_t src){
+int rg64_copy_color(rg64 *r,uint32_t dst,uint32_t src){return copy_color_rect(r,dst,src,NULL);}
+
+static int copy_depth_rect(rg64 *r,uint32_t dst,uint32_t src,const CopyRect *region){
     if(!r||!r->sampled_depth||!dst||!src||dst==src)return 0;
     Image *d=find_image(r->depths,dst),*s=find_image(r->depths,src);
-    if(!d||!s||d->width!=s->width||d->height!=s->height||!rg64_flush(r))return 0;
+    if(!d||!s||d->width!=s->width||d->height!=s->height||
+       (region&&(region->x0<0||region->y0<0||region->x1>s->width||region->y1>s->height||
+       region->x0>=region->x1||region->y0>=region->y1))||!rg64_flush(r))return 0;
+    CopyRect b=region?*region:(CopyRect){0,0,s->width,s->height};
     const GLenum none=GL_NONE,color=GL_COLOR_ATTACHMENT0;
     glBindFramebuffer(GL_READ_FRAMEBUFFER,r->copy_read_fbo);
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,src,0);
@@ -880,7 +899,7 @@ int rg64_copy_depth(rg64 *r,uint32_t dst,uint32_t src){
     glDisable(GL_SCISSOR_TEST);
     if(ok){
         uint64_t started=r->shader_metrics?profile_clock():0;
-        glBlitFramebuffer(0,0,s->width,s->height,0,0,d->width,d->height,GL_DEPTH_BUFFER_BIT,GL_NEAREST);
+        glBlitFramebuffer(b.x0,b.y0,b.x1,b.y1,b.x0,b.y0,b.x1,b.y1,GL_DEPTH_BUFFER_BIT,GL_NEAREST);
         if(r->shader_metrics){r->depth_blits++;r->depth_blit_ns+=profile_elapsed(started);}
     }
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,0,0);
@@ -898,7 +917,7 @@ int rg64_copy_depth(rg64 *r,uint32_t dst,uint32_t src){
                glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
             if(ok){
                 uint64_t started=r->shader_metrics?profile_clock():0;
-                glBlitFramebuffer(0,0,s->width,s->height,0,0,d->width,d->height,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+                glBlitFramebuffer(b.x0,b.y0,b.x1,b.y1,b.x0,b.y0,b.x1,b.y1,GL_COLOR_BUFFER_BIT,GL_NEAREST);
                 if(r->shader_metrics){r->receiver_dz_blits++;r->receiver_dz_blit_ns+=profile_elapsed(started);}
             }
             glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);
@@ -911,6 +930,7 @@ int rg64_copy_depth(rg64 *r,uint32_t dst,uint32_t src){
     int valid=gl_ok(r,"depth copy");
     return ok&&valid;
 }
+int rg64_copy_depth(rg64 *r,uint32_t dst,uint32_t src){return copy_depth_rect(r,dst,src,NULL);}
 static int init_present(rg64 *r){
     if(r->present_program)return 1;
     const char *vs="#version 300 es\nprecision highp float;out vec2 uv;"
@@ -1175,6 +1195,43 @@ static void tile_uniforms(rg64 *r,const MaterialProgram *p,const rg64_material *
     }
 }
 
+static CopyRect full_rect(int w,int h){return (CopyRect){0,0,w,h};}
+static int contains_rect(CopyRect a,CopyRect b){
+    return a.x0<=b.x0&&a.y0<=b.y0&&a.x1>=b.x1&&a.y1>=b.y1;
+}
+static CopyRect union_rect(CopyRect a,CopyRect b){
+    return (CopyRect){a.x0<b.x0?a.x0:b.x0,a.y0<b.y0?a.y0:b.y0,
+        a.x1>b.x1?a.x1:b.x1,a.y1>b.y1?a.y1:b.y1};
+}
+static uint64_t rect_pixels(CopyRect r){return (uint64_t)(r.x1-r.x0)*(uint64_t)(r.y1-r.y0);}
+/* Conservative projected bounds. Positive finite W guarantees that
+ * perspective-divided extrema bound the clipped polygon. If this cannot
+ * be established, or the bounds are empty, use the full image.
+ * One guard pixel protects subpixel raster rounding. The scissor is
+ * already expressed in integer target pixels, with the Y axis inverted. */
+static CopyRect draw_bounds(const rg64 *r,const rg64_vertex *v,size_t count){
+    CopyRect full=full_rect(r->width,r->height);
+    double minx=INFINITY,miny=INFINITY,maxx=-INFINITY,maxy=-INFINITY;
+    for(size_t i=0;i<count;i++){
+        double w=v[i].position[3];
+        if(!isfinite(w)||w<=0)return full;
+        double x=((double)v[i].position[0]/w+1)*r->width*.5;
+        double y=((double)v[i].position[1]/w+1)*r->height*.5;
+        if(!isfinite(x)||!isfinite(y))return full;
+        minx=fmin(minx,x);miny=fmin(miny,y);maxx=fmax(maxx,x);maxy=fmax(maxy,y);
+    }
+    CopyRect b={(int)fmax(0,fmin(r->width,floor(minx)-1)),
+        (int)fmax(0,fmin(r->height,floor(miny)-1)),
+        (int)fmax(0,fmin(r->width,ceil(maxx)+1)),
+        (int)fmax(0,fmin(r->height,ceil(maxy)+1))};
+    if(r->scissor_enabled){
+        CopyRect sc={r->scissor_box[0],r->height-r->scissor_box[1]-r->scissor_box[3],
+                     r->scissor_box[0]+r->scissor_box[2],r->height-r->scissor_box[1]};
+        if(b.x0<sc.x0)b.x0=sc.x0;if(b.y0<sc.y0)b.y0=sc.y0;
+        if(b.x1>sc.x1)b.x1=sc.x1;if(b.y1>sc.y1)b.y1=sc.y1;
+    }
+    return b.x0<b.x1&&b.y0<b.y1?b:full;
+}
 static int valid_draw(const rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count){
     if(!r||r->failed||!s||!v||!count||count%3||count>INT_MAX||count>PTRDIFF_MAX/sizeof *v)return 0;
     if(r->active_color){
@@ -1308,7 +1365,7 @@ static int draw_one(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
         glDrawBuffers(1,buffers);
         glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT1,GL_TEXTURE_2D,0,0);
     }
-    if(s->depth_write&&r->active_depth==r->decal_source)r->decal_source=0;
+    if(s->depth_write&&(r->active_depth==r->decal_source||r->active_depth==r->decal_scratch))r->decal_source=0;
     r->stream_used+=bytes;
     /* A failed upload/draw can leave partially changed GL state or
      * undefined vertex storage. Do not reuse it on an immediate retry.
@@ -1318,12 +1375,33 @@ static int draw_one(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
     if(r->profiling)r->profile.draw_driver_ns+=profile_elapsed(started);
     return 1;
 }
+/* Refresh an immutable depth snapshot for the complete ordered batch.
+ * The region cache is valid only for one source generation; all existing
+ * depth mutation boundaries reset decal_source. Expanding the rectangle
+ * recopies its union: no holes can be mistaken for valid pixels. */
+static int ensure_decal_snapshot(rg64 *r,CopyRect needed){
+    if(r->decal_source==r->active_depth&&contains_rect(r->decal_valid,needed))return 1;
+    Image *scratch=find_image(r->depths,r->decal_scratch);
+    if(scratch&&(scratch->width!=r->width||scratch->height!=r->height)){
+        if(!rg64_depth_delete(r,r->decal_scratch))return 0;
+        r->decal_scratch=0;
+    }
+    if(!r->decal_scratch)r->decal_scratch=rg64_depth_create(r,r->width,r->height);
+    if(!r->decal_scratch)return 0;
+    if(r->decal_source==r->active_depth)needed=union_rect(r->decal_valid,needed);
+    if(!copy_depth_rect(r,r->decal_scratch,r->active_depth,&needed))return 0;
+    r->decal_source=r->active_depth;r->decal_valid=needed;r->decal_depth_blits++;
+    if(r->shader_metrics)r->decal_snapshot_bytes+=rect_pixels(needed)*(r->receiver_dz?4u:3u);
+    return 1;
+}
 /* Read/modify/write must observe the destination before each primitive,
  * including overlapping triangles in a single submitted batch. The
  * ordinary GLES path still batches unchanged. This diagnostic path
  * copies only on explicit opt-in and never samples an attached color. */
 static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count,int resident_decal){
     if(!valid_draw(r,s,m,v,count))return 0;
+    if(resident_decal&&!r->decal_direct&&r->decal_region&&
+       !ensure_decal_snapshot(r,draw_bounds(r,v,count)))return 0;
     if(!m||!s->blend||!r->material_memory_blend)
         return draw_one(r,s,m,v,count,resident_decal,0);
     if(!r->active_color||!r->color_quantization)return 0;
@@ -1336,9 +1414,10 @@ static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
     if(!r->blend_scratch)return 0;
     for(size_t i=0;i<count;i+=3){
         uint64_t started=r->shader_metrics?profile_clock():0;
-        if(!rg64_copy_color(r,r->blend_scratch,r->active_color)){r->failed=1;return 0;}
+        CopyRect b=r->memory_blend_region?draw_bounds(r,v+i,3):full_rect(r->width,r->height);
+        if(!copy_color_rect(r,r->blend_scratch,r->active_color,&b)){r->failed=1;return 0;}
         if(r->shader_metrics){
-            r->memory_blend_copies++;r->memory_blend_bytes+=(uint64_t)r->width*r->height*4u;
+            r->memory_blend_copies++;r->memory_blend_bytes+=rect_pixels(b)*4u;
             r->memory_blend_copy_ns+=profile_elapsed(started);
         }
         if(!draw_one(r,s,m,v+i,3,resident_decal,1)){r->failed=1;return 0;}
@@ -1457,18 +1536,8 @@ int rg64_submit_resident_decal(rg64 *r,const rg64_state *s,const rg64_material *
     /* A queued depth-writing batch may not have invalidated the snapshot
        yet. Flush it before testing the cached source; preserve decal runs. */
     if(r->batch_count&&r->batch_state.depth_write&&!rg64_flush(r))return 0;
-    if(!r->decal_direct&&r->decal_source!=r->active_depth){
-        Image *scratch=find_image(r->depths,r->decal_scratch);
-        if(scratch&&(scratch->width!=r->width||scratch->height!=r->height)){
-            if(!rg64_depth_delete(r,r->decal_scratch))return 0;
-            r->decal_scratch=0;
-        }
-        if(!r->decal_scratch)r->decal_scratch=rg64_depth_create(r,r->width,r->height);
-        if(!r->decal_scratch||!rg64_copy_depth(r,r->decal_scratch,r->active_depth))return 0;
-        r->decal_source=r->active_depth;
-        r->decal_depth_blits++;
-        if(r->shader_metrics)r->decal_snapshot_bytes+=(uint64_t)r->width*r->height*(r->receiver_dz?4u:3u);
-    }
+    if(!r->decal_direct&&!r->decal_region&&
+       !ensure_decal_snapshot(r,full_rect(r->width,r->height)))return 0;
     rg64_state candidate=*s;candidate.depth_test=0;
     return submit(r,&candidate,m,v,count,r->receiver_dz?RG64_DEPTH_RECEIVER_DECAL:RG64_DEPTH_RESIDENT);
 }

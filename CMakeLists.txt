@@ -133,6 +133,14 @@ set_tests_properties(texture-order-optimized PROPERTIES ENVIRONMENT "EGL_PLATFOR
 
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    add_executable(rgds64-region-copy tests/region-copy.c)
+    target_link_libraries(rgds64-region-copy PRIVATE rgds64)
+    if(RG64_GRAPHICS_INCLUDE)
+        target_include_directories(rgds64-region-copy PRIVATE "${RG64_GRAPHICS_INCLUDE}")
+    endif()
+    target_link_options(rgds64-region-copy PRIVATE "-Wl,--wrap=glBlitFramebuffer")
+    add_test(NAME regional-copy-rgba COMMAND rgds64-region-copy)
+    set_tests_properties(regional-copy-rgba PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1")
     add_executable(rgds64-shader-reuse tests/shader-reuse.c)
     target_link_libraries(rgds64-shader-reuse PRIVATE rgds64)
     if(RG64_GRAPHICS_INCLUDE)
