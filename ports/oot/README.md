@@ -22,3 +22,7 @@ approve remaining semantic layout changes or certify bootability.
 
 Use the existing ARM32 port as a reference and test the new isolated
 installation on the device before merging or changing the stable branch.
+
+## Delivery order
+
+The [native-clean roadmap](https://github.com/Luiz-Wendland/oot-rgds-test/blob/experimental/native-clean/docs/NATIVE-CLEAN.md#roadmap-and-gates) is the source of truth for feature scope. Phase 1 is minimal 20 Hz gameplay at 320x240. Phase 2 covers the donor-style performance overlay, shared SM64 menu on the top panel, four fixed resolutions, 20/30/60 presentation, native save states and fast-forward. Phase 3 covers dual-screen integration, translations and broader Miyoo enhancements. Do not change runtime pins until the previous device gate passes.
