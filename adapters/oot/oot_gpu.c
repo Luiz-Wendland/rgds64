@@ -49,7 +49,9 @@ static struct {
     struct {uint32_t color_addr,depth_addr,color,depth,scratch;int phase,color_clear,depth_clear,valid;uint64_t draws,exports;} preview;
     int sc[4],failed,live,approx_blend,approx_depth,approx_fog,approx_alpha;
     uint64_t triangles,rectangles,uploads,bg_draws,bg_uploads,bg_hits,bg_resident,generation;
-    uint64_t depth_cache_hits,resident_copies,live_epoch;
+    uint64_t depth_cache_hits,depth_far_hits,resident_copies,live_epoch;
+    /* 20x15 16px tiles. A bit is set only if all samples are known far. */
+    uint32_t far_mask[MAX_IMAGES][15];
     uint32_t copy_source;
     int copy_pending;
     struct {uint32_t address;int x,y;uint32_t word;uint64_t generation;} depth_cache[64];
@@ -172,7 +174,9 @@ static int init_depth(Img *d){
         a.approx_depth++;break;
     }
     if(!clear_depth(d,1.f,0,0,W,H))return 0;
-    d->initialized=1;d->generation=++a.generation;return 1;
+    d->initialized=1;d->generation=++a.generation;
+    if(a.live)for(unsigned y=0;y<15;y++)a.far_mask[d-a.depth][y]=0xfffffu;
+    return 1;
 }
 static int target(int use_depth){
     if(a.failed)return 0;
@@ -206,14 +210,49 @@ static void mark_color_write(void){
     if(a.preview.phase==2&&a.bound_c==a.preview.color){a.preview.draws++;return;}
     if(a.live)for(unsigned i=0;i<a.nc;++i)if(a.color[i].id==a.bound_c)color_written(&a.color[i]);
 }
-static void mark_depth_write(void){
+static int mark_depth_write(void){
     if(a.live)for(unsigned i=0;i<a.nd;++i)if(a.depth[i].id==a.bound_d){
         Img *d=&a.depth[i];d->generation=++a.generation;
         for(unsigned j=0;j<a.nc;j++)if(a.color[j].addr==d->addr){
             a.color[j].initialized=0;a.color[j].dirty=0;a.color[j].ready_generation=0;
             a.color[j].generation=++a.generation;
         }
+        return (int)i;
     }
+    return -1;
+}
+/* Invalidate every tile potentially touched by a depth-writing primitive.
+   Only fully cleared tiles regain known-far status. Never infer depth from
+   a guessed triangle coverage or return stale cache after a draw. */
+static void depth_tiles(int index,int x0,int y0,int x1,int y1,int far_clear){
+    if(index<0)return;
+    x0=clampi(x0,W);x1=clampi(x1,W);y0=clampi(y0,H);y1=clampi(y1,H);
+    if(x0>=x1||y0>=y1)return;
+    unsigned first=(unsigned)x0/16,last=((unsigned)x1-1)/16;
+    uint32_t affected=((2u<<last)-1u)&~((1u<<first)-1u);
+    if(!far_clear){
+        for(unsigned y=(unsigned)y0/16;y<=((unsigned)y1-1)/16;y++)a.far_mask[index][y]&=~affected;
+        return;
+    }
+    /* A partial far clear cannot make a mixed tile uniform. Already-far
+       tiles remain far, while fully covered tiles become far. */
+    unsigned left=((unsigned)x0+15)/16,right=(unsigned)x1/16;
+    uint32_t full=right>left?((1u<<right)-1u)&~((1u<<left)-1u):0;
+    for(unsigned y=((unsigned)y0+15)/16;y<(unsigned)y1/16;y++)a.far_mask[index][y]|=full;
+}
+static void depth_triangle(const GxVtx *p,const GxVtx *q,const GxVtx *r){
+    int index=mark_depth_write();if(index<0)return;
+    float x0=fminf(p->sx,fminf(q->sx,r->sx)),x1=fmaxf(p->sx,fmaxf(q->sx,r->sx));
+    float y0=fminf(p->sy,fminf(q->sy,r->sy)),y1=fmaxf(p->sy,fmaxf(q->sy,r->sy));
+    /* Clamp before float-to-int conversion. Extra pixel on all sides is
+       conservative for edge/rounding behavior of the GPU rasterizer. */
+    int l=(int)floorf(fmaxf(0.f,fminf(W,x0-1.f))),rr=(int)ceilf(fmaxf(0.f,fminf(W,x1+1.f)));
+    int top=(int)floorf(fmaxf(0.f,fminf(H,y0-1.f))),bt=(int)ceilf(fmaxf(0.f,fminf(H,y1+1.f)));
+    if(a.sc[0]>=0){
+        if(l<a.sc[0])l=a.sc[0];if(top<a.sc[1])top=a.sc[1];
+        if(rr>a.sc[2])rr=a.sc[2];if(bt>a.sc[3])bt=a.sc[3];
+    }
+    depth_tiles(index,l,top,rr,bt,0);
 }
 static uint32_t texture(const GxTex *t){
     if(!t||!t->px)return 0;
@@ -422,7 +461,7 @@ void oot_gpu_tri(const GxVtx *p,const GxVtx *q,const GxVtx *r){
         if(!probe_begin(&probe,x0,y0,x1,y1))return;
     }
     if(!rg64_submit_material(a.r,&s,&m,v,3)){fail("triangle submission");return;}
-    mark_color_write();if(s.depth_write)mark_depth_write();
+    mark_color_write();if(s.depth_write)depth_triangle(p,q,r);
     if(!probe_end(&probe,"triangle",&s,zmin,zmax))return;
     a.triangles++;
 }
@@ -501,7 +540,8 @@ void oot_gpu_fill(uint32_t w0,uint32_t w1){
                 b[1]>(int)gx.scissorY0?b[1]:(int)gx.scissorY0,
                 b[2]<(int)gx.scissorX1?b[2]:(int)gx.scissorX1,
                 b[3]<(int)gx.scissorY1?b[3]:(int)gx.scissorY1))return;
-            mark_depth_write();
+            int index=mark_depth_write();
+            depth_tiles(index,a.sc[0],a.sc[1],a.sc[2],a.sc[3],hi>>2==0x3fffu);
             if(probe_hits(b[0],b[1],b[2],b[3])&&probe_budget())
                 fprintf(stderr,"Probe: event=%u kind=depth-clear xy=%d,%d cmd=%08x depth=%08x z=%.7g\n",
                     a.probe_events,a.probe_x,a.probe_y,(unsigned)gx.curCmd,
@@ -870,6 +910,9 @@ int oot_gpu_live_invalidate(uint32_t address,uint32_t bytes){
 int oot_gpu_live_depth(uint32_t address,int x,int y,uint32_t *word){
     if(!a.live||a.failed||!word||x<0||y<0||x>=W||y>=H||!valid_range(address,W*H*2u))return 0;
     for(unsigned i=0;i<a.nd;++i)if(a.depth[i].addr==address&&a.depth[i].initialized){
+        if(a.far_mask[i][(unsigned)y/16]&(1u<<((unsigned)x/16))){
+            *word=0xfffcu;a.depth_far_hits++;return 1;
+        }
         unsigned slot=((address>>4)^(unsigned)(x*131+y*17))&63u;
         if(a.depth_cache[slot].address==address&&a.depth_cache[slot].x==x&&
            a.depth_cache[slot].y==y&&a.depth_cache[slot].generation==a.depth[i].generation){
@@ -900,6 +943,7 @@ int oot_gpu_live_completed_color(uint32_t address,uint32_t *id,uint64_t *generat
     return 0; /* Unknown, invalidated or not drawn: never upload stale RAM for VI. */
 }
 uint64_t oot_gpu_depth_cache_hits(void){return a.depth_cache_hits;}
+uint64_t oot_gpu_depth_far_hits(void){return a.depth_far_hits;}
 int oot_gpu_live_default_target(void){
     return a.live&&!a.failed&&bind(0,0);
 }

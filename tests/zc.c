@@ -72,13 +72,19 @@ int main(int argc,char **argv){
     CHECK(rg64_zc_stats(z,&r,&copied)&&r.readbacks==2&&copied==initial+(share?0u:4096u));
     const uint32_t clear_depth[]={0xfe000000u,depth,0xff10013fu,depth,
         0xef300000u,0,0xf7000000u,0xfffcfffcu,
-        0xf6000000u|(1276u<<12)|956u,0,0xdf000000u,0};
+        0xf6000000u|(1276u<<12)|956u,0,
+        /* A non-far partial clear invalidates touched tiles only. */
+        0xf7000000u,0,0xf6000000u|(700u<<12)|540u,(600u<<12)|440u,
+        0xdf000000u,0};
     memcpy(dl,clear_depth,sizeof clear_depth);
     CHECK(rg64_zc_task(z,base,&r)&&r.tasks==4&&r.readbacks==2);
-    uint32_t word=0;CHECK(rg64_zc_depth(z,depth,160,120,&word)&&word==0xfffcu);
-    CHECK(rg64_zc_depth(z,depth,160,120,&word)&&word==0xfffcu);
+    uint32_t word=0;
+    CHECK(rg64_zc_depth(z,depth,300,220,&word)&&word==0xfffcu);
+    CHECK(rg64_zc_stats(z,&r,&copied)&&r.readbacks==2);
+    CHECK(rg64_zc_depth(z,depth,160,120,&word)&&word==0);
+    CHECK(rg64_zc_depth(z,depth,160,120,&word)&&word==0);
     CHECK(rg64_zc_present(z,color));
-    CHECK(rg64_zc_stats(z,&r,&copied)&&r.readbacks==3&&r.depth_queries==2&&r.tasks==4);
+    CHECK(rg64_zc_stats(z,&r,&copied)&&r.readbacks==3&&r.depth_queries==3&&r.tasks==4);
     CHECK(rg64_zc_present(z,0));
     /* Exercise S2DEX and custom resident-copy tags through the same real
        display-list interpreter and mixed-ABI protocol used by the game. */

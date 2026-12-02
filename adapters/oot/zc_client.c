@@ -28,7 +28,7 @@ struct rg64_zc {
     uint8_t *mirror,*baseline;
     rg64_zc_control *control;
     uint32_t shared,end,sequence,completed_tasks;
-    uint64_t static_copied,static_scanned,static_shared;
+    uint64_t static_copied,static_scanned,static_shared,static_changed_pages;
     int profile;
     rg64_timing refresh_time,task_time,request_time;
     Range maps[MAX_MAPS];unsigned count;
@@ -110,7 +110,7 @@ static int collect_maps(rg64_zc *z,int fd){
         else{
             const uint8_t *src=(const uint8_t*)(uintptr_t)a;
             memcpy(z->mirror+(a-RG64_ZC_BASE),src,b-a);
-            if(perms[1]=='w')memcpy(z->baseline+(a-start),src,b-a);
+            if(perms[1]=='w')memcpy(z->baseline+(a-start),z->mirror+(a-RG64_ZC_BASE),b-a);
             z->static_copied+=b-a;
         }
         cursor=b;
@@ -140,7 +140,12 @@ static void refresh_static(rg64_zc *z){
             const uint8_t *src=(const uint8_t*)(uintptr_t)p;uint8_t *old=z->baseline+(p-start);
             z->static_scanned+=n;
             if(memcmp(src,old,n)){
-                memcpy(z->mirror+(p-RG64_ZC_BASE),src,n);memcpy(old,src,n);z->static_copied+=n;
+                /* One source snapshot: baseline and mirror must contain
+                   identical bytes even if another game thread subsequently
+                   changes a static page. This does not replace guest
+                   ownership barriers for actively written resources. */
+                memcpy(old,src,n);memcpy(z->mirror+(p-RG64_ZC_BASE),old,n);
+                z->static_copied+=n;z->static_changed_pages++;
             }
             p+=n;
         }
@@ -305,8 +310,9 @@ int rg64_zc_stats(rg64_zc *z,rg64_zc_reply *r,uint64_t *copied){
     pthread_mutex_lock(&z->lock);
     int ok=request(z,RG64_ZC_STATS,0,0,0,0,r);*copied=z->static_copied;
     if(z->profile){
-        fprintf(stderr,"[zc-static] shared_static_bytes=%llu scanned_bytes=%llu copied_bytes=%llu\n",
-            (unsigned long long)z->static_shared,(unsigned long long)z->static_scanned,(unsigned long long)z->static_copied);
+        fprintf(stderr,"[zc-static] shared_static_bytes=%llu scanned_bytes=%llu copied_bytes=%llu changed_pages=%llu\n",
+            (unsigned long long)z->static_shared,(unsigned long long)z->static_scanned,
+            (unsigned long long)z->static_copied,(unsigned long long)z->static_changed_pages);
         rg64_timing_log("client","refresh",&z->refresh_time);
         rg64_timing_log("client","task_roundtrip",&z->task_time);
         rg64_timing_log("client","ipc_all_ops",&z->request_time);

@@ -36,6 +36,7 @@ int oot_gpu_live_color_generation(uint32_t address,uint32_t *id,uint64_t *genera
 /* Lookup only. Unknown/invalidated/not-completed color returns zero. */
 int oot_gpu_live_completed_color(uint32_t address,uint32_t *id,uint64_t *generation,uint64_t *task);
 uint64_t oot_gpu_depth_cache_hits(void);
+uint64_t oot_gpu_depth_far_hits(void);
 int oot_gpu_live_sync(uint32_t address,uint32_t bytes,uint32_t *addresses,unsigned capacity,uint32_t *count);
 int oot_gpu_live_invalidate(uint32_t address,uint32_t bytes);
 int oot_gpu_live_depth(uint32_t address,int x,int y,uint32_t *word);

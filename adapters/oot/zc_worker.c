@@ -306,7 +306,8 @@ done:
             (unsigned long long)w.vi_unchanged,w.presents,(unsigned long long)bg[0],
             (unsigned long long)bg[1],(unsigned long long)bg[2],(unsigned long long)bg[3],
             (unsigned long long)oot_gpu_depth_cache_hits());
-        fprintf(stderr,"[zc-resident] explicit_gpu_copies=%llu\n",(unsigned long long)oot_gpu_resident_copies());
+        fprintf(stderr,"[zc-resident] explicit_gpu_copies=%llu depth_known_far_hits=%llu\n",
+            (unsigned long long)oot_gpu_resident_copies(),(unsigned long long)oot_gpu_depth_far_hits());
         rg64_timing_log("worker","task",&w.task_time);rg64_timing_log("worker","interpret",&w.decode_time);
         rg64_timing_log("worker","flush",&w.flush_time);rg64_timing_log("worker","present",&w.present_time);
         rg64_timing_log("worker","swap",&w.swap_time);rg64_timing_log("worker","depth",&w.depth_time);
