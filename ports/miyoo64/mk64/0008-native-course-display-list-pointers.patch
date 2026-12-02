@@ -1,0 +1,50 @@
+--- a/mario-kart-64/base-psp/src/racing/render_courses.c
++++ b/mario-kart-64/base-psp/src/racing/render_courses.c
+@@ -4,6 +4,10 @@
+ #include <common_structs.h>
+ #include <defines.h>
+ #include <course.h>
++#ifdef RGDS_BANANAOS
++#include <string.h>
++#include "port/port.h"
++#endif
+
+ #include "render_courses.h"
+ #include "code_800029B0.h"
+@@ -74,10 +78,16 @@
+ void render_course_segments(uintptr_t addr, struct UnkStruct_800DC5EC* arg1) {
+     Player* player = arg1->player;
+     Camera* camera = arg1->camera;
++#ifdef RGDS_BANANAOS
++    /* The table consists of native Gfx pointers, not packed N64 u32 words.
++       Preserve their width both when resolving the table and its entries. */
++    const u8* gfx = port_seg_to_ptr(addr);
++    if (!gfx) return;
++#else
+     u32 segment = SEGMENT_NUMBER2(addr);
+     u32 offset = SEGMENT_OFFSET(addr);
+-    //! @todo Should be Gfx*
+     s32* gfx = (s32*) SEGMENT_TO_PTR(segment, offset);
++#endif
+     s16 direction;
+     s16 index;
+     s16 sp1E;
+@@ -175,9 +185,18 @@
+         }
+     }
+
++#ifdef RGDS_BANANAOS
++    if (index <= 0 || index == 255) return;
++    arg1->pathCounter = index;
++    const size_t slot = ((size_t)index - 1) * 4 + direction;
++    const Gfx* target;
++    memcpy(&target, gfx + slot * sizeof target, sizeof target);
++    gSPDisplayList(gDisplayListHead++, target);
++#else
+     arg1->pathCounter = index;
+     index = ((index - 1) * 4) + direction;
+     gSPDisplayList(gDisplayListHead++, gfx[index]);
++#endif
+ }
+
+ void func_80291198(void) {

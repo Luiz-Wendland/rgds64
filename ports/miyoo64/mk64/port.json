@@ -13,7 +13,8 @@
     "0004-lp64-first-race.patch",
     "0005-pace-native-game-loop.patch",
     "0006-issue6-render-and-fault-logging.patch",
-    "0007-stability-cache-and-display-lists.patch"
+    "0007-stability-cache-and-display-lists.patch",
+    "0008-native-course-display-list-pointers.patch"
   ],
   "build": {
     "kind": "rom-free-only",

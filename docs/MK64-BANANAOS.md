@@ -120,3 +120,13 @@ note whether the karts, HUD, and companion map stay on screen.
   map changes. Reopen for records and configuration.
 - This SDL shim reports only one connected controller. Battle, split-screen
   and physical multiplayer were not accepted or unlocked by this work.
+
+### ARM64 track geometry
+
+The device log for D8CFD6E9 reached frame 1828 and exited cleanly but still
+reported NULL display-list calls. The shared track-section renderer fetched
+four-byte slots from native eight-byte pointer tables. Odd slots could read
+the zero upper word of the previous entry; other slots selected the wrong
+geometry. On BananaOS, resolve the table without truncating its base and read
+each native pointer at its full stride. The NULL guard remains defensive.
+ARM32/N64 keep their existing path.
