@@ -58,4 +58,8 @@ initialization. Keep the open descriptor until exit, never unlink the lock
 file, and keep the two ports' lock paths in sync. The kernel releases the
 claim after a crash; an existing unlocked file is normal. A refusal stops
 before initialization with exit status 75. Older builds do not participate,
-and this claim does not serialize shell-only work such as launcher logs.
+and external shell-only work (such as panel handoff) does not take the lock.
+In the experimental SM64 package, only the process holding the claim may
+rotate `run.log` or enter `state/`. Keep the launcher and executable from
+the same revision. Logs from earlier sessions are kept as `run.previous.*`;
+an existing real state directory and its saves are reused unchanged.

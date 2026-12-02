@@ -11,7 +11,7 @@
 
  #ifdef TARGET_WEB
  #include <emscripten.h>
-@@ -281,6 +286,12 @@
+@@ -281,6 +286,17 @@
  }
  #else
  int main(UNUSED int argc, UNUSED char *argv[]) {
@@ -19,6 +19,11 @@
 +    if (rgds_launch_claim() < 0) {
 +        perror("SM64: cannot claim native play session");
 +        return 75;
++    }
++    const char *packaged = getenv("SM64_RGDS_PACKAGED");
++    if (packaged && !strcmp(packaged, "1") && rgds_launch_enter_package() < 0) {
++        perror("SM64: cannot prepare package log or state directory");
++        return 74;
 +    }
 +#endif
      main_func();

@@ -6,8 +6,8 @@ if [ ! -x "$entry/sm64" ]; then
     printf '%s\n' 'Missing private SM64 ARM64 executable.' >&2
     exit 1
 fi
-mkdir -p "$entry/state"
-cd "$entry/state"
+cd "$entry"
+export SM64_RGDS_PACKAGED=1
 export SDL_VIDEODRIVER=offscreen
 export SDL_BANANA_PANELS=stack
 export SM64_RGDS_STACK=1
@@ -22,4 +22,4 @@ case "${RGDS_MENU_PANEL:-bottom}" in
        fi ;;
 esac
 unset EGL_PLATFORM
-exec "$entry/sm64" >"$entry/run.log" 2>&1
+exec "$entry/sm64"
