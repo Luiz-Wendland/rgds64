@@ -1,7 +1,7 @@
 name: Renderer build
 on:
   push:
-    branches: [dev]
+    branches: [dev, experimental/native-portability]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -24,6 +24,7 @@ jobs:
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRG64_OOT_SOURCE=${{ github.workspace }}/donor/oot-miyoo -DRG64_BUILD_SDL2=ON -DRG64_TEST_SDL2_WINDOW=ON
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure
+      - run: sh tools/test-banana-menu.sh
       - name: Package diagnostic binaries
         run: |
           mkdir -p package

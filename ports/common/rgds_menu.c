@@ -7,27 +7,49 @@
 
 #define CHORD (RGDS_F|RGDS_START)
 
-void rgds_menu_init(RgdsMenu *m, const char *path, unsigned normal_fps,
-    unsigned smooth_fps, unsigned override_fps)
+static int mode_index(const RgdsMenu *m,unsigned fps)
 {
-    *m = (RgdsMenu){.fps=smooth_fps, .preferred_fps=smooth_fps, .normal_fps=normal_fps,
-                   .smooth_fps=smooth_fps, .settings_path=path};
-    FILE *f = path ? fopen(path, "r") : NULL;
-    if (f) {
-        char line[64];
-        unsigned fps, hud;
-        char extra;
-        /* Bound input numeric widths and require both values in the same record. */
-        if (fgets(line, sizeof line, f) &&
-            sscanf(line, "RGDSM1 %3u %1u %c", &fps, &hud, &extra) == 2 && hud <= 1 &&
-            (fps == normal_fps || fps == smooth_fps)) {
-            m->fps = m->preferred_fps = fps;
-            m->hud = hud != 0;
+    for(unsigned i=0;i<m->fps_count;i++)
+        if(m->fps_modes[i]==fps)return (int)i;
+    return -1;
+}
+
+bool rgds_menu_init_modes(RgdsMenu *m,const char *path,const unsigned *modes,
+                         unsigned count,unsigned default_fps,unsigned override_fps)
+{
+    if(!m||!modes||!count||count>3)return false;
+    RgdsMenu next={.fps_count=count,.settings_path=path};
+    for(unsigned i=0;i<count;i++){
+        if(!modes[i]||modes[i]>999||(i&&modes[i]<=modes[i-1]))return false;
+        next.fps_modes[i]=modes[i];
+    }
+    if(mode_index(&next,default_fps)<0)return false;
+    next.normal_fps=modes[0];next.smooth_fps=modes[count-1];
+    next.fps=next.preferred_fps=default_fps;
+    FILE *f=path?fopen(path,"r"):NULL;
+    if(f){
+        char line[64],extra;
+        unsigned fps,hud;
+        if(fgets(line,sizeof line,f)&&sscanf(line,"RGDSM1 %3u %1u %c",&fps,&hud,&extra)==2&&
+           hud<=1&&mode_index(&next,fps)>=0){
+            next.fps=next.preferred_fps=fps;
+            next.hud=hud!=0;
         }
         fclose(f);
     }
-    if (override_fps && (override_fps == normal_fps || override_fps == smooth_fps))
-        m->fps = override_fps;
+    if(override_fps&&mode_index(&next,override_fps)>=0)next.fps=override_fps;
+    *m=next;
+    return true;
+}
+
+void rgds_menu_init(RgdsMenu *m,const char *path,unsigned normal_fps,
+                    unsigned smooth_fps,unsigned override_fps)
+{
+    unsigned modes[]={normal_fps,smooth_fps};
+    /* Compatibility entry point: SM64's defaults stay unchanged. */
+    if(!rgds_menu_init_modes(m,path,modes,normal_fps==smooth_fps?1:2,
+                              smooth_fps,override_fps))
+        memset(m,0,sizeof *m);
 }
 
 bool rgds_menu_store(const RgdsMenu *m)
@@ -123,9 +145,11 @@ unsigned rgds_menu_input(RgdsMenu *m, unsigned source, uint16_t held)
     switch (m->selected) {
     case RGDS_RESUME: if (select) close_menu(m); break;
     case RGDS_FPS:
-        if (adjust && m->normal_fps != m->smooth_fps) {
-            m->fps = m->preferred_fps =
-                m->fps == m->smooth_fps ? m->normal_fps : m->smooth_fps;
+        if(adjust&&m->fps_count>1){
+            int i=mode_index(m,m->fps);
+            unsigned delta=(down&RGDS_LEFT)&&!select?m->fps_count-1:1;
+            unsigned next=((unsigned)(i<0?0:i)+delta)%m->fps_count;
+            m->fps=m->preferred_fps=m->fps_modes[next];
             return RGDS_CHANGED;
         }
         break;

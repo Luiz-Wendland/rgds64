@@ -14,6 +14,7 @@ enum rgds_menu_row { RGDS_RESUME, RGDS_FPS, RGDS_HUD, RGDS_HELP, RGDS_QUIT, RGDS
 enum { RGDS_MENU_SOURCES=2 };
 typedef struct {
     unsigned fps, preferred_fps, normal_fps, smooth_fps;
+    unsigned fps_count, fps_modes[3];
     bool hud;
     enum rgds_menu_page page;
     unsigned selected;
@@ -23,6 +24,10 @@ typedef struct {
 /* normal_fps and smooth_fps may be equal for a fixed-rate port. */
 void rgds_menu_init(RgdsMenu *m, const char *path, unsigned normal_fps,
     unsigned smooth_fps, unsigned override_fps);
+/* Per-port capabilities, not simulation speed: 1..3 ascending FPS targets.
+ * Invalid mode lists are rejected without modifying m. */
+bool rgds_menu_init_modes(RgdsMenu *m,const char *path,const unsigned *modes,
+                         unsigned count,unsigned default_fps,unsigned override_fps);
 bool rgds_menu_store(const RgdsMenu *m);
 /* Feed complete snapshots for each source, including on loss of focus/disconnect.
  * An F+START chord is recognized within one source only. */

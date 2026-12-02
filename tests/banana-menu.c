@@ -83,6 +83,23 @@ int main(void)
     assert(f && fputs("RGDSM1 40 5\n", f) >= 0 && !fclose(f));
     rgds_menu_init(&m, path, 30, 60, 0);
     assert(m.fps == 60 && !m.hud);
+    const unsigned zelda[]={20,30,60};
+    assert(rgds_menu_init_modes(&m,path,zelda,3,20,0));
+    assert(m.fps==20&&!m.hud);
+    tap(&m,0,RGDS_F|RGDS_START,0);
+    tap(&m,0,RGDS_DOWN,0);
+    tap(&m,0,RGDS_RIGHT,RGDS_CHANGED);assert(m.fps==30);
+    tap(&m,0,RGDS_OK,RGDS_CHANGED);assert(m.fps==60);
+    tap(&m,0,RGDS_RIGHT,RGDS_CHANGED);assert(m.fps==20);
+    tap(&m,0,RGDS_LEFT,RGDS_CHANGED);assert(m.fps==60);
+    assert(rgds_menu_store(&m));
+    assert(rgds_menu_init_modes(&m,path,zelda,3,20,30));
+    assert(m.fps==30&&m.preferred_fps==60&&rgds_menu_store(&m));
+    assert(rgds_menu_init_modes(&m,path,zelda,3,20,0)&&m.fps==60);
+    const unsigned invalid[]={20,20,60};
+    assert(!rgds_menu_init_modes(&m,path,invalid,3,20,0)&&m.fps==60);
+    assert(!rgds_menu_init_modes(&m,path,zelda,4,20,0)&&m.fps==60);
+    assert(!rgds_menu_init_modes(&m,path,zelda,3,40,0)&&m.fps==60);
     assert(!unlink(path) && !rmdir(dir));
 
     const char *rows[] = {"Resume","30 FPS","HUD","Controls","Exit", NULL, "Test"};

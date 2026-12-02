@@ -40,7 +40,7 @@ def overlay_paths(cfg):
             raise ValueError("overlay source must be a common filename")
         if dst.is_absolute() or not dst.parts or ".." in dst.parts:
             raise ValueError("overlay destination must stay inside donor source")
-        yield PORTS / "common" / name, dst
+        yield ROOT / "ports" / "common" / name, dst
 
 
 def manifest(game):

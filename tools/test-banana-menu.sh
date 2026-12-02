@@ -2,7 +2,7 @@
 # Host tests only. The SDL/GLES check uses synthetic frames and SDL dummy audio.
 set -eu
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-common="$repo/ports/miyoo64/common"
+common="$repo/ports/common"
 run=$(mktemp -d)
 trap 'rm -rf -- "$run"' EXIT
 compiler=${CC:-cc}
