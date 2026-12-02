@@ -42,7 +42,7 @@
 -    if (rgds_swap_window_record(&hud_clock, SDL_GetPerformanceCounter(),
 -                                SDL_GetPerformanceFrequency(), &sample))
 -        snprintf(hud_label, sizeof hud_label, "SWAPS/S %.1f  MAX %.1f MS",
--                  sample.swaps_per_second, sample.max_interval_ms);
+-                 sample.swaps_per_second, sample.max_interval_ms);
 -}
 -
  static void banana_draw_menu(RgdsMenuRect fill, void *ctx,
