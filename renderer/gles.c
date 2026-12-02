@@ -68,6 +68,11 @@ struct rg64 {
     rg64_stats stats;
     rg64_profile profile;
     int profiling, failed;
+    int shader_metrics;
+    uint64_t vertex_compiles, fragment_compiles, program_links;
+    uint64_t compile_failures, link_failures, vertex_ns, fragment_ns, link_ns;
+    uint64_t material_evictions, depth_blits, depth_readbacks, depth_samples;
+    uint64_t depth_blit_ns, depth_readback_ns;
 };
 static int flush_pending(rg64 *r, int reason);
 static int tile_equal(const rg64_tile *a,const rg64_tile *b);
@@ -147,13 +152,19 @@ enum { FLUSH_BOUNDARY, FLUSH_STATE, FLUSH_CAPACITY };
 static void err(char *out, size_t n, const char *msg) {
     if (out && n) snprintf(out, n, "%s", msg);
 }
-static GLuint shader(GLenum type, const char *source, char *out, size_t n) {
+static GLuint shader(rg64 *r, GLenum type, const char *source, char *out, size_t n) {
     GLuint s = glCreateShader(type);
-    if (!s) {err(out,n,"glCreateShader failed");return 0;}
+    if (!s) {if(r->shader_metrics)r->compile_failures++;err(out,n,"glCreateShader failed");return 0;}
+    uint64_t started=r->shader_metrics?profile_clock():0;
     glShaderSource(s, 1, &source, NULL);
     glCompileShader(s);
     GLint ok = 0;
     glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    if(r->shader_metrics){
+        if(type==GL_VERTEX_SHADER){r->vertex_compiles++;r->vertex_ns+=profile_elapsed(started);}
+        else{r->fragment_compiles++;r->fragment_ns+=profile_elapsed(started);}
+        if(!ok)r->compile_failures++;
+    }
     if (!ok) {
         char log[1024]="shader compilation failed"; glGetShaderInfoLog(s, sizeof log, NULL, log);
         err(out,n,log); glDeleteShader(s); return 0;
@@ -162,11 +173,13 @@ static GLuint shader(GLenum type, const char *source, char *out, size_t n) {
 }
 /* Link without transferring ownership of either shader. The retained
  * material vertex shader belongs to this renderer's context. */
-static GLuint link_program(GLuint v,GLuint f,char *out,size_t n){
+static GLuint link_program(rg64 *r,GLuint v,GLuint f,char *out,size_t n){
     GLuint program=glCreateProgram();
-    if(!program){err(out,n,"glCreateProgram failed");return 0;}
+    if(!program){if(r->shader_metrics)r->link_failures++;err(out,n,"glCreateProgram failed");return 0;}
+    uint64_t started=r->shader_metrics?profile_clock():0;
     glAttachShader(program,v);glAttachShader(program,f);glLinkProgram(program);
     GLint ok=0;glGetProgramiv(program,GL_LINK_STATUS,&ok);
+    if(r->shader_metrics){r->program_links++;r->link_ns+=profile_elapsed(started);if(!ok)r->link_failures++;}
     if(!ok){
         char log[1024]="program link failed";
         glGetProgramInfoLog(program,sizeof log,NULL,log);
@@ -194,14 +207,15 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m,int resi
     char fragment[8192],log[1024]="shader compile failed";
     rg64_decode_combiner(&c,w0,m->combine_w1);
     if(!rg64_combiner_fragment(&c,m->cycles,tile_modes,resident_decal,fragment,sizeof fragment))return NULL;
-    GLuint f=shader(GL_FRAGMENT_SHADER,fragment,log,sizeof log);
+    GLuint f=shader(r,GL_FRAGMENT_SHADER,fragment,log,sizeof log);
     if(!f){fprintf(stderr,"rgds64: %s\n",log);return NULL;}
-    GLuint program=link_program(r->material_vertex_shader,f,log,sizeof log);
+    GLuint program=link_program(r,r->material_vertex_shader,f,log,sizeof log);
     glDeleteShader(f);
     if(!program){fprintf(stderr,"rgds64: %s\n",log);return NULL;}
     /* Keep the victim intact until the replacement has linked. */
     if(slot->program){
         if(r->profiling)r->profile.shader_evictions++;
+        if(r->shader_metrics)r->material_evictions++;
         glDeleteProgram(slot->program);
     }
     *slot=(MaterialProgram){.w0=w0,.w1=m->combine_w1,.cycles=m->cycles,.modes=modes,.program=program,
@@ -223,11 +237,11 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m,int resi
 }
 static int init_gl(rg64 *r, char *out, size_t n) {
     const char *fs = "#version 300 es\nprecision highp float;in vec2 t;in vec4 shade;uniform sampler2D tex;uniform highp int affine_shade;out vec4 frag;void main(){frag=texture(tex,t)*(affine_shade!=0?shade*gl_FragCoord.w:shade);}\n";
-    r->material_vertex_shader=shader(GL_VERTEX_SHADER,vertex_source,out,n);
+    r->material_vertex_shader=shader(r,GL_VERTEX_SHADER,vertex_source,out,n);
     if(!r->material_vertex_shader)return 0;
-    GLuint f=shader(GL_FRAGMENT_SHADER,fs,out,n);
+    GLuint f=shader(r,GL_FRAGMENT_SHADER,fs,out,n);
     if(!f)return 0;
-    r->program=link_program(r->material_vertex_shader,f,out,n);
+    r->program=link_program(r,r->material_vertex_shader,f,out,n);
     glDeleteShader(f);
     if(!r->program)return 0;
     use_program(r,r->program);
@@ -254,6 +268,8 @@ static rg64 *allocate_renderer(int w,int h,char *out,size_t n){
     if(w<=0||h<=0){err(out,n,"invalid dimensions");return NULL;}
     rg64 *r=calloc(1,sizeof *r);
     if(!r){err(out,n,"out of memory");return NULL;}
+    const char *metrics=getenv("RG64_RENDERER_METRICS");
+    r->shader_metrics=metrics&&strcmp(metrics,"1")==0;
     r->display=EGL_NO_DISPLAY;r->surface=EGL_NO_SURFACE;r->context=EGL_NO_CONTEXT;
     r->width=r->surface_width=w;r->height=r->surface_height=h;
     r->depth_enabled=r->depth_write=r->depth_func=r->blend_enabled=r->basic_affine=-1;
@@ -390,6 +406,17 @@ void rg64_destroy(rg64 *r) {
         }
     }
     free_images(r->colors,0,0);free_images(r->depths,1,0);free_images(r->textures,0,0);
+    if(r->shader_metrics){
+        fprintf(stderr,"[rg64-renderer-metrics] vertex_compiles=%llu fragment_compiles=%llu program_links=%llu compile_failures=%llu link_failures=%llu vertex_ns=%llu fragment_ns=%llu link_ns=%llu cache_hits=%llu cache_misses=%llu evictions=%llu depth_blits=%llu depth_readbacks=%llu depth_samples=%llu depth_blit_ns=%llu depth_readback_ns=%llu\n",
+            (unsigned long long)r->vertex_compiles,(unsigned long long)r->fragment_compiles,
+            (unsigned long long)r->program_links,(unsigned long long)r->compile_failures,
+            (unsigned long long)r->link_failures,(unsigned long long)r->vertex_ns,
+            (unsigned long long)r->fragment_ns,(unsigned long long)r->link_ns,
+            (unsigned long long)r->stats.shader_hits,(unsigned long long)r->stats.shader_misses,
+            (unsigned long long)r->material_evictions,(unsigned long long)r->depth_blits,
+            (unsigned long long)r->depth_readbacks,(unsigned long long)r->depth_samples,
+            (unsigned long long)r->depth_blit_ns,(unsigned long long)r->depth_readback_ns);
+    }
     free(r);
 }
 int rg64_clear(rg64 *r,unsigned mask,const float rgba[4],float depth){
@@ -612,7 +639,11 @@ int rg64_copy_depth(rg64 *r,uint32_t dst,uint32_t src){
     int ok=glCheckFramebufferStatus(GL_READ_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE&&
            glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
     glDisable(GL_SCISSOR_TEST);
-    if(ok)glBlitFramebuffer(0,0,s->width,s->height,0,0,d->width,d->height,GL_DEPTH_BUFFER_BIT,GL_NEAREST);
+    if(ok){
+        uint64_t started=r->shader_metrics?profile_clock():0;
+        glBlitFramebuffer(0,0,s->width,s->height,0,0,d->width,d->height,GL_DEPTH_BUFFER_BIT,GL_NEAREST);
+        if(r->shader_metrics){r->depth_blits++;r->depth_blit_ns+=profile_elapsed(started);}
+    }
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,0,0);
     glReadBuffer(color);
     glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,0,0);
@@ -631,10 +662,10 @@ static int init_present(rg64 *r){
         "uniform sampler2D image;out vec4 frag;"
         "void main(){frag=texture(image,uv);}\n";
     char error[1024]={0};
-    GLuint v=shader(GL_VERTEX_SHADER,vs,error,sizeof error);
-    GLuint f=v?shader(GL_FRAGMENT_SHADER,fs,error,sizeof error):0;
+    GLuint v=shader(r,GL_VERTEX_SHADER,vs,error,sizeof error);
+    GLuint f=v?shader(r,GL_FRAGMENT_SHADER,fs,error,sizeof error):0;
     GLuint program=0;
-    if(v&&f)program=link_program(v,f,error,sizeof error);
+    if(v&&f)program=link_program(r,v,f,error,sizeof error);
     if(v)glDeleteShader(v);
     if(f)glDeleteShader(f);
     if(!program){fprintf(stderr,"RGDS64 present shader: %s\n",error);return 0;}
@@ -668,9 +699,9 @@ static int init_background(rg64 *r){
         "vec4 c=texelFetch(image,q,0);if(flags.z!=0&&c.a<0.5)discard;"
         "frag=vec4(c.rgb,flags.w!=0?1.0:c.a);}\n";
     char error[1024]={0};
-    GLuint v=shader(GL_VERTEX_SHADER,vs,error,sizeof error);
-    GLuint f=v?shader(GL_FRAGMENT_SHADER,fs,error,sizeof error):0,program=0;
-    if(v&&f)program=link_program(v,f,error,sizeof error);
+    GLuint v=shader(r,GL_VERTEX_SHADER,vs,error,sizeof error);
+    GLuint f=v?shader(r,GL_FRAGMENT_SHADER,fs,error,sizeof error):0,program=0;
+    if(v&&f)program=link_program(r,v,f,error,sizeof error);
     if(v)glDeleteShader(v);
     if(f)glDeleteShader(f);
     if(!program){fprintf(stderr,"RGDS64 background shader: %s\n",error);return 0;}
@@ -717,9 +748,9 @@ static int init_depth_probe(rg64 *r){
         "void main(){uint z=uint(clamp(texelFetch(depth_image,coord[int(gl_FragCoord.x)],0).r,0.0,1.0)*262143.0+0.5);"
         "frag=vec4(float(z&255u),float((z>>8)&255u),float((z>>16)&255u),255.0)/255.0;}\n";
     char error[1024]={0};
-    GLuint v=shader(GL_VERTEX_SHADER,vs,error,sizeof error);
-    GLuint f=v?shader(GL_FRAGMENT_SHADER,fs,error,sizeof error):0,program=0;
-    if(v&&f)program=link_program(v,f,error,sizeof error);
+    GLuint v=shader(r,GL_VERTEX_SHADER,vs,error,sizeof error);
+    GLuint f=v?shader(r,GL_FRAGMENT_SHADER,fs,error,sizeof error):0,program=0;
+    if(v&&f)program=link_program(r,v,f,error,sizeof error);
     if(v)glDeleteShader(v);if(f)glDeleteShader(f);
     if(!program){fprintf(stderr,"depth probe shader: %s\n",error);return 0;}
     GLuint color=alloc_texture(r,RG64_DEPTH_BATCH_MAX,1,NULL),fbo=0;
@@ -751,7 +782,9 @@ int rg64_read_depth18_many(rg64 *r,uint32_t depth,const int xy[][2],unsigned cou
     glUniform2iv(r->depth_probe_coord,(GLsizei)count,&coords[0][0]);
     glBindVertexArray(r->present_vao);glDrawArrays(GL_TRIANGLES,0,3);glBindVertexArray(r->vao);
     uint8_t rgba[RG64_DEPTH_BATCH_MAX][4];
+    uint64_t started=r->shader_metrics?profile_clock():0;
     glReadPixels(0,0,(GLsizei)count,1,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
+    if(r->shader_metrics){r->depth_readbacks++;r->depth_samples+=count;r->depth_readback_ns+=profile_elapsed(started);}
     glBindFramebuffer(GL_FRAMEBUFFER,r->active_color?r->target_fbo:0);
     glViewport(0,0,r->width,r->height);
     if(r->scissor_enabled)glEnable(GL_SCISSOR_TEST);
