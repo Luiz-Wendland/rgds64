@@ -66,5 +66,10 @@
     "launcher": "SM64-GLES-exp.sh",
     "directory": "sm64-gles-exp",
     "binary_name": "sm64"
+  },
+  "rgds64_candidate": {
+    "frontend": "fast3d-pc",
+    "startup_shader_source": "src/pc/gfx/gfx_pc.c",
+    "startup_shader_table": "precomp_shaders"
   }
 }
