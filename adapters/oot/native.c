@@ -96,7 +96,7 @@ rg64_oot_native *rg64_oot_native_open(uint32_t end,int width,int height,int atta
     return n;
 }
 int rg64_oot_native_task(rg64_oot_native *n,uintptr_t dl,uint32_t *commands){
-    if(!ready(n)||!commands||!range(n,dl,8,RGDS_MEM_READ)||(dl&7u))return 0;
+    if(!ready(n)||n->prepared||!commands||!range(n,dl,8,RGDS_MEM_READ)||(dl&7u))return 0;
     double t0=oot_gpu_now_ms();
     if(!oot_gpu_live_begin_task())return fail(n);
     const int probe=n->probe_task&&n->tasks+1==n->probe_task;
@@ -171,7 +171,7 @@ int rg64_oot_native_fi_select(rg64_oot_native *n,uintptr_t addr,const Rg64Native
     return 1;
 }
 int rg64_oot_native_prepare_fi(rg64_oot_native *n,const Rg64NativeFiBatch *b,unsigned index){
-    if(!ready(n)||!b||index>=3||!(b->mask&(1u<<index))||!b->ids[index])return 0;
+    if(!ready(n)||n->prepared||!b||index>=3||!(b->mask&(1u<<index))||!b->ids[index])return 0;
     if(n->attach&&!rg64_refresh_drawable(n->r,&n->width,&n->height))return fail(n);
     n->last_valid=1;n->last_color=b->ids[index];n->last_task=b->task;n->last_addr=b->addr;n->last_generation=b->generation;
     n->prepared=1;n->prepared_intermediate=index<2;return RG64_NATIVE_PRESENTED;
@@ -189,6 +189,7 @@ int rg64_oot_native_draw_prepared(rg64_oot_native *n,int x,int y,int w,int h){
 }
 int rg64_oot_native_present_fi(rg64_oot_native *n,const Rg64NativeFiBatch *b,
                                unsigned index,int x,int y,int w,int h){
+    if(!ready(n)||!present_rect_valid(n,x,y,w,h))return 0;
     return rg64_oot_native_prepare_fi(n,b,index)&&rg64_oot_native_draw_prepared(n,x,y,w,h);
 }
 int rg64_oot_native_sync(rg64_oot_native *n,uintptr_t addr,uint32_t bytes){
@@ -208,9 +209,8 @@ int rg64_oot_native_depth(rg64_oot_native *n,uintptr_t addr,const int xy[][2],
     return oot_gpu_live_depth_many((uint32_t)addr,xy,count,words)||fail(n);
 }
 int rg64_oot_native_prepare_present(rg64_oot_native *n,uintptr_t addr,int force){
-    if(!ready(n)||(addr&&!range(n,addr,RG64_OOT_COLOR_BYTES,RGDS_MEM_READ)))return 0;
+    if(!ready(n)||n->prepared||(addr&&!range(n,addr,RG64_OOT_COLOR_BYTES,RGDS_MEM_READ)))return 0;
     if(n->attach&&!rg64_refresh_drawable(n->r,&n->width,&n->height))return fail(n);
-    n->prepared=0;
     uint32_t id=0;uint64_t generation=0,task=0;
     if(addr&&!oot_gpu_live_completed_color((uint32_t)addr,&id,&generation,&task))
         return RG64_NATIVE_DEFERRED;
@@ -221,6 +221,7 @@ int rg64_oot_native_prepare_present(rg64_oot_native *n,uintptr_t addr,int force)
     n->prepared=1;n->prepared_intermediate=0;return RG64_NATIVE_PRESENTED;
 }
 int rg64_oot_native_present(rg64_oot_native *n,uintptr_t addr,int x,int y,int w,int h,int force){
+    if(!ready(n)||!present_rect_valid(n,x,y,w,h))return 0;
     int result=rg64_oot_native_prepare_present(n,addr,force);
     if(result!=RG64_NATIVE_PRESENTED)return result;
     return rg64_oot_native_draw_prepared(n,x,y,w,h);

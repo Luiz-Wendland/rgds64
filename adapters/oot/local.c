@@ -10,6 +10,9 @@
 #include "rgds_menu_draw.h"
 #include "rgds_menu.h"
 #include "rg64_timing.h"
+#ifdef RG64_HAVE_DOBRA
+#include "dobra.h"
+#endif
 #include <time.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -53,6 +56,10 @@ struct rg64_oot_local {
     Rg64NativeFiBatch fi[3];
     uint64_t task_serial,fi_start,fi_dropped,fi_swaps;
     unsigned fi_slot,fi_active;
+#ifdef RG64_HAVE_DOBRA
+    DobraOutput dobra;
+    int dobra_enabled;
+#endif
 };
 enum { MENU_W=512,MENU_H=384 };
 #define NATIVE_VIEW (UINT32_C(1)<<31)
@@ -73,6 +80,9 @@ static uint64_t now_ns(void){
     if(clock_gettime(CLOCK_MONOTONIC,&t))return 0;
     return (uint64_t)t.tv_sec*1000000000u+(uint64_t)t.tv_nsec;
 }
+#ifdef RG64_HAVE_DOBRA
+static uint64_t dobra_clock(void *user){(void)user;return now_ns();}
+#endif
 static int error(rg64_oot_local *s,const char *msg){
     snprintf(s->error,sizeof s->error,"%s",msg);
     fprintf(stderr,"[rgds-local] %s\n",s->error);
@@ -87,6 +97,15 @@ static int init(void *p){
     s->visual_trace=trace&&!strcmp(trace,"1");
     const char *prof=getenv("RGDS_NATIVE_PROFILE");
     s->profiling=prof&&!strcmp(prof,"1");
+#ifdef RG64_HAVE_DOBRA
+    const char *dobra=getenv("RGDS_NATIVE_DOBRA");
+    s->dobra_enabled=dobra&&!strcmp(dobra,"1");
+    if(s->profiling)s->dobra.clock_ns=dobra_clock;
+    if(s->dobra_enabled)fprintf(stderr,"[native-dobra] requested=1; stacked panels only\n");
+#else
+    const char *dobra=getenv("RGDS_NATIVE_DOBRA");
+    if(dobra&&!strcmp(dobra,"1"))return error(s,"Dobra requested but not compiled");
+#endif
     if(c->window&&(!rgds_display_open(&s->display,"RGDS64 native",s->width,s->height,c->swap_interval)||
                    !rgds_display_size(&s->display,&s->width,&s->height)))return error(s,SDL_GetError());
     if(s->width<=0||s->height<=0||c->top_width>(unsigned)s->width||c->top_height>(unsigned)s->height)
@@ -146,8 +165,9 @@ static void menu_rect(void *p,int x,int y,int w,int h,unsigned rgb){
         out[2]=(unsigned char)rgb;out[3]=255;
     }
 }
-static int draw_menu(rg64_oot_local *s,uint32_t ui,int rw,int rh){
+static int prepare_menu(rg64_oot_local *s,uint32_t ui,const void **pixels){
     int open=menu_open(ui),hud=hud_on(ui);
+    *pixels=NULL;
     if(!open&&!hud)return 1;
     int dirty=!s->ui_valid||ui!=s->drawn_ui||(!open&&s->hud_dirty);
     if(!s->menu_pixels){s->menu_pixels=malloc(MENU_W*MENU_H*4u);dirty=1;}
@@ -184,13 +204,61 @@ static int draw_menu(rg64_oot_local *s,uint32_t ui,int rw,int rh){
             s->hud_dirty=0;
         }
     }
+    *pixels=dirty?s->menu_pixels:NULL;
+    return 1;
+}
+static int draw_menu(rg64_oot_local *s,uint32_t ui,int rw,int rh){
+    int open=menu_open(ui),hud=hud_on(ui);
+    if(!open&&!hud)return 1;
+    const void *pixels=NULL;
+    if(!prepare_menu(s,ui,&pixels))return 0;
     RgdsRect region={0,0,rw,rh},fit;
     if(s->config.menu_bottom&&s->height>rh)region=(RgdsRect){0,rh,s->width,s->height-rh};
     else if(open)region=(RgdsRect){rw/10,rh/10,rw*4/5,rh*4/5};
     else region=(RgdsRect){0,0,rw/2,rh/2};
     if(!rgds_layout_fit(region,MENU_W,MENU_H,&fit))return 0;
-    return rg64_oot_native_overlay(s->native,dirty?s->menu_pixels:NULL,MENU_W,MENU_H,fit.x,fit.y,fit.w,fit.h);
+    return rg64_oot_native_overlay(s->native,pixels,MENU_W,MENU_H,fit.x,fit.y,fit.w,fit.h);
 }
+/* One synchronous compose/submit transaction on the owner. Dobra is
+ * responsible for layout and ordering, not VI selection or the FI clock. */
+typedef struct {
+    rg64_oot_local *s;
+    int rw,rh,menu;
+    const void *pixels;
+    uint64_t compose_start,swap_start,done;
+} Compose;
+static int submit_composed(void *user){
+    Compose *c=user;rg64_oot_local *s=c->s;
+    if(s->profiling)rg64_timing_add(&s->compose_time,c->compose_start);
+    if(!s->display.window)return 1; /* headless composition, not a host swap */
+    if(!rg64_oot_native_before_swap(s->native,c->rw,c->rh,s->vi_seen,c->menu,now_ns()))return 0;
+    c->swap_start=(s->visual_trace||s->profiling)?now_ns():0;
+    if(!rgds_display_swap(&s->display))return 0;
+    c->done=now_ns();return 1;
+}
+#ifdef RG64_HAVE_DOBRA
+/* IDs 1/2 are private callback tokens, not GL texture names or guest
+ * addresses. Prepared resident image and cached menu are borrowed only
+ * during this transaction, with no owner request in between. */
+static int dobra_draw(void *user,const DobraLayer *layer,DobraRect d,int clear){
+    Compose *c=user;
+    if(clear&&layer->image==1)
+        return rg64_oot_native_draw_prepared(c->s->native,d.x,d.y,d.w,d.h);
+    if(!clear&&layer->image==2)
+        return rg64_oot_native_overlay(c->s->native,c->pixels,MENU_W,MENU_H,d.x,d.y,d.w,d.h);
+    return 0;
+}
+static int dobra_compose(Compose *c,uint32_t ui){
+    static const DobraBackend backend={dobra_draw,submit_composed};
+    const DobraLayer upper={1,4,3,0},lower={2,MENU_W,MENU_H,0};
+    int show=menu_open(ui)||hud_on(ui);
+    if(show&&!prepare_menu(c->s,ui,&c->pixels))return 0;
+    DobraResult result=dobra_present(&c->s->dobra,c->s->width,c->s->height,c->rw,c->rh,
+        &upper,show?&lower:NULL,&backend,c);
+    if(result!=DOBRA_OK)fprintf(stderr,"[native-dobra] failed result=%d\n",(int)result);
+    return result==DOBRA_OK;
+}
+#endif
 static int tick(void *p){
     rg64_oot_local *s=p;
     if(atomic_load(&s->fatal))return 0;
@@ -253,31 +321,44 @@ static int tick(void *p){
             }
         }else if(!s->pending&&!force)return 1;
     }
+    int use_dobra=0;
+#ifdef RG64_HAVE_DOBRA
+    use_dobra=s->dobra_enabled&&s->config.menu_bottom&&bottom.h>0;
+#endif
     uint64_t compose_start=s->profiling?rg64_now_ns():0;
-    int result=fi_index>=0?rg64_oot_native_present_fi(s->native,&s->fi[s->fi_slot],(unsigned)fi_index,
+    int result;
+    if(use_dobra)result=fi_index>=0?rg64_oot_native_prepare_fi(s->native,&s->fi[s->fi_slot],(unsigned)fi_index):
+        rg64_oot_native_prepare_present(s->native,addr,force);
+    else result=fi_index>=0?rg64_oot_native_present_fi(s->native,&s->fi[s->fi_slot],(unsigned)fi_index,
         (rw-w)/2,(rh-h)/2,w,h):rg64_oot_native_present(s->native,addr,(rw-w)/2,(rh-h)/2,w,h,force);
     if(!result)return error(s,"native VI presentation failed");
     if(result==RG64_NATIVE_DEFERRED){
         if(!ui_changed&&!resize)return 1;
         /* Menu changes must remain visible before the next valid VI frame. */
         addr=s->last_valid?s->last_addr:0;
-        result=rg64_oot_native_present(s->native,addr,(rw-w)/2,(rh-h)/2,w,h,1);
+        result=use_dobra?rg64_oot_native_prepare_present(s->native,addr,1):
+            rg64_oot_native_present(s->native,addr,(rw-w)/2,(rh-h)/2,w,h,1);
         if(result==RG64_NATIVE_DEFERRED){
-            addr=0;result=rg64_oot_native_present(s->native,0,(rw-w)/2,(rh-h)/2,w,h,1);
+            addr=0;result=use_dobra?rg64_oot_native_prepare_present(s->native,0,1):
+                rg64_oot_native_present(s->native,0,(rw-w)/2,(rh-h)/2,w,h,1);
         }
         if(result!=RG64_NATIVE_PRESENTED)return error(s,"native menu fallback failed");
     }else s->pending=0;
     if(result==RG64_NATIVE_PRESENTED){
-        if(!draw_menu(s,ui,rw,rh))return error(s,"native shared menu draw failed");
-        if(s->profiling)rg64_timing_add(&s->compose_time,compose_start);
         int menu=open||ui_changed;
+        Compose composed={.s=s,.rw=rw,.rh=rh,.menu=menu,.compose_start=compose_start};
+#ifdef RG64_HAVE_DOBRA
+        if(use_dobra){
+            if(!dobra_compose(&composed,ui))return error(s,"Dobra compose/submit failed");
+        }else
+#endif
+        {
+            if(!draw_menu(s,ui,rw,rh))return error(s,"native shared menu draw failed");
+            if(!submit_composed(&composed))return error(s,"native compose/submit failed");
+        }
         if(menu)s->menu_redraws++;
         if(s->display.window){
-            if(!rg64_oot_native_before_swap(s->native,rw,rh,s->vi_seen,menu,now_ns()))
-                return error(s,"native before-swap diagnostic failed");
-            uint64_t swap_start=(s->visual_trace||s->profiling)?now_ns():0;
-            if(!rgds_display_swap(&s->display))return error(s,"SDL video error during native swap");
-            uint64_t done=now_ns();
+            uint64_t swap_start=composed.swap_start,done=composed.done;
             s->swaps++;if(menu)s->menu_swaps++;
             if(fi_index>=0&&fi_index<2)s->fi_swaps++;
             if(s->profiling){
@@ -323,6 +404,13 @@ static void close_owner(void *p){
     if(s->task_serial)fprintf(stderr,"[native-fi-schedule] canonical_tasks=%llu intermediate_swaps=%llu dropped=%llu host_swaps=%llu menu_swaps=%llu\n",
         (unsigned long long)s->task_serial,(unsigned long long)s->fi_swaps,
         (unsigned long long)s->fi_dropped,(unsigned long long)s->swaps,(unsigned long long)s->menu_swaps);
+#ifdef RG64_HAVE_DOBRA
+    if(s->dobra_enabled)fprintf(stderr,"[native-dobra] submitted=%llu bad=%llu compose_failed=%llu swap_failed=%llu blocked=%llu last_draw_ns=%llu last_swap_ns=%llu\n",
+        (unsigned long long)s->dobra.submitted,(unsigned long long)s->dobra.metrics.results[DOBRA_BAD_FRAME],
+        (unsigned long long)s->dobra.metrics.results[DOBRA_COMPOSE_FAILED],(unsigned long long)s->dobra.metrics.results[DOBRA_SWAP_FAILED],
+        (unsigned long long)s->dobra.metrics.results[DOBRA_OUTPUT_BLOCKED],(unsigned long long)s->dobra.metrics.last_draw_ns,
+        (unsigned long long)s->dobra.metrics.last_swap_ns);
+#endif
     if(s->native)rg64_oot_native_close(s->native);
     rgds_display_close(&s->display);
     free(s->menu_pixels);s->menu_pixels=NULL;

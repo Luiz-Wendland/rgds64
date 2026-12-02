@@ -474,6 +474,10 @@ if(RG64_OOT_SOURCE)
         target_link_libraries(rgds64-oot-local-test PRIVATE rgds64-oot-local)
         add_test(NAME oot-local-threaded COMMAND rgds64-oot-local-test)
         set_tests_properties(oot-local-threaded PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1" TIMEOUT 60)
+        if(RG64_BUILD_DOBRA)
+            add_test(NAME oot-local-dobra COMMAND rgds64-oot-local-test --dobra)
+            set_tests_properties(oot-local-dobra PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1" TIMEOUT 60)
+        endif()
         add_library(rgds64-oot-zc-client STATIC adapters/oot/zc_client.c)
         target_include_directories(rgds64-oot-zc-client PUBLIC include)
         target_compile_options(rgds64-oot-zc-client PRIVATE -Wall -Wextra -Wpedantic)
@@ -533,6 +537,10 @@ if(RG64_OOT_SOURCE)
             set_tests_properties(oot-local-sdl PROPERTIES
                 ENVIRONMENT "SDL_VIDEODRIVER=x11;SDL_VIDEO_X11_FORCE_EGL=1;LIBGL_ALWAYS_SOFTWARE=1"
                 TIMEOUT 60)
+            if(RG64_BUILD_DOBRA)
+                add_test(NAME oot-local-dobra-sdl COMMAND "${XVFB_RUN}" -a $<TARGET_FILE:rgds64-oot-local-test> --window-dobra)
+                set_tests_properties(oot-local-dobra-sdl PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=x11;SDL_VIDEO_X11_FORCE_EGL=1;LIBGL_ALWAYS_SOFTWARE=1" TIMEOUT 60)
+            endif()
             add_test(NAME oot-local-profile COMMAND "${XVFB_RUN}" -a "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/native-profile.py" $<TARGET_FILE:rgds64-oot-local-test>)
             set_tests_properties(oot-local-profile PROPERTIES

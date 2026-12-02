@@ -29,8 +29,10 @@ static int wait_present(rg64_oot_local *s,uint64_t want,rg64_oot_local_stats *st
     return 0;
 }
 int main(int argc,char **argv){
-    int window=argc==2&&!strcmp(argv[1],"--window");
-    if(argc>1&&!window)return 2;
+    int dobra=argc==2&&(!strcmp(argv[1],"--dobra")||!strcmp(argv[1],"--window-dobra"));
+    int window=argc==2&&(!strcmp(argv[1],"--window")||!strcmp(argv[1],"--window-dobra"));
+    if(argc>1&&!window&&!dobra)return 2;
+    if(dobra&&setenv("RGDS_NATIVE_DOBRA","1",1))return 2;
     const uintptr_t base=0x80000000u,color=base+0x10000u;
     const uint32_t bytes=4u<<20;
     int rc=1;rg64_oot_local *s=NULL;
@@ -40,7 +42,7 @@ int main(int argc,char **argv){
     uint32_t fill[]={0xff10013fu,(uint32_t)color,0xef300000u,0,0xf7000000u,0xf801f801u,
         0xf6000000u|(1276u<<12)|956u,0,0xdf000000u,0};
     memcpy(dl,fill,sizeof fill);memset(fb,0x5a,320*240*2);
-    rg64_oot_local_config cfg={RG64_OOT_LOCAL_ABI,(uint32_t)(base+bytes),window,640,480,640,480,0,0};
+    rg64_oot_local_config cfg={RG64_OOT_LOCAL_ABI,(uint32_t)(base+bytes),window,640,dobra?960:480,640,480,0,dobra};
     char error[512]={0};s=rg64_oot_local_start(&cfg,error,sizeof error);
     if(!s)fprintf(stderr,"%s\n",error);
     CHECK(s);
