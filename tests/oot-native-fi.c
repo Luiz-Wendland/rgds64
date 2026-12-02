@@ -29,9 +29,13 @@ int main(void){
     CHECK(b.mask==7&&b.addr==color&&b.task==1);
     CHECK(rg64_oot_native_fi_select(n,color,&b));
     CHECK(!rg64_oot_native_fi_select(n,color,&b));
+    Rg64NativeFiBatch wrong_image=b;
+    wrong_image.ids[2]=b.ids[0];
+    CHECK(!rg64_oot_native_fi_matches(n,color,&wrong_image));
+    CHECK(!rg64_oot_native_present_fi(n,&wrong_image,2,0,0,320,240));
     for(unsigned i=0;i<3;i++)CHECK(rg64_oot_native_present_fi(n,&b,i,0,0,320,240));
     rg64_stats s;uint64_t tasks,presents;
-    CHECK(rg64_oot_native_stats(n,&s,&tasks,&presents)&&tasks==1&&presents==3&&s.readbacks==0);
+    CHECK(rg64_oot_native_stats(n,&s,&tasks,&presents)&&tasks==1&&presents==3&&s.readbacks==0&&s.color_copies==2);
     CHECK(*(const unsigned char*)color==0x5a);
     /* 30 Hz A/B cadence: only one extra render per canonical task. */
     Rg64NativeFiBatch stale=b;
@@ -44,7 +48,7 @@ int main(void){
     CHECK(rg64_oot_native_present_fi(n,&b,0,0,0,320,240)&&rg64_oot_native_present_fi(n,&b,2,0,0,320,240));
     CHECK(rg64_oot_native_task_fi(n,base,&commands,30,NULL,p+1,sizeof *p,&b)&&b.mask==2);
     CHECK(rg64_oot_native_fi_select(n,color,&b)&&rg64_oot_native_present_fi(n,&b,1,0,0,320,240));
-    CHECK(rg64_oot_native_stats(n,&s,&tasks,&presents)&&tasks==3&&presents==6&&s.readbacks==0);
+    CHECK(rg64_oot_native_stats(n,&s,&tasks,&presents)&&tasks==3&&presents==6&&s.readbacks==0&&s.color_copies==6);
     /* Invalid pose packet: canonical still runs and no extra images are admitted. */
     p[1].step=1;
     CHECK(rg64_oot_native_task_fi(n,base,&commands,60,p,p+1,sizeof *p,&b)&&!b.mask);

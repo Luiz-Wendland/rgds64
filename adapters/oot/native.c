@@ -149,10 +149,9 @@ int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
     uint32_t id;uint64_t gen,task;
     if(valid&&good==want&&oot_gpu_live_completed_color(common,&id,&gen,&task)&&task==n->tasks){
         unsigned mask=want==2?2:want|4;
-        if(mask&4){
-            if(!b->ids[2])b->ids[2]=rg64_color_create(n->r,320,240);
-            if(!b->ids[2]||!rg64_copy_color(n->r,b->ids[2],id))return fail(n);
-        }
+        /* The canonical image is already resident and its generation is
+         * revalidated before each present. It does not need a private copy. */
+        b->ids[2]=(mask&4)?id:0;
         b->addr=common;b->generation=gen;b->task=task;b->mode=mode;b->mask=mask;n->fi_batches++;
     }
     if(valid&&n->attach&&oot_gpu_now_ms()-t0>48.0){b->mask=0;n->cooldown=7;n->fi_budget_skips++;}
@@ -161,7 +160,8 @@ int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
 int rg64_oot_native_fi_matches(rg64_oot_native *n,uintptr_t addr,const Rg64NativeFiBatch *b){
     uint32_t id;uint64_t gen,task;
     return ready(n)&&b&&b->mask&&b->addr==addr&&range(n,addr,RG64_OOT_COLOR_BYTES,RGDS_MEM_READ)&&
-        oot_gpu_live_completed_color((uint32_t)addr,&id,&gen,&task)&&gen==b->generation&&task==b->task;
+        oot_gpu_live_completed_color((uint32_t)addr,&id,&gen,&task)&&gen==b->generation&&task==b->task&&
+        (!(b->mask&4)||b->ids[2]==id);
 }
 int rg64_oot_native_fi_select(rg64_oot_native *n,uintptr_t addr,const Rg64NativeFiBatch *b){
     if(!rg64_oot_native_fi_matches(n,addr,b)||

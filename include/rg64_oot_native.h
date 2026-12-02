@@ -23,7 +23,8 @@ enum { RG64_NATIVE_ERROR=0, RG64_NATIVE_PRESENTED=1,
 rg64_oot_native *rg64_oot_native_open(uint32_t guest_end,int width,int height,
                                     int attach,char *error,size_t error_size);
 int rg64_oot_native_task(rg64_oot_native *n,uintptr_t dl,uint32_t *commands);
-/* Owner-thread-only presentation snapshots. No guest pointers retained.
+/* Owner-thread-only presentation references. No guest pointers retained.
+ * The canonical ID is borrowed and valid only for the named generation.
  * 30 Hz A: step1 + canonical; B: step2 only; 60 Hz: both + canonical.
  * Always execute the canonical task exactly once. */
 typedef struct {
