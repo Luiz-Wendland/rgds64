@@ -29,13 +29,15 @@ that contains the pinned commit. Run from RGDS64:
 ```sh
 python3 tools/miyoo64-port.py prepare sm64 /path/to/miyoo64 /tmp/sm64-private
 sh /tmp/sm64-private/super-mario-64/tools/decomp_data.sh
+# Optional: check the platform/frontend units before providing a ROM.
+python3 tools/miyoo64-port.py preflight sm64 /tmp/sm64-private --sdk /path/to/banana-sdk
 # Copy your own unmodified USA ROM to:
 # /tmp/sm64-private/super-mario-64/port/baserom.us.z64
 python3 tools/miyoo64-port.py build sm64 /tmp/sm64-private /path/to/banana-sdk
 python3 tools/miyoo64-port.py stage sm64 /tmp/sm64-private /tmp/sm64-ports-private
 ```
 
-The SDK is the release-derived BananaOS SDK made by
+For compile-only work, preflight also accepts `--compiler` and `--headers` instead\nof an SDK. It compiles six AArch64 objects; it never links or runs the game.\n\nThe SDK is the release-derived BananaOS SDK made by
 `tools/banana-sdk.sh DOWNLOAD_DIR SDK_DIR`, which requires the pinned
 firmware/toolchain downloads and extraction utilities. The driver checks
 the ROM revision locally, reads the SDK paths without evaluating CMake,
