@@ -126,6 +126,16 @@ index c4d7e4b..7d18d39 100644
  extern struct AudioAPI audio_pulse;
  #define HAVE_PULSE_AUDIO 1
  #else
+diff --git a/super-mario-64/port/src/pc/audio/audio_sdl.c b/super-mario-64/port/src/pc/audio/audio_sdl.c
+index 3f020f9..a964872 100644
+--- a/super-mario-64/port/src/pc/audio/audio_sdl.c
++++ b/super-mario-64/port/src/pc/audio/audio_sdl.c
+@@ -1,4 +1,5 @@
+ #if !defined(_WIN32) && !defined(_WIN64)
++#include <stdio.h>
+ 
+ #ifdef __MINGW32__
+ #include "SDL.h"
 diff --git a/super-mario-64/port/src/pc/controller/controller_entry_point.c b/super-mario-64/port/src/pc/controller/controller_entry_point.c
 index f86cf0d..e6d025c 100644
 --- a/super-mario-64/port/src/pc/controller/controller_entry_point.c
@@ -149,10 +159,18 @@ index f86cf0d..e6d025c 100644
  #endif
      &controller_keyboard,
 diff --git a/super-mario-64/port/src/pc/gfx/gfx_opengl.c b/super-mario-64/port/src/pc/gfx/gfx_opengl.c
-index 7bc9745..e83b974 100644
+index 7bc9745..a9c17d3 100644
 --- a/super-mario-64/port/src/pc/gfx/gfx_opengl.c
 +++ b/super-mario-64/port/src/pc/gfx/gfx_opengl.c
-@@ -175,7 +175,12 @@ static struct ShaderProgram *gfx_opengl_create_and_load_new_shader(uint32_t shad
+@@ -2,6 +2,7 @@
+ 
+ #include <stdint.h>
+ #include <stdbool.h>
++#include <stdio.h>
+ 
+ #ifndef _LANGUAGE_C
+ #define _LANGUAGE_C
+@@ -175,7 +176,12 @@ static struct ShaderProgram *gfx_opengl_create_and_load_new_shader(uint32_t shad
      size_t num_floats = 4;
  
      // Vertex shader
@@ -165,7 +183,7 @@ index 7bc9745..e83b974 100644
      append_line(vs_buf, &vs_len, "attribute vec4 aVtxPos;");
      if (cc_features.used_textures[0] || cc_features.used_textures[1]) {
          append_line(vs_buf, &vs_len, "attribute vec2 aTexCoord;");
-@@ -206,7 +211,12 @@ static struct ShaderProgram *gfx_opengl_create_and_load_new_shader(uint32_t shad
+@@ -206,7 +212,12 @@ static struct ShaderProgram *gfx_opengl_create_and_load_new_shader(uint32_t shad
      append_line(vs_buf, &vs_len, "}");
  
      // Fragment shader
@@ -178,7 +196,7 @@ index 7bc9745..e83b974 100644
      //append_line(fs_buf, &fs_len, "precision mediump float;");
      if (cc_features.used_textures[0] || cc_features.used_textures[1]) {
          append_line(fs_buf, &fs_len, "varying vec2 vTexCoord;");
-@@ -323,8 +333,25 @@ static struct ShaderProgram *gfx_opengl_create_and_load_new_shader(uint32_t shad
+@@ -323,8 +334,25 @@ static struct ShaderProgram *gfx_opengl_create_and_load_new_shader(uint32_t shad
      glAttachShader(shader_program, vertex_shader);
      glAttachShader(shader_program, fragment_shader);
      glLinkProgram(shader_program);
