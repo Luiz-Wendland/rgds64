@@ -77,3 +77,25 @@ a private directory, and may include ROM-derived assets and save data. Never
 attach these files to a public issue or commit them. Only full-redraw tasks are
 suitable initially: resident GPU images, depth and prior render target contents
 are not serialized by this diagnostic. It does not change live frame pacing.
+
+## Experimental live FPS targets (protocol v4)
+
+The optional live path sends fixed-width replacement records in two private
+IPC slots, renders 1/3 and/or 2/3 passes in independent GPU target pools, and
+presents only the matching canonical VI generation. The worker temporarily
+uses a private guest mapping during each extra pass; the canonical shared
+mapping and logical RDP state are restored before the real task. Color and
+depth targets are copied on GPU. Framebuffer-feedback and special preview
+operations can reject an intermediate without changing the canonical task.
+
+The original 30 target alternates 1/3+canonical and 2/3-only presentation;
+60 schedules both intermediate passes and the canonical image. A late
+submission is dropped instead of burst-swapping. Default target remains 20;
+no change to game logic or guarantee of physical 30/60 FPS. The menu and
+mode use one atomic word; lower-screen diagnostics include separate extra,
+dropped, and menu swap counts. RG64_ZC_DISABLE_FI=1 forces canonical rendering.
+
+All version-4 clients and workers must be matched. The new ROM-free live
+regression exercises both cadences, canonical color/depth preservation, the
+menu-open fallback, malformed packets, and AArch64 host execution under Mesa.
+It is not validation of the actual Mali driver, physical scanout or OoT scenes.

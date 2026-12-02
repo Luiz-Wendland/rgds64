@@ -235,7 +235,7 @@ static int fi_due(Worker *w){
     FiBatch *b=&w->fi[w->active_slot];uint64_t now=rg64_now_ns();
     /* On a late wake, discard earlier due frames rather than burst swaps. */
     int newest=-1;
-    for(unsigned i=0;i<3;i++)if((w->active_mask&(1u<<i))&&now>=w->active_start+i*16666667ull)newest=(int)i;
+    for(unsigned i=0;i<3;i++)if((w->active_mask&(1u<<i))&&now>=w->active_start+i*16666667ull){newest=(int)i;if(!w->window)break;}
     if(newest<0)return 1;
     for(int i=0;i<newest;i++)if(w->active_mask&(1u<<i))w->fi_dropped++;
     w->active_mask&=~((2u<<(unsigned)newest)-1u);
@@ -297,7 +297,7 @@ static int fi_render(Worker *w,int mem,void *ram,const rg64_zc_control *c,
     uint64_t start=rg64_now_ns();
     /* Avoid worsening an already overloaded scene. No claim of 60 FPS
        when the actual renderer cannot meet the extra-frame budget. */
-    if(w->task_time.n>=8&&(double)w->task_time.sum/w->task_time.n>40000000.0){
+    if(w->window&&w->task_time.n>=8&&(double)w->task_time.sum/w->task_time.n>40000000.0){
         w->fi_dropped+=(q->y==3?2:1);return 1;
     }
     uint32_t common=0,mask=0;
@@ -315,7 +315,7 @@ static int fi_render(Worker *w,int mem,void *ram,const rg64_zc_control *c,
         if(mapped!=ram||rc<0)return 0;
         if(rc==1&&(!common||common==addr)){common=addr;mask|=1u<<i;}
         else w->fi_dropped++;
-        if(rg64_now_ns()-start>33000000ull&&i==0&&(q->y&2u)){w->fi_dropped++;break;}
+        if(w->window&&rg64_now_ns()-start>33000000ull&&i==0&&(q->y&2u)){w->fi_dropped++;break;}
     }
     /* If the exact cadence cannot be rendered, prefer the canonical image. */
     if(mask!=q->y||!common)return 1;
