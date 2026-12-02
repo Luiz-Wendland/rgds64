@@ -19,7 +19,8 @@ int savestate_slot_valid(int unused) { (void)unused; return 0; }
 void savestate_request_save(int unused) { (void)unused; abort(); }
 void savestate_request_load(int unused) { (void)unused; abort(); }
 static bool active_race;
-bool mk64_hud_read_donor(Mk64RaceHud *r) {
+bool mk64_hud_read_donor(Mk64RaceHud *r,bool with_art) {
+    (void)with_art;
     static const uint8_t map[2]={0xff,0xff};
     ++snapshots;
     const Mk64HudInput state={.active=active_race,.mode=MK64_HUD_GP,
@@ -72,6 +73,17 @@ int main(void) {
     FILE *settings=fopen(getenv("MK64_TEST_SETTINGS"),"r");
     int map=-1,smooth=-1; assert(settings && fscanf(settings,"%d %d",&map,&smooth)==2); fclose(settings);
     assert(map==(getenv("MK64_SETTINGS_READ")?1:0) && smooth==0);
+    if (getenv("MK64_RGDS_STACK")[0]=='1' && !getenv("MK64_SETTINGS_READ")) {
+        SDL_Event touch={.type=SDL_FINGERDOWN};
+        touch.tfinger.x=.5f; touch.tfinger.y=.1f;
+        assert(SDL_PushEvent(&touch)==1 && mk64_banana_pump_menu());
+        touch.tfinger.y=.5f+120.f/960.f; /* third Graphics row, lower panel */
+        assert(SDL_PushEvent(&touch)==1 && mk64_banana_pump_menu());
+        settings=fopen(getenv("MK64_TEST_SETTINGS"),"r");
+        int style=-1; assert(settings && fscanf(settings,"%d %d %d",&map,&smooth,&style)==3);
+        fclose(settings);
+        assert(map==0 && smooth==0 && style==MK64_LAYOUT_CLEAN);
+    }
     key(SDL_SCANCODE_BACKSPACE,true);
     assert(!mk64_banana_pump_menu() && resume_calls==1 && !key_state[SDL_SCANCODE_BACKSPACE]);
     key(SDL_SCANCODE_BACKSPACE,false); assert(!mk64_banana_pump_menu());

@@ -12,7 +12,7 @@ untouched.
   presentation, 4:3 fitting and companion-panel recovery. GPU presentation
   is not GPU replacement of the game's rasterizer.
 - The 320×240 companion surface follows the
-  [3DS port's MK7 layout](https://github.com/siahisaforker/mario-kart-64-3ds-wiiu):
+  [EstebanPdN's MK64 3DS port](https://github.com/EstebanPdN/mario-kart-64-3ds/tree/0e66d71b03e93c9605c98be56680a5362e9a0b90):
   live ranked racers on the left, course outline and racer markers on the
   right, lap and time above. It reads the current game's bounded native map
   texture and marker origin, including mirror mode. Time Trial ghosts and
@@ -154,3 +154,99 @@ SDL swap call (not GPU execution time or physical flips). Remove the marker
 when done. Compare the same section of Luigi Raceway at 30 Hz; do not compare
 QEMU timings with the device. Faster cold loads and startup audio remain
 separate from steady-state frame cost.
+
+## Experimental native-art HUD and stability branch
+
+Design reference and credit: [EstebanPdN / Mario Kart 64 3DS](https://github.com/EstebanPdN/mario-kart-64-3ds/tree/0e66d71b03e93c9605c98be56680a5362e9a0b90).
+The RGDS implementation rearranges stock CI8/TLUT, RGBA16 and I4 artwork
+already resident in the private ROM-derived asset region. No 3DS source
+files, ROMs, generated assets, screenshots, saves or replacement texture
+packs are imported. The lower background, rank animation, position tint,
+transitions and menu are independently implemented approximations, not
+pixel-perfect parity with the 3DS project.
+
+Graphics > HUD layout offers Dashboard (previous default), Clean, MK7,
+MKDS, MKDS 2 and Classic. Existing two-field display settings are
+accepted; the third field persists the layout. The optional
+`data/test-native-hud` marker selects the MK7 preview when the saved
+settings have no layout. Classic keeps the upper native HUD; Clean
+moves supported item, place, timer, lap and standings widgets down.
+MK7 moves place to the upper-right, MKDS moves lap to the upper-right,
+MKDS 2 retains the stock item/place locations with lower lap and timer.
+Finish screens, cutscenes, mandatory notices and unsupported/missing
+data keep native HUD elements; Battle falls back to the older dashboard.
+Touch on the lower SDL window selects tabs/rows in the shared port
+overlay; exit still requires two presses. This is not the 3DS game's
+complete touch-driven track browser or options interface.
+
+### BananaOS compatibility and performance
+
+Verified upstream source revision:
+[BananaLinux 5412309](https://github.com/JorreFog/BananaLinux/tree/54123092f4cb8195d01b82ad12c880d35de059d0),
+target SDK 0.5.3.6. Relevant upstream:
+[architecture](https://github.com/JorreFog/BananaLinux/blob/54123092f4cb8195d01b82ad12c880d35de059d0/docs/ARCHITECTURE.md),
+[SDL stacked panels and touch](https://github.com/JorreFog/BananaLinux/blob/54123092f4cb8195d01b82ad12c880d35de059d0/buildroot/patches/sdl2/0001-banana-panels.patch),
+[GBM scanout](https://github.com/JorreFog/BananaLinux/blob/54123092f4cb8195d01b82ad12c880d35de059d0/buildroot/patches/sdl2/0002-banana-zero-copy-panels.patch).
+
+- Request offscreen + SDL_BANANA_PANELS=stack. SDL_BANANA_READBACK is
+  removed from the launch environment because *presence*, even "0",
+  selects the slow legacy readback path. The firmware's GBM path is
+  zero-copy scanout; MK64 still uploads its CPU-rendered 320x240 image.
+  The patch's historical ~125 -> ~15 ms comparison is not an MK64 test.
+- `data/profile-video` also enables SDL_BANANA_TRACE. Record GBM device,
+  surface, EGL/config success or read-back fallback and any flip errors.
+  A successful SDL swap call does not prove physical vblank or both
+  panels' scanout. Single-panel diagnostic requests KMSDRM with the
+  firmware's top connector, not an invisible bare offscreen window;
+  it still requires a real device test.
+- Respect the firmware's default ALSA routing (including headphones and
+  speaker EQ), request S16 stereo 48 kHz and use the obtained compatible
+  rate. Do not change the 26.8 kHz game session clock. The larger ring is
+  capacity, not a request to fill 341 ms of latency. Release/acquire
+  publication of FIFO cursors and widened resampling arithmetic avoid
+  ARM64 ordering and signed-overflow hazards; actual startup underruns
+  and pause/resume audio are still unverified.
+- Ports already use the OS performance profile. Do not force governors,
+  GPU clocks, backlight brightness, RT priorities or overclock. Preserve
+  Cortex-A55 -O2 and the 30 Hz pacing. Original-art decoding is skipped
+  in Dashboard mode; fixed portraits and header sprites are cached.
+- A drawable resize or failed lower upload must not permanently disable
+  stacked mode. If the lower menu cannot be submitted, draw it on top.
+  Native HUD suppression resumes only after a successful lower submission;
+  a lost presentation may still leave one frame without moved widgets.
+
+### Acceptance matrix (physical RG DS Plus)
+
+Every row below remains pending for this branch. The synthetic donor test
+covers the actual dimensions/byte capacities of the 16 courses and four
+arenas, including rejection of truncated I4 input. It does not load
+their geometry. Test the exact same executable/cache pair with a private
+save backup; use Grand Prix, then Time Trial and Mirror where unlocked.
+
+| Cup | Course | Additional check | Physical |
+| --- | --- | --- | --- |
+| Mushroom | Luigi Raceway | Reference image and clean race | Pending |
+| Mushroom | Moo Moo Farm | Animals, terrain, crowded start | Pending |
+| Mushroom | Koopa Troopa Beach | Water, tunnel, route | Pending |
+| Mushroom | Kalimari Desert | Train, finish-line offset | Pending |
+| Flower | Toad's Turnpike | Traffic, 128x64 map | Pending |
+| Flower | Frappe Snowland | Snow/terrain | Pending |
+| Flower | Choco Mountain | Finish-line offset | Pending |
+| Flower | Mario Raceway | Finish-line offset | Pending |
+| Star | Wario Stadium | Large track, marker registration | Pending |
+| Star | Sherbet Land | Ice and penguins | Pending |
+| Star | Royal Raceway | Ramp and water | Pending |
+| Star | Bowser's Castle | Thwomps and castle geometry | Pending |
+| Special | D.K.'s Jungle Parkway | River and bridge | Pending |
+| Special | Yoshi Valley | Hidden standings and paths | Pending |
+| Special | Banshee Boardwalk | Transparency and dark scene | Pending |
+| Special | Rainbow Road | Palette changes, large map | Pending |
+
+For each, finish a full solo race and return to menus, verify stock
+graphics/audio, all moved HUD fields, item roulette, rank changes, mirror
+registration, restart and EEPROM persistence. Separately test all five
+layouts, touchscreen, two-confirm exit, layout persistence, single-panel
+fallback, speaker/headphone routing, pause/resume and suspend/wake. Capture
+per-run log and build ID; do not commit derived art, private cache or
+save contents. No new playable release or GLES rasterizer migration is
+claimed until the checks pass.

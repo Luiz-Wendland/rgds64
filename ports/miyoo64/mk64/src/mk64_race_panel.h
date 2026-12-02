@@ -102,6 +102,6 @@ bool mk64_hud_draw_layout(const Mk64RaceHud *, enum Mk64HudLayout, uint32_t *, s
 unsigned mk64_hud_layout_moves(const Mk64RaceHud *, enum Mk64HudLayout);
 
 /* Adapter built only against the pinned Miyoo64 donor with its ARM64 pointer fix. */
-bool mk64_hud_read_donor(Mk64RaceHud *out);
+bool mk64_hud_read_donor(Mk64RaceHud *out, bool with_art);
 
 #endif

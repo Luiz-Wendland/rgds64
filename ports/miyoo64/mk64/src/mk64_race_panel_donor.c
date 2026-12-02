@@ -140,7 +140,7 @@ static bool read_portrait(Mk64RaceHud *out,unsigned id)
 }
 
 
-bool mk64_hud_read_donor(Mk64RaceHud *out)
+bool mk64_hud_read_donor(Mk64RaceHud *out,bool with_art)
 {
     const int course = gCurrentCourseId;
     if (gGamestate != RACING || gDemoMode || !gPlayerOne ||
@@ -148,7 +148,8 @@ bool mk64_hud_read_donor(Mk64RaceHud *out)
         reset_motion();
         return mk64_hud_capture(out, NULL);
     }
-    update_motion(course);
+    if (with_art) update_motion(course);
+    else reset_motion();
 
     Mk64HudInput in = {.active=true, .mirrored=gIsMirrorMode != 0,
         .width=D_8018D2B0, .height=D_8018D2B8,
@@ -215,6 +216,7 @@ bool mk64_hud_read_donor(Mk64RaceHud *out)
         };
     }
     if (!mk64_hud_capture(out,&in)) return false;
+    if (!with_art) return true;
     if (in.mode != MK64_HUD_BATTLE) {
         read_header(out);
         read_item(out);

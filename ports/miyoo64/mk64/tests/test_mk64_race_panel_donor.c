@@ -15,7 +15,7 @@
 #include "racing/race_logic.h"
 
 static Player players[8];
-static u8 pixels_i4[64*64/2];
+static u8 pixels_i4[128*64/2];
 static Mk64RaceHud snap;
 
 Player *gPlayerOne = players;
@@ -59,7 +59,7 @@ int main(void)
     gRaceState = RACE_IN_PROGRESS;
     gModeSelection = GRAND_PRIX;
     gCurrentCourseId = COURSE_CHOCO_MOUNTAIN;
-    D_800E5520[COURSE_CHOCO_MOUNTAIN] = sizeof pixels_i4;
+    D_800E5520[COURSE_CHOCO_MOUNTAIN] = 64*64/2;
     D_8018D2B0 = D_8018D2B8 = 64;
     D_8018D320 = 3;
     gMiniMapX = 21;
@@ -91,7 +91,7 @@ int main(void)
     ((u8*)common_tlut_portrait_luigi)[1]=0xc1; /* opaque green */
     ((u8*)common_tlut_portrait_bomb_kart_and_question_mark)[1]=0x01;
 
-    assert(mk64_hud_read_donor(&snap));
+    assert(mk64_hud_read_donor(&snap,true));
     assert(snap.racer_count == 2 && snap.racers[0].rank == 3 && snap.racers[0].kind == MK64_HUD_HUMAN);
     assert(snap.racers[0].x == 24 && snap.racers[0].y == 37 && snap.racers[0].on_map);
     assert(snap.finish_y == 24 && snap.time_cs == 2250 && snap.lap == 2 && snap.max_laps == 3);
@@ -106,18 +106,18 @@ int main(void)
     gObjectList[0].textureListIndex=16;
     players[0].effects=BANANA_SPINOUT_EFFECT;
     ++gGlobalTimer;
-    assert(mk64_hud_read_donor(&snap) && !snap.item_valid && snap.racers[0].spin_phase==1);
-    assert(mk64_hud_read_donor(&snap) && snap.racers[0].spin_phase==1);
+    assert(mk64_hud_read_donor(&snap,true) && !snap.item_valid && snap.racers[0].spin_phase==1);
+    assert(mk64_hud_read_donor(&snap,true) && snap.racers[0].spin_phase==1);
     gIsGamePaused=1; ++gGlobalTimer;
-    assert(mk64_hud_read_donor(&snap) && snap.racers[0].spin_phase==1);
+    assert(mk64_hud_read_donor(&snap,true) && snap.racers[0].spin_phase==1);
     gIsGamePaused=0; players[0].effects=0;
-    for (int i=0;i<14;++i) { ++gGlobalTimer; assert(mk64_hud_read_donor(&snap)); }
+    for (int i=0;i<14;++i) { ++gGlobalTimer; assert(mk64_hud_read_donor(&snap,true)); }
     assert(!snap.racers[0].spin_phase);
     gObjectList[0].textureListIndex=0;
     assert((snap.portrait_mask & (1u << MARIO)) && snap.portraits[MARIO][0]==0xffff0000u);
     assert((snap.portrait_mask & (1u << LUIGI)) && snap.portraits[LUIGI][0]==0xff00ff00u);
     gCurrentCourseId = COURSE_YOSHI_VALLEY;
-    assert(mk64_hud_read_donor(&snap));
+    assert(mk64_hud_read_donor(&snap,true));
     assert(snap.racers[0].hidden && (snap.portrait_mask & (1u<<MK64_HUD_QUESTION)));
     gCurrentCourseId = COURSE_CHOCO_MOUNTAIN;
 
@@ -125,22 +125,63 @@ int main(void)
     gMiniMapX = 43; /* game already reflected the marker origin */
     playerHUD[0].lapCount = 3;
     playerHUD[0].someTimer = 7654;
-    assert(mk64_hud_read_donor(&snap));
+    assert(mk64_hud_read_donor(&snap,true));
     assert(snap.finished && snap.time_cs == 7654 && snap.mirrored && snap.racers[0].x == 46);
     gModeSelection = TIME_TRIALS;
     players[1].type = PLAYER_EXISTS | PLAYER_INVISIBLE_OR_BOMB;
-    assert(mk64_hud_read_donor(&snap));
+    assert(mk64_hud_read_donor(&snap,true));
     assert(snap.racer_count == 2 && snap.racers[1].kind == MK64_HUD_GHOST && snap.racers[0].rank == 0);
     gModeSelection = BATTLE;
     players[1].type = PLAYER_EXISTS | PLAYER_UNKNOWN_0x40;
-    assert(mk64_hud_read_donor(&snap));
+    assert(mk64_hud_read_donor(&snap,true));
     assert(!snap.lap && !snap.time_valid && snap.finish_y == -1 && snap.racer_count == 1);
 
     gCurrentCourseId = COURSE_AWARD_CEREMONY;
-    assert(mk64_hud_read_donor(&snap));
+    assert(mk64_hud_read_donor(&snap,true));
     assert(!snap.map_width);
+    /* Exact stock outline dimensions/capacities from donor src/data/some_data.c.
+     * Synthetic pixels only: this verifies all 16 track IDs and four arenas,
+     * not course geometry or gameplay. */
+    const int stock[20][3]={
+        {64,64,2048},
+        {64,64,2048},
+        {64,64,2048},
+        {64,64,2048},
+        {64,64,2048},
+        {64,64,2048},
+        {64,64,2048},
+        {64,64,2048},
+        {64,96,3072},
+        {64,64,2048},
+        {128,64,4096},
+        {64,96,3072},
+        {64,64,2048},
+        {64,96,3072},
+        {64,64,2048},
+        {64,64,2048},
+        {64,64,2048},
+        {64,64,2048},
+        {64,64,2048},
+        {64,64,2048}
+    };
+    unsigned tracks=0;
+    for (int i=0;i<20;++i) {
+        const bool arena=i==COURSE_BLOCK_FORT || i==COURSE_SKYSCRAPER ||
+            i==COURSE_DOUBLE_DECK || i==COURSE_BIG_DONUT;
+        gCurrentCourseId=(s16)i;
+        gModeSelection=arena?BATTLE:GRAND_PRIX;
+        tracks+=!arena;
+        D_8018D2B0=stock[i][0]; D_8018D2B8=stock[i][1]; D_800E5520[i]=stock[i][2];
+        assert(mk64_hud_read_donor(&snap,false));
+        assert(snap.map_width==stock[i][0] && snap.map_height==stock[i][1]);
+        assert(!snap.portrait_mask && !snap.header_valid && !snap.item_valid);
+        assert(mk64_hud_read_donor(&snap,true) && snap.map_width==stock[i][0]);
+        --D_800E5520[i];
+        assert(mk64_hud_read_donor(&snap,true) && !snap.map_width);
+    }
+    assert(tracks==16);
     gDemoMode = 1;
-    assert(!mk64_hud_read_donor(&snap) && !snap.active);
+    assert(!mk64_hud_read_donor(&snap,true) && !snap.active);
     puts("MK64 donor adapter: real ABI, finish time, mirror, ghost, battle and scene filtering passed");
     return 0;
 }

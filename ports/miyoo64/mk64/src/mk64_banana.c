@@ -151,9 +151,9 @@ static bool draw(const Uint32 *pixels,int w,int h,const Uint32 *other,int ow,int
     if (gl) {
         SDL_GL_GetDrawableSize(window,&dw,&dh);
         const bool dual=stacked && dw==1024 && dh==1536;
-        if (stacked && !dual) {
-            fprintf(stderr,"video: refusing unsupported panel arrangement %dx%d; one-panel fallback\n",dw,dh);
-            stacked=false;
+        if (stacked && !dual && dw>0 && dh>0) {
+            static bool warned;
+            if (!warned) { warned=true; fprintf(stderr,"video: unexpected drawable %dx%d; one-panel fallback\n",dw,dh); }
         }
         static bool announced;
         if (!announced) {
@@ -170,7 +170,7 @@ static bool draw(const Uint32 *pixels,int w,int h,const Uint32 *other,int ow,int
             if (!logged) { logged=true; fprintf(stderr,"video: top texture upload failed\n"); }
             return false;
         }
-        const bool lower_ready=dual && other && rgds_pixel_panel_upload(&lower,other,ow,oh);
+        bool lower_ready=dual && other && rgds_pixel_panel_upload(&lower,other,ow,oh);
         if (dual && other && !lower_ready) {
             static bool logged;
             if (!logged) { logged=true; fprintf(stderr,"video: companion upload failed; restoring native map on next game tick\n"); }
@@ -179,7 +179,10 @@ static bool draw(const Uint32 *pixels,int w,int h,const Uint32 *other,int ow,int
         mk64_diag_phase=MK64_PANEL_COMPOSE;
         if (rgds_gles_compose_scaled(top.fbo,w,h,dw,dh,dual,false,NULL,NULL,NULL,smooth,false)!=RGDS_COMPOSE_OK) return false;
         glDisable(GL_SCISSOR_TEST);
-        if (lower_ready) rgds_pixel_panel_draw(&lower,dw,dh/2,0);
+        if (lower_ready) {
+            rgds_pixel_panel_draw(&lower,dw,dh/2,0);
+            if (glGetError()!=GL_NO_ERROR) lower_ready=false;
+        }
         const uint64_t t2=measure ? SDL_GetPerformanceCounter() : 0;
         mk64_diag_phase=MK64_PANEL_SWAP;
         SDL_GL_SwapWindow(window);
@@ -270,7 +273,7 @@ static bool ready_snapshot(void)
 {
     if (!dual_confirmed || !layout_hud) return false;
     if (!snapshot_pending) {
-        snapshot_valid=mk64_hud_read_donor(&racing);
+        snapshot_valid=mk64_hud_read_donor(&racing,hud_style!=MK64_LAYOUT_LEGACY);
         snapshot_pending=true;
     }
     return snapshot_valid;
@@ -279,6 +282,7 @@ static bool ready_snapshot(void)
 int mk64_banana_replaces_map(void)
 {
     if (hud_style==MK64_LAYOUT_CLASSIC || !ready_snapshot()) return 0;
+    if (hud_style!=MK64_LAYOUT_LEGACY && !racing.allow_moves) return 0;
     return companion_submitted && racing.map_width && racing.map_height;
 }
 
@@ -312,7 +316,7 @@ void mk64_banana_present(const Uint32 *pixels,int w,int h)
     const bool measure=profile_video && samples.hz && gl && !open;
     const uint64_t t0=measure ? SDL_GetPerformanceCounter() : 0;
     const bool valid=stacked && layout_hud &&
-        (snapshot_pending ? snapshot_valid : mk64_hud_read_donor(&racing));
+        (snapshot_pending ? snapshot_valid : mk64_hud_read_donor(&racing,hud_style!=MK64_LAYOUT_LEGACY));
     const bool native=valid && hud_style!=MK64_LAYOUT_LEGACY &&
         mk64_hud_draw_layout(&racing,(enum Mk64HudLayout)hud_style,hud,MK64_HUD_W,sizeof hud/sizeof hud[0]);
     const bool show=native || (valid && mk64_hud_draw(&racing,hud,MK64_HUD_W,sizeof hud/sizeof hud[0]));
@@ -436,8 +440,8 @@ bool mk64_banana_pump_menu(void)
     if(rgds_oot_skin_dirty(&menu,now)) {
         copy_dimmed();
         rgds_oot_skin_draw(&menu,page,now);
-        if(dual_confirmed) draw(frozen,320,240,page,RGDS_OOT_W,RGDS_OOT_H);
-        else draw(page,RGDS_OOT_W,RGDS_OOT_H,NULL,0,0);
+        if (!dual_confirmed || !draw(frozen,320,240,page,RGDS_OOT_W,RGDS_OOT_H))
+            draw(page,RGDS_OOT_W,RGDS_OOT_H,NULL,0,0);
     }
     SDL_Delay(8);
     return true;
