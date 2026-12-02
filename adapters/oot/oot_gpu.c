@@ -59,7 +59,8 @@ typedef struct {
     uint64_t opaque_blend_draws;
     int selector_blender,color_quantize,export_direct,memory_blend,export_metrics;
     uint64_t memory_blend_draws;
-    int rdp_raster;
+    int rdp_raster,depth_tmem;
+    uint64_t tmem_depth_exports,tmem_depth_far_exports,tmem_depth_hits;
     uint64_t rdp_triangles,rdp_fallback;
     uint64_t quantized_draws,dithered_draws;
     uint64_t selector_supported,selector_unsupported;
@@ -1014,6 +1015,34 @@ static int export_color(Img *c){
     return 1;
 }
 static int range_overlap(uintptr_t a0,size_t n,uintptr_t b0,size_t m);
+/* The donor stores gx_zcomp(Z18)<<2. Keep the GPU authoritative even
+ * after exporting: the bridge may replace its RAM mirror next task.
+ * This is donor-visible depth, not reconstructed RDP hidden/DZ bits. */
+static int export_depth_tmem(Img *d,unsigned index){
+    if(d->export_epoch==a.live_epoch&&d->export_generation==d->generation){
+        a.tmem_depth_hits++;return 1;
+    }
+    if(!valid_range(d->addr,W*H*2u)||a.fi_pass)return fail("depth feedback bounds");
+    int far=1;
+    for(unsigned y=0;y<H/16;y++)if(a.far_mask[index][y]!=0xfffffu){far=0;break;}
+    uint8_t *dst=(uint8_t *)d->addr;
+    if(far){
+        /* The far mask is conservatively invalidated by every writer. */
+        for(size_t i=0;i<W*H;i++){dst[2*i]=0xff;dst[2*i+1]=0xfc;}
+        a.tmem_depth_far_exports++;
+    }else{
+        uint32_t *samples=malloc((size_t)W*H*sizeof *samples);
+        if(!samples)return fail("depth feedback allocation");
+        int ok=rg64_read_depth18_region(a.r,d->id,0,0,W,H,samples,W*H);
+        if(ok)for(unsigned y=0;y<H;y++)for(unsigned x=0;x<W;x++){
+            uint32_t v=gx_zcomp(samples[(H-1-y)*W+x])<<2;
+            dst[2*(y*W+x)]=(uint8_t)(v>>8);dst[2*(y*W+x)+1]=(uint8_t)v;
+        }
+        free(samples);if(!ok)return fail("depth feedback readback");
+        a.tmem_depth_exports++;
+    }
+    d->export_epoch=a.live_epoch;d->export_generation=d->generation;return 1;
+}
 int oot_gpu_reading_range(const void *p,size_t bytes){
     if(a.failed)return 0;
     if(!a.r||!p||!bytes)return 1;
@@ -1023,7 +1052,8 @@ int oot_gpu_reading_range(const void *p,size_t bytes){
      * unsupported range. Color/depth ownership is checked independently. */
     for(unsigned i=0;i<a.nd;++i)
         if(a.depth[i].initialized&&range_overlap(addr,bytes,a.depth[i].addr,W*H*2u)){
-            a.tmem_depth_rejects++;return fail("depth-to-TMEM read not implemented");
+            if(!a.depth_tmem||!a.live){a.tmem_depth_rejects++;return fail("depth-to-TMEM read not enabled");}
+            if(!export_depth_tmem(&a.depth[i],i))return 0;
         }
     for(unsigned i=0;i<a.nc;++i){
         Img *im=&a.color[i];
@@ -1072,6 +1102,7 @@ int oot_gpu_replay_depth(uint32_t address,int keep){
 int oot_gpu_live_start(rg64 *r){
     if(!r||a.r||!rg64_enable_sampled_depth(r)||!oot_gpu_start(r))return 0;
     a.live=1;const char *trace=getenv("RG64_ZC_TRACE");a.trace=trace&&strcmp(trace,"0");
+    const char *depth_tmem=getenv("RG64_OOT_DEPTH_TMEM");a.depth_tmem=depth_tmem&&!strcmp(depth_tmem,"1");
     const char *rdp=getenv("RG64_OOT_RDP_RASTER"),*coverage=getenv("RG64_RDP_COVERAGE");
     a.rdp_raster=rdp&&!strcmp(rdp,"1")&&coverage&&!strcmp(coverage,"1");
     if(rdp&&!strcmp(rdp,"1")&&!a.rdp_raster)
@@ -1530,6 +1561,8 @@ int oot_gpu_live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr){
     return ok?1:0;
 }
 void oot_gpu_stop(void){
+    if(a.depth_tmem)fprintf(stderr,"[oot-depth-tmem] exports=%llu far_exports=%llu hits=%llu\n",
+        (unsigned long long)a.tmem_depth_exports,(unsigned long long)a.tmem_depth_far_exports,(unsigned long long)a.tmem_depth_hits);
     if(a.rdp_raster)fprintf(stderr,"[oot-rdp-raster] triangles=%llu fallback=%llu (projected diagnostic)\n",
         (unsigned long long)a.rdp_triangles,(unsigned long long)a.rdp_fallback);
     if(a.memory_blend)fprintf(stderr,"[oot-memory-blend] draws=%llu (diagnostic per-primitive copy)\n",

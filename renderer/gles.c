@@ -47,6 +47,9 @@ struct rg64 {
     GLuint present_program,present_sampler[2],present_vao;
     int present_mode,sampled_depth;
     GLuint depth_probe_program,depth_probe_fbo,depth_probe_color;
+    GLuint depth_export_program,depth_export_color;
+    GLint depth_export_origin;
+    int depth_export_w,depth_export_h;
     GLuint bg_program;
     GLint bg_frame,bg_source,bg_flags,bg_height;
     GLint depth_probe_coord;
@@ -558,9 +561,11 @@ void rg64_destroy(rg64 *r) {
             glUseProgram(0);
             glDeleteProgram(r->present_program);
             glDeleteProgram(r->depth_probe_program);
+            glDeleteProgram(r->depth_export_program);
             glDeleteProgram(r->bg_program);
             glDeleteFramebuffers(1,&r->depth_probe_fbo);
             glDeleteTextures(1,&r->depth_probe_color);
+            glDeleteTextures(1,&r->depth_export_color);
             glDeleteTextures(1,&r->coverage_snapshot);
             glDeleteTextures(1,&r->divider_lut);
             glDeleteSamplers(2,r->present_sampler);
@@ -1209,6 +1214,75 @@ int rg64_read_depth18_many(rg64 *r,uint32_t depth,const int xy[][2],unsigned cou
 int rg64_read_depth18(rg64 *r,uint32_t depth,int x,int y,uint32_t *value){
     const int xy[1][2]={{x,y}};
     return rg64_read_depth18_many(r,depth,xy,1,value);
+}
+static int init_depth_export(rg64 *r,int w,int h){
+    if(!r->depth_export_program){
+        if(!init_present(r))return 0;
+        const char *fs="#version 300 es\nprecision highp float;precision highp int;"
+            "uniform highp sampler2D depth_image;uniform ivec2 origin;out vec4 frag;"
+            "void main(){uint z=uint(clamp(texelFetch(depth_image,origin+ivec2(gl_FragCoord.xy),0).r,0.0,1.0)*262143.0+0.5);"
+            "frag=vec4(float(z&255u),float((z>>8)&255u),float((z>>16)&255u),255.0)/255.0;}\n";
+        char error[1024]={0};
+        GLuint v=helper_vertex(r,error,sizeof error);
+        GLuint f=v?shader(r,GL_FRAGMENT_SHADER,fs,error,sizeof error):0,program=0;
+        if(v&&f)program=link_program(r,v,f,error,sizeof error);
+        if(f)glDeleteShader(f);
+        if(!program){fprintf(stderr,"depth export shader: %s\n",error);return 0;}
+        use_program(r,program);
+        GLint sampler=glGetUniformLocation(program,"depth_image"),origin=glGetUniformLocation(program,"origin");
+        uniform1(r,sampler,0);
+        if(!gl_ok(r,"depth export initialization")||sampler<0||origin<0){
+            use_program(r,0);glDeleteProgram(program);return 0;
+        }
+        r->depth_export_program=program;r->depth_export_origin=origin;
+    }
+    if(!r->depth_export_color||r->depth_export_w<w||r->depth_export_h<h){
+        /* Retain storage for repeated loads, but never use old contents. */
+        int nw=r->depth_export_w>w?r->depth_export_w:w,nh=r->depth_export_h>h?r->depth_export_h:h;
+        GLuint replacement=alloc_texture(r,nw,nh,NULL);
+        if(!replacement)return 0;
+        if(r->depth_export_color)delete_texture(r,r->depth_export_color);
+        r->depth_export_color=replacement;r->depth_export_w=nw;r->depth_export_h=nh;
+    }
+    return 1;
+}
+int rg64_read_depth18_region(rg64 *r,uint32_t depth,int x,int y,int w,int h,uint32_t *values,size_t count){
+    Image *d=r?find_image(r->depths,depth):NULL;
+    if(!r||!r->sampled_depth||!d||!values||x<0||y<0||w<=0||h<=0||
+       x>d->width||w>d->width-x||y>d->height||h>d->height-y||
+       (size_t)w>SIZE_MAX/(size_t)h||(size_t)w*h>SIZE_MAX/sizeof *values||
+       count<(size_t)w*h)return 0;
+    if(!rg64_flush(r)||!init_depth_export(r,w,h))return 0;
+    const GLenum attachment=GL_COLOR_ATTACHMENT0;
+    glBindFramebuffer(GL_FRAMEBUFFER,r->copy_draw_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,attachment,GL_TEXTURE_2D,r->depth_export_color,0);
+    glDrawBuffers(1,&attachment);glReadBuffer(attachment);
+    int ok=glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+    glDisable(GL_SCISSOR_TEST);glViewport(0,0,w,h);
+    if(ok){
+        const rg64_state state={0};apply_draw_state(r,&state);
+        use_program(r,r->depth_export_program);sample_texture(r,0,depth);
+        glUniform2i(r->depth_export_origin,x,d->height-y-h);
+        glBindVertexArray(r->present_vao);glDrawArrays(GL_TRIANGLES,0,3);glBindVertexArray(r->vao);
+        uint64_t started=r->shader_metrics?profile_clock():0;
+        glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,values);
+        if(r->shader_metrics){r->depth_readbacks++;r->depth_samples+=(uint64_t)w*h;r->depth_readback_ns+=profile_elapsed(started);}
+    }
+    glFramebufferTexture2D(GL_FRAMEBUFFER,attachment,GL_TEXTURE_2D,0,0);
+    glBindFramebuffer(GL_FRAMEBUFFER,r->active_color?r->target_fbo:0);
+    glViewport(0,0,r->width,r->height);
+    if(r->scissor_enabled)glEnable(GL_SCISSOR_TEST);
+    if(!gl_ok(r,"sample depth region")||!ok)return 0;
+    r->stats.readbacks++;
+    /* The caller owns aligned uint32_t storage; reading its object
+     * representation through unsigned char is portable on both endians. */
+    const unsigned char *raw=(const unsigned char *)values;
+    for(size_t i=0;i<(size_t)w*h;i++){
+        uint32_t v=(uint32_t)raw[4*i]|((uint32_t)raw[4*i+1]<<8)|((uint32_t)raw[4*i+2]<<16);
+        if(v>262143u)return 0;
+        values[i]=v;
+    }
+    return 1;
 }
 int rg64_set_present_mode(rg64 *r,int mode){
     if(!r||(mode!=RG64_PRESENT_BLIT&&mode!=RG64_PRESENT_TEXTURE)||!rg64_flush(r))return 0;

@@ -110,6 +110,11 @@ enum { RG64_DEPTH_BATCH_MAX=32 };
 /* Coordinates are top-left pairs. One draw/readback for 1..32 samples. */
 int rg64_read_depth18_many(rg64 *r,uint32_t depth,const int xy[][2],unsigned count,uint32_t *values);
 int rg64_read_depth18(rg64 *r,uint32_t depth,int x,int y,uint32_t *value);
+/* Explicit exceptional depth export for GPU-to-TMEM feedback. Coordinates
+ * top-left; output uint32_t Z18 samples in GL bottom-up row order. One
+ * encoding draw and one synchronous readback, never a gameplay default.
+ * No claim about missing packed DZ/hidden bits. Target/scissor preserved. */
+int rg64_read_depth18_region(rg64 *r,uint32_t depth,int x,int y,int w,int h,uint32_t *values,size_t count);
 int rg64_color_delete(rg64 *r, uint32_t color);
 int rg64_depth_delete(rg64 *r, uint32_t depth);
 int rg64_bind_target(rg64 *r, uint32_t color, uint32_t depth);
