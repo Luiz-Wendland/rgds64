@@ -22,7 +22,11 @@ typedef struct {
 int rg64_hh_frame_open(rg64_hh_frame *f, rg64 *renderer, int width, int height);
 void rg64_hh_frame_close(rg64_hh_frame *f);
 int rg64_hh_frame_begin(rg64_hh_frame *f, const float rgba[4]);
-/* Scissor uses full render-target coordinates, origin at upper left. */
+/* Scissor is in full-target coordinates, origin at upper left. Signed
+ * origins and rectangles larger than the target are clipped; entirely
+ * outside means an empty scissor rather than failed submission. */
+int rg64_hh_clip_scissor(int target_width, int target_height,
+    int x, int y, int width, int height, int out[4]);
 int rg64_hh_frame_scissor(rg64_hh_frame *f, int x, int y, int width, int height);
 int rg64_hh_frame_draw(rg64_hh_frame *f, const rg64_state *state,
     const rg64_material *material, const void *source, size_t bytes,

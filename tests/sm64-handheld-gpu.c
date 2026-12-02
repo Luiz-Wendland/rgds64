@@ -1,6 +1,7 @@
 /* ROM-free exerciser of the SM64 handheld GPU frame path. */
 #include "rgds64_miyoo64_frame.h"
 #include <stdio.h>
+#include <limits.h>
 #include <string.h>
 
 static void pack(uint8_t *p, float x, float y, float u, float v)
@@ -13,6 +14,13 @@ static void pack(uint8_t *p, float x, float y, float u, float v)
 
 int main(void)
 {
+    int clipped[4];
+    if (!rg64_hh_clip_scissor(64, 64, -9, -3, 41, 67, clipped) ||
+        clipped[0] || clipped[1] || clipped[2] != 32 || clipped[3] != 64 ||
+        !rg64_hh_clip_scissor(64, 64, INT_MAX, -100, INT_MAX, 10, clipped) ||
+        clipped[2] || clipped[3] ||
+        rg64_hh_clip_scissor(64, 64, 0, 0, -1, 8, clipped))
+        return 1;
     char error[256] = {0};
     rg64 *r = rg64_create(64, 64, error, sizeof error);
     if (!r) {
@@ -58,7 +66,7 @@ int main(void)
         rg64_state state = {.depth_test=1, .depth_write=1, .texture=texture};
         stage = "frame submission";
         if (!rg64_hh_frame_begin(&frame, clear) ||
-            !rg64_hh_frame_scissor(&frame, 0, 0, 32, 64) ||
+            !rg64_hh_frame_scissor(&frame, -9, -3, 41, 67) ||
             !rg64_hh_frame_draw(&frame, &state, NULL, packed, sizeof packed, 1,
                                vertices, sizeof vertices / sizeof vertices[0]) ||
             !rg64_hh_frame_end(&frame))
