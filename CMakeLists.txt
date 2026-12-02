@@ -25,6 +25,12 @@ else()
 endif()
 target_compile_options(rgds64 PRIVATE -Wall -Wextra -Wpedantic)
 enable_testing()
+# Portable menu/viewport regression gate on both native CI architectures.
+add_executable(rgds64-banana-menu-test tests/banana-menu.c
+    ports/miyoo64/common/rgds_menu.c ports/miyoo64/common/rgds_menu_draw.c)
+target_include_directories(rgds64-banana-menu-test PRIVATE ports/miyoo64/common)
+target_compile_options(rgds64-banana-menu-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+add_test(NAME banana-menu-video COMMAND rgds64-banana-menu-test)
 add_executable(rgds64-smoke tests/smoke.c)
 target_link_libraries(rgds64-smoke PRIVATE rgds64)
 add_test(NAME gpu-smoke COMMAND rgds64-smoke)

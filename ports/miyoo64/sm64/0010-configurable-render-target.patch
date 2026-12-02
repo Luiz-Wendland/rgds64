@@ -1,0 +1,157 @@
+--- a/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
+@@ -38,7 +38,7 @@
+ 
+ static SDL_Window *wnd;
+ #ifdef RGDS_BANANAOS
+-enum { SM64_W = 320, SM64_H = 240 };
++static int banana_render_w = 320, banana_render_h = 240;
+ static SDL_GLContext banana_context;
+ static GLuint banana_fbo, banana_color, banana_depth;
+ static int banana_stack;
+@@ -134,6 +134,17 @@
+             "START   GAME PAUSE", "F + START   PORT MENU"};
+         rgds_menu_draw(banana_menu_rect, &top_y, width, panel_h, "CONTROLS", rows,
+             sizeof rows / sizeof *rows, -1, "B / ESC   BACK");
++    } else if (banana_menu.page == RGDS_GRAPHICS_PAGE) {
++        char resolution[64];
++        int next_w = rgds_video_width(banana_menu.video.resolution);
++        snprintf(resolution, sizeof resolution, "RESOLUTION %dX%d%s",
++                 next_w, next_w * 3 / 4, next_w != banana_render_w ? " (RESTART)" : "");
++        const char *rows[] = {resolution,
++            banana_menu.video.integer_scale ? "INTEGER SCALE   ON" : "INTEGER SCALE   OFF",
++            banana_menu.video.linear_output ? "OUTPUT FILTER   LINEAR" : "OUTPUT FILTER   NEAREST",
++            "RESTORE GRAPHICS DEFAULTS"};
++        rgds_menu_draw(banana_menu_rect, &top_y, width, panel_h, "GRAPHICS", rows,
++            sizeof rows / sizeof *rows, banana_menu.selected, "LEFT/RIGHT CHANGE   B BACK");
+     } else if (banana_menu.page == RGDS_CONFIRM_EXIT) {
+         const char *rows[] = {"KEEP PLAYING", "RETURN TO PORTS"};
+         rgds_menu_draw(banana_menu_rect, &top_y, width, panel_h, "EXIT SUPER MARIO 64?",
+@@ -143,7 +154,7 @@
+         snprintf(fps, sizeof fps, "%u FPS (%s)", banana_menu.fps,
+                  banana_menu.fps == 60 ? "INTERPOLATED" : "ORIGINAL RATE");
+         const char *rows[] = {"RESUME", fps, banana_menu.hud ? "PERFORMANCE HUD   ON" :
+-            "PERFORMANCE HUD   OFF", "CONTROLS", "EXIT"};
++            "PERFORMANCE HUD   OFF", "CONTROLS", "GRAPHICS", "EXIT"};
+         rgds_menu_draw(banana_menu_rect, &top_y, width, panel_h, "SUPER MARIO 64",
+             rows, RGDS_ROWS, banana_menu.selected, "DPAD   MOVE   A   SELECT   B   BACK");
+     }
+@@ -180,7 +191,7 @@
+     glBindFramebuffer(GL_FRAMEBUFFER, banana_fbo);
+     glGenTextures(1, &banana_color);
+     glBindTexture(GL_TEXTURE_2D, banana_color);
+-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SM64_W, SM64_H, 0,
++    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, banana_render_w, banana_render_h, 0,
+                  GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+@@ -189,12 +200,28 @@
+     glBindTexture(GL_TEXTURE_2D, 0);
+     glGenRenderbuffers(1, &banana_depth);
+     glBindRenderbuffer(GL_RENDERBUFFER, banana_depth);
+-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, SM64_W, SM64_H);
++    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, banana_render_w, banana_render_h);
+     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                               GL_RENDERBUFFER, banana_depth);
+-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE ||
+-        glGetError() != GL_NO_ERROR)
+-        banana_fail("could not allocate 320x240 framebuffer");
++    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
++    GLenum error = glGetError();
++    if (status != GL_FRAMEBUFFER_COMPLETE || error != GL_NO_ERROR) {
++        fprintf(stderr, "[rgds-video] framebuffer %dx%d failed (0x%x/0x%x)\n",
++                banana_render_w, banana_render_h, (unsigned)status, (unsigned)error);
++        glBindFramebuffer(GL_FRAMEBUFFER, 0);
++        glBindRenderbuffer(GL_RENDERBUFFER, 0);
++        glDeleteFramebuffers(1, &banana_fbo);
++        glDeleteRenderbuffers(1, &banana_depth);
++        glDeleteTextures(1, &banana_color);
++        banana_fbo = banana_depth = banana_color = 0;
++        if (banana_render_w == 320)
++            banana_fail("could not allocate reference framebuffer");
++        banana_render_w = 320;
++        banana_render_h = 240;
++        banana_setup_framebuffer();
++        return;
++    }
++    fprintf(stderr, "[rgds-video] render=%dx%d\n", banana_render_w, banana_render_h);
+     glClearColor(0, 0, 0, 1);
+     glClear(GL_COLOR_BUFFER_BIT);
+     glBindRenderbuffer(GL_RENDERBUFFER, 0);
+@@ -210,21 +237,21 @@
+         banana_fail("unexpected RG DS Plus stacked drawable (expected 1024x1536)");
+     const int panel_h = banana_stack ? 768 : h;
+     const int base_y = h - panel_h;
+-    const int viewport_w = (int64_t)w * 3 > (int64_t)panel_h * 4 ?
+-        (int)((int64_t)panel_h * 4 / 3) : w;
+-    const int viewport_h = (int64_t)viewport_w * 3 / 4;
+-    if (viewport_w <= 0 || viewport_h <= 0)
++    const RgdsViewport v = rgds_video_viewport(w, panel_h, banana_render_w,
++        banana_render_h, banana_menu.video.integer_scale);
++    if (v.w <= 0 || v.h <= 0)
+         return;
+-    const int x = (w - viewport_w) / 2;
+-    const int y = base_y + (panel_h - viewport_h) / 2;
++    const int x = v.x, y = base_y + v.y;
++    const int viewport_w = v.w, viewport_h = v.h;
+     const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+     glDisable(GL_SCISSOR_TEST);
+     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+     glClearColor(0, 0, 0, 1);
+     glClear(GL_COLOR_BUFFER_BIT);
+     glBindFramebuffer(GL_READ_FRAMEBUFFER, banana_fbo);
+-    glBlitFramebuffer(0, 0, SM64_W, SM64_H, x, y,
+-        x + viewport_w, y + viewport_h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
++    glBlitFramebuffer(0, 0, banana_render_w, banana_render_h, x, y,
++        x + viewport_w, y + viewport_h, GL_COLOR_BUFFER_BIT,
++        banana_menu.video.linear_output ? GL_LINEAR : GL_NEAREST);
+     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+     banana_draw_menu(w, panel_h, h);
+     if (scissor)
+@@ -445,7 +472,6 @@
+     banana_context = SDL_GL_CreateContext(wnd);
+     if (!banana_context || SDL_GL_MakeCurrent(wnd, banana_context) != 0)
+         banana_fail("SDL create GLES3 context");
+-    banana_setup_framebuffer();
+     SDL_GL_SetSwapInterval(0);
+     rgds_perf_init();
+     const char *fps = SDL_getenv("RGDS_SM64_FPS");
+@@ -455,6 +481,10 @@
+ #else
+     rgds_menu_init(&banana_menu, "rgds-menu.cfg", 30, 60, override);
+ #endif
++    banana_menu.video_enabled = true;
++    banana_render_w = rgds_video_width(banana_menu.video.resolution);
++    banana_render_h = banana_render_w * 3 / 4;
++    banana_setup_framebuffer();
+     const char *panel = SDL_getenv("RGDS_MENU_PANEL");
+     menu_on_top = panel && !strcmp(panel, "top");
+     const char *f_button = SDL_getenv("RGDS_MENU_F_BUTTON");
+@@ -613,11 +643,15 @@
+         enum rgds_menu_page page = banana_menu.page;
+         unsigned selected = banana_menu.selected, fps = banana_menu.fps;
+         bool hud = banana_menu.hud;
++        RgdsVideoSettings video = banana_menu.video;
+         gfx_sdl_poll_events();
+         banana_poll_pad();
+         if (banana_menu.page != RGDS_CLOSED) {
+             if (page != banana_menu.page || selected != banana_menu.selected ||
+-                fps != banana_menu.fps || hud != banana_menu.hud)
++                fps != banana_menu.fps || hud != banana_menu.hud ||
++                video.resolution != banana_menu.video.resolution ||
++                video.integer_scale != banana_menu.video.integer_scale ||
++                video.linear_output != banana_menu.video.linear_output)
+                 banana_present(0, 0, false);
+             SDL_Delay(12);
+             continue;
+@@ -629,8 +663,8 @@
+ 
+ static void gfx_sdl_get_dimensions(uint32_t *width, uint32_t *height) {
+ #ifdef RGDS_BANANAOS
+-    *width = SM64_W;
+-    *height = SM64_H;
++    *width = banana_render_w;
++    *height = banana_render_h;
+ #else
+     *width = window_width;
+     *height = window_height;

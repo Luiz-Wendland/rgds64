@@ -15,7 +15,8 @@
     "0006-guard-aarch64-native-abi.patch",
     "0007-interpolate-gameplay-poses.patch",
     "0008-present-interpolated-frames.patch",
-    "0009-rgds-pause-menu.patch"
+    "0009-rgds-pause-menu.patch",
+    "0010-configurable-render-target.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -78,7 +79,10 @@
     "pause stops simulation and silences audio",
     "resume restores input and audio",
     "30/60 switch applies without relaunch",
-    "settings persist across launches"
+    "settings persist across launches",
+    "all five render targets boot and preserve 4:3 with verified dimensions",
+    "integer scale and output filter switch without gameplay state changes",
+    "graphics preferences persist; resolution applies at next launch"
   ],
   "distribution": "source-and-patches-only",
   "stage": {
@@ -118,6 +122,10 @@
     {
       "common": "rgds_menu_draw.h",
       "target": "port/src/pc/gfx/rgds_menu_draw.h"
+    },
+    {
+      "common": "rgds_video.h",
+      "target": "port/src/pc/gfx/rgds_video.h"
     }
   ],
   "stage_support": [

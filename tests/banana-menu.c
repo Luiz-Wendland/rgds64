@@ -83,7 +83,50 @@ int main(void)
     assert(f && fputs("RGDSM1 40 5\n", f) >= 0 && !fclose(f));
     rgds_menu_init(&m, path, 30, 60, 0);
     assert(m.fps == 60 && !m.hud);
+    /* Legacy migration and independent graphics persistence. */
+    f = fopen(path, "w");
+    assert(f && fputs("RGDSM1 30 1\n", f) >= 0 && !fclose(f));
+    rgds_menu_init(&m, path, 30, 60, 0);
+    assert(m.fps == 30 && m.hud && m.video.resolution == 0);
+    m.video_enabled = true;
+    tap(&m, 0, RGDS_MENU, 0);
+    for (int i = 0; i < 4; ++i) tap(&m, 0, RGDS_DOWN, 0);
+    assert(m.selected == RGDS_GRAPHICS);
+    tap(&m, 0, RGDS_OK, 0);
+    assert(m.page == RGDS_GRAPHICS_PAGE);
+    tap(&m, 0, RGDS_LEFT, RGDS_CHANGED);
+    assert(m.video.resolution == 4);
+    tap(&m, 0, RGDS_RIGHT, RGDS_CHANGED);
+    tap(&m, 0, RGDS_RIGHT, RGDS_CHANGED);
+    tap(&m, 0, RGDS_DOWN, 0);
+    tap(&m, 0, RGDS_OK, RGDS_CHANGED);
+    tap(&m, 0, RGDS_DOWN, 0);
+    tap(&m, 0, RGDS_OK, RGDS_CHANGED);
+    assert(rgds_menu_store(&m));
+    rgds_menu_init(&m, path, 30, 60, 60);
+    assert(m.fps == 60 && m.preferred_fps == 30 && m.video.resolution == 1 &&
+           m.video.integer_scale && m.video.linear_output);
+    f = fopen(path, "w");
+    assert(f && fputs("RGDSM2 30 1 9 0 0\n", f) >= 0 && !fclose(f));
+    rgds_menu_init(&m, path, 30, 60, 0);
+    assert(m.video.resolution == 0 && !m.video.integer_scale && !m.video.linear_output);
     assert(!unlink(path) && !rmdir(dir));
+    const int expected[] = {320,640,800,960,1024};
+    for (unsigned i = 0; i < RGDS_RES_COUNT; ++i) {
+        int w = rgds_video_width(i), h = w * 3 / 4;
+        assert(w == expected[i]);
+        RgdsViewport fit = rgds_video_viewport(1024,768,w,h,false);
+        assert(fit.x == 0 && fit.y == 0 && fit.w == 1024 && fit.h == 768);
+        RgdsViewport integer = rgds_video_viewport(1024,768,w,h,true);
+        assert(integer.w % w == 0 && integer.h % h == 0 &&
+            integer.x * 2 + integer.w == 1024 && integer.y * 2 + integer.h == 768);
+    }
+    RgdsViewport small = rgds_video_viewport(320,240,1024,768,true);
+    assert(small.w == 320 && small.h == 240);
+    RgdsViewport wide = rgds_video_viewport(INT_MAX,768,320,240,false);
+    assert(wide.w == 1024 && wide.h == 768);
+    assert(rgds_video_viewport(0,768,320,240,true).w == 0);
+    assert(rgds_video_width(999) == 320);
 
     const char *rows[] = {"Resume","30 FPS","HUD","Controls","Exit", NULL, "Test"};
     const int sizes[][2] = {{0,0},{56,50},{320,240},{640,480},{1024,768},

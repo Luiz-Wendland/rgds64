@@ -2,19 +2,21 @@
 #define RGDS_MENU_H
 #include <stdbool.h>
 #include <stdint.h>
+#include "rgds_video.h"
 
 enum rgds_menu_button {
     RGDS_F=1u<<0, RGDS_START=1u<<1, RGDS_UP=1u<<2, RGDS_DOWN=1u<<3,
     RGDS_LEFT=1u<<4, RGDS_RIGHT=1u<<5, RGDS_OK=1u<<6, RGDS_BACK=1u<<7,
     RGDS_MENU=1u<<8
 };
-enum rgds_menu_page { RGDS_CLOSED, RGDS_MAIN, RGDS_CONTROLS, RGDS_CONFIRM_EXIT };
+enum rgds_menu_page { RGDS_CLOSED, RGDS_MAIN, RGDS_CONTROLS, RGDS_GRAPHICS_PAGE, RGDS_CONFIRM_EXIT };
 enum rgds_menu_effect { RGDS_CHANGED=1, RGDS_EXIT=2 };
-enum rgds_menu_row { RGDS_RESUME, RGDS_FPS, RGDS_HUD, RGDS_HELP, RGDS_QUIT, RGDS_ROWS };
+enum rgds_menu_row { RGDS_RESUME, RGDS_FPS, RGDS_HUD, RGDS_HELP, RGDS_GRAPHICS, RGDS_QUIT, RGDS_ROWS };
 enum { RGDS_MENU_SOURCES=2 };
 typedef struct {
     unsigned fps, preferred_fps, normal_fps, smooth_fps;
-    bool hud;
+    bool hud, video_enabled;
+    RgdsVideoSettings video;
     enum rgds_menu_page page;
     unsigned selected;
     uint16_t held[RGDS_MENU_SOURCES], release[RGDS_MENU_SOURCES];

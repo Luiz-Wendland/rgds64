@@ -15,14 +15,22 @@ void rgds_menu_init(RgdsMenu *m, const char *path, unsigned normal_fps,
     FILE *f = path ? fopen(path, "r") : NULL;
     if (f) {
         char line[64];
-        unsigned fps, hud;
+        unsigned fps, hud, res = 0, integer = 0, linear = 0;
         char extra;
-        /* Bound input numeric widths and require both values in the same record. */
-        if (fgets(line, sizeof line, f) &&
-            sscanf(line, "RGDSM1 %3u %1u %c", &fps, &hud, &extra) == 2 && hud <= 1 &&
-            (fps == normal_fps || fps == smooth_fps)) {
-            m->fps = m->preferred_fps = fps;
-            m->hud = hud != 0;
+        /* Accept exactly one complete record; migrate the old two-field format. */
+        if (fgets(line, sizeof line, f) && strchr(line, '\n') && fgetc(f) == EOF) {
+            bool valid = sscanf(line, "RGDSM2 %3u %1u %1u %1u %1u %c",
+                &fps, &hud, &res, &integer, &linear, &extra) == 5;
+            if (!valid) {
+                res = integer = linear = 0;
+                valid = sscanf(line, "RGDSM1 %3u %1u %c", &fps, &hud, &extra) == 2;
+            }
+            if (valid && hud <= 1 && res < RGDS_RES_COUNT && integer <= 1 && linear <= 1 &&
+                (fps == normal_fps || fps == smooth_fps)) {
+                m->fps = m->preferred_fps = fps;
+                m->hud = hud != 0;
+                m->video = (RgdsVideoSettings){res, integer != 0, linear != 0};
+            }
         }
         fclose(f);
     }
@@ -48,7 +56,9 @@ bool rgds_menu_store(const RgdsMenu *m)
         unlink(tmp);
         return false;
     }
-    bool ok = fprintf(f, "RGDSM1 %u %u\n", m->preferred_fps, (unsigned)m->hud) > 0 &&
+    bool ok = fprintf(f, "RGDSM2 %u %u %u %u %u\n", m->preferred_fps,
+              (unsigned)m->hud, m->video.resolution, (unsigned)m->video.integer_scale,
+              (unsigned)m->video.linear_output) > 0 &&
               fflush(f) == 0 && fsync(fd) == 0;
     if (fclose(f) != 0)
         ok = false;
@@ -95,18 +105,42 @@ unsigned rgds_menu_input(RgdsMenu *m, unsigned source, uint16_t held)
         if (m->page == RGDS_MAIN)
             close_menu(m);
         else {
-            m->selected = m->page == RGDS_CONTROLS ? RGDS_HELP : RGDS_QUIT;
+            m->selected = m->page == RGDS_CONTROLS ? RGDS_HELP :
+                          m->page == RGDS_GRAPHICS_PAGE ? RGDS_GRAPHICS : RGDS_QUIT;
             m->page = RGDS_MAIN;
         }
         return 0;
     }
     if (m->page == RGDS_CONTROLS)
         return 0;
-    unsigned rows = m->page == RGDS_CONFIRM_EXIT ? 2 : RGDS_ROWS;
-    if (down & RGDS_UP)
+    unsigned rows = m->page == RGDS_CONFIRM_EXIT ? 2 :
+                    m->page == RGDS_GRAPHICS_PAGE ? 4 : RGDS_ROWS;
+    if (down & RGDS_UP) {
         m->selected = (m->selected + rows - 1) % rows;
-    if (down & RGDS_DOWN)
+        if (m->page == RGDS_MAIN && !m->video_enabled && m->selected == RGDS_GRAPHICS)
+            m->selected = RGDS_HELP;
+    }
+    if (down & RGDS_DOWN) {
         m->selected = (m->selected + 1) % rows;
+        if (m->page == RGDS_MAIN && !m->video_enabled && m->selected == RGDS_GRAPHICS)
+            m->selected = RGDS_QUIT;
+    }
+    if (m->page == RGDS_GRAPHICS_PAGE) {
+        if (!(down & (RGDS_OK|RGDS_START|RGDS_LEFT|RGDS_RIGHT)))
+            return 0;
+        switch (m->selected) {
+        case 0:
+            m->video.resolution = (m->video.resolution + RGDS_RES_COUNT +
+                ((down & RGDS_LEFT) ? -1 : 1)) % RGDS_RES_COUNT;
+            break;
+        case 1: m->video.integer_scale = !m->video.integer_scale; break;
+        case 2: m->video.linear_output = !m->video.linear_output; break;
+        case 3:
+            m->video = (RgdsVideoSettings){0};
+            break;
+        }
+        return RGDS_CHANGED;
+    }
     if (m->page == RGDS_CONFIRM_EXIT) {
         if (down & (RGDS_LEFT|RGDS_RIGHT))
             m->selected ^= 1;
@@ -136,6 +170,12 @@ unsigned rgds_menu_input(RgdsMenu *m, unsigned source, uint16_t held)
         }
         break;
     case RGDS_HELP: if (select) m->page = RGDS_CONTROLS; break;
+    case RGDS_GRAPHICS:
+        if (select && m->video_enabled) {
+            m->page = RGDS_GRAPHICS_PAGE;
+            m->selected = 0;
+        }
+        break;
     case RGDS_QUIT:
         if (select) {
             m->page = RGDS_CONFIRM_EXIT;
