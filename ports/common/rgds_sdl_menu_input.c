@@ -101,6 +101,8 @@ uint16_t rgds_sdl_menu_poll(RgdsSdlMenuInput *in, bool *pad_disconnected)
         PAD(SDL_CONTROLLER_BUTTON_DPAD_LEFT, RGDS_LEFT);
         PAD(SDL_CONTROLLER_BUTTON_DPAD_RIGHT, RGDS_RIGHT);
         PAD(SDL_CONTROLLER_BUTTON_B, RGDS_OK); /* east: Nintendo A */
+        PAD(SDL_CONTROLLER_BUTTON_LEFTSHOULDER, RGDS_TAB_PREV);
+        PAD(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, RGDS_TAB_NEXT);
         PAD(SDL_CONTROLLER_BUTTON_A, RGDS_BACK); /* south: Nintendo B */
 #undef PAD
     }
@@ -116,6 +118,8 @@ uint16_t rgds_sdl_menu_key(SDL_Scancode key)
     case SDL_SCANCODE_DOWN: return RGDS_DOWN;
     case SDL_SCANCODE_LEFT: return RGDS_LEFT;
     case SDL_SCANCODE_RIGHT: return RGDS_RIGHT;
+    case SDL_SCANCODE_PAGEUP: return RGDS_TAB_PREV;
+    case SDL_SCANCODE_PAGEDOWN: return RGDS_TAB_NEXT;
     case SDL_SCANCODE_SPACE: return RGDS_OK;
     case SDL_SCANCODE_BACKSPACE: return RGDS_BACK;
     case SDL_SCANCODE_ESCAPE: return RGDS_MENU;

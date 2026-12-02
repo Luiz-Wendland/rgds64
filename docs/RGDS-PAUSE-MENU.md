@@ -231,3 +231,38 @@ do not imply that their code, camera behavior, or gameplay changes were ported.
 [oot-miyoo-options]: https://github.com/cacuracaptors/oot-miyoomini#in-game-options-menu-menustart
 [sm64ex-options]: https://github.com/sm64pc/sm64ex
 [omm-options]: https://github.com/PeachyPeachSM64/sm64ex-omm/blob/master/options.md
+
+### Mario red skin (default in the experimental build)
+
+This replaces the compact card with a port of the original OoT Miyoo layout.
+The same 640×480 canvas, DejaVu raster tables, pill tabs, rounded list, button
+hints, focus animation and expanding help are drawn in Mario red (dark and
+light). On RG DS Plus the canvas is shown on the lower panel and the upper
+panel keeps the frozen game. On opening, the adapter reads the existing GLES
+game target once and dims it for the menu backdrop. It never reads back per
+frame. Rendering and input stay on the existing SDL/GLES thread.
+
+Navigation: F+START opens/closes; L/R switch tabs; D-pad selects or adjusts;
+A changes or confirms; B or START closes. Keyboard: Page Up/Down switches
+tabs. Ordinary gameplay keeps the original stick and digital C-button map.
+`RGDS_SM64_OVERLAY=compact` is the rollback switch. Language is English in
+this build. General and Graphics are live; Controls is a reference page.
+Save/Load use the original 10-slot visuals but are disabled until a native
+Mario state backend is verified. Enhance/Fixes/Cheats are reserved pages
+with no actions; no OnionOS update function was copied.
+
+Reference comparison for an existing checkout of OoT Miyoo pinned to
+`2a7f3799fc56d76db6587f0770b2585de25bf8a5`:
+
+```sh
+D=/path/to/oot-miyoomini/port/miyoo
+cc -std=gnu99 -I"$D" -Iports/common -x c tests/oot-skin-parity.c \
+   ports/common/rgds_oot_skin.inc "$D/menu_miyoo.c" -lm -o /tmp/oot-skin-parity
+/tmp/oot-skin-parity
+```
+
+The comparison uses the original colors and the same synthetic backdrop,
+normalizes the Miyoo's 180° framebuffer rotation, and checks Save/Load
+list, scroll, thumbnail placeholder and footer pixels. The custom help
+text for unavailable actions is excluded. This is not evidence of gameplay
+or of the physical panels. See [the retained credits and licenses](../ports/common/rgds_oot_skin.NOTICE.md).

@@ -21,7 +21,8 @@
     "0012-share-bananaos-input-and-panels.patch",
     "0013-use-single-sdl-controller-owner.patch",
     "0014-claim-native-play-session.patch",
-    "0015-describe-sm64-overlay-options.patch"
+    "0015-describe-sm64-overlay-options.patch",
+    "0016-reuse-oot-overlay-layout.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -162,6 +163,26 @@
     {
       "common": "rgds_launch_guard.h",
       "target": "port/src/pc/rgds_launch_guard.h"
+    },
+    {
+      "common": "rgds_oot_skin.inc",
+      "target": "port/src/pc/gfx/rgds_oot_skin.inc"
+    },
+    {
+      "common": "rgds_oot_skin.h",
+      "target": "port/src/pc/gfx/rgds_oot_skin.h"
+    },
+    {
+      "common": "rgds_oot_font.h",
+      "target": "port/src/pc/gfx/rgds_oot_font.h"
+    },
+    {
+      "common": "rgds_oot_footer_font.h",
+      "target": "port/src/pc/gfx/rgds_oot_footer_font.h"
+    },
+    {
+      "common": "rgds_sm64_oot_adapter.inc",
+      "target": "port/src/pc/gfx/rgds_sm64_oot_adapter.inc"
     }
   ],
   "stage_support": [

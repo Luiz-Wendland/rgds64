@@ -6,7 +6,7 @@
 enum rgds_menu_button {
     RGDS_F=1u<<0, RGDS_START=1u<<1, RGDS_UP=1u<<2, RGDS_DOWN=1u<<3,
     RGDS_LEFT=1u<<4, RGDS_RIGHT=1u<<5, RGDS_OK=1u<<6, RGDS_BACK=1u<<7,
-    RGDS_MENU=1u<<8
+    RGDS_MENU=1u<<8, RGDS_TAB_PREV=1u<<9, RGDS_TAB_NEXT=1u<<10
 };
 enum rgds_menu_page { RGDS_CLOSED, RGDS_MAIN, RGDS_CONTROLS, RGDS_CONFIRM_EXIT, RGDS_VIDEO };
 enum rgds_menu_effect { RGDS_CHANGED=1, RGDS_EXIT=2 };
@@ -16,6 +16,7 @@ typedef struct {
     unsigned fps, preferred_fps, normal_fps, smooth_fps;
     unsigned fps_count, fps_modes[3];
     bool hud, video_options, smooth_scale, integer_scale;
+    bool external_navigation, light_menu;
     enum rgds_menu_page page;
     unsigned selected;
     uint16_t held[RGDS_MENU_SOURCES], release[RGDS_MENU_SOURCES];

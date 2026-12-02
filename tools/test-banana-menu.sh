@@ -39,7 +39,7 @@ fi
         "$c/audio/rgds_pcm.c" "$c/controller/controller_sdl.c" \
         -Wl,--wrap=SDL_GL_SwapWindow -Wl,--wrap=SDL_OpenAudioDevice \
         -Wl,--wrap=rgds_sm64_audio_pause -Wl,--wrap=rgds_present_wait \
-        -Wl,--wrap=rgds_swap_window_record "$@" -o "$run/stack"
+        -Wl,--wrap=rgds_swap_window_record "$@" -lm -o "$run/stack"
 )
 "$compiler" -std=gnu11 -O2 -DRGDS_BANANAOS -D_LANGUAGE_C \
     -I"$p/include" -I"$c/controller" "$repo/tests/banana-sm64-controller.c" \
@@ -48,10 +48,15 @@ timeout 12 "$run/pad"
 export LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true
 for panel in bottom top; do
     mkdir "$run/$panel"
-    (cd "$run/$panel"; RGDS_MENU_PANEL="$panel" timeout 12 "$run/stack")
+    (cd "$run/$panel"; RGDS_SM64_OVERLAY=compact RGDS_MENU_PANEL="$panel" timeout 12 "$run/stack")
 done
 mkdir "$run/controller"
-(cd "$run/controller"; RGDS_MENU_PANEL=bottom RGDS_TEST_VIRTUAL_PAD=1 timeout 12 "$run/stack")
+(cd "$run/controller"; RGDS_SM64_OVERLAY=compact RGDS_MENU_PANEL=bottom RGDS_TEST_VIRTUAL_PAD=1 timeout 12 "$run/stack")
 "$compiler" -std=gnu11 -I"$common" "$repo/tests/banana-pcm-recovery.c" \
     "$common/rgds_pcm.c" "$@" -o "$run/pcm"
 SDL_AUDIODRIVER=dummy timeout 12 "$run/pcm"
+
+for panel in bottom top; do
+    mkdir "$run/rich-$panel"
+    (cd "$run/rich-$panel"; RGDS_SM64_OVERLAY=miyoo RGDS_TEST_RICH=1 RGDS_MENU_PANEL="$panel" timeout 12 "$run/stack")
+done

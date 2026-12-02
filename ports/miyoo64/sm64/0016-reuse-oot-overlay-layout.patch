@@ -1,0 +1,114 @@
+--- a/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
+@@ -55,6 +55,9 @@
+ static RgdsSwapWindow hud_clock;
+ static char hud_label[64] = "SWAPS/S --";
+
++#include "rgds_oot_skin.inc"
++#include "rgds_sm64_oot_adapter.inc"
++
+ /* One SDL controller instance feeds both the menu and the gameplay mapper. */
+ SDL_GameController *rgds_sm64_game_pad(void) { return menu_input.pad; }
+
+@@ -70,6 +73,8 @@
+     if (blocked & RGDS_DOWN)  pad->button &= ~D_CBUTTONS;
+     if (blocked & RGDS_LEFT)  pad->button &= ~L_CBUTTONS;
+     if (blocked & RGDS_RIGHT) pad->button &= ~R_CBUTTONS;
++    if (blocked & RGDS_TAB_PREV) pad->button &= ~Z_TRIG;
++    if (blocked & RGDS_TAB_NEXT) pad->button &= ~R_TRIG;
+ }
+
+ static void banana_timing_reset(void) {
+@@ -147,6 +152,7 @@
+ static void banana_shutdown(void) {
+     rgds_sdl_menu_input_close(&menu_input);
+     if (banana_context) {
++        overlay_release_gl();
+         glDeleteFramebuffers(1, &banana_fbo);
+         glDeleteRenderbuffers(1, &banana_depth);
+         glDeleteTextures(1, &banana_color);
+@@ -187,15 +193,17 @@
+     int w = 0, h = 0;
+     SDL_GL_GetDrawableSize(wnd, &w, &h);
+     const bool menu_open = banana_menu.page != RGDS_CLOSED;
++    const bool rich = overlay_enabled && !overlay_failed && menu_open;
+     const enum rgds_compose_result composed = rgds_gles_compose_scaled(
+         banana_fbo, SM64_W, SM64_H, w, h, banana_stack, menu_on_top,
+-        menu_open || banana_menu.hud ? banana_draw_menu : NULL, NULL,
++        !rich && (menu_open || banana_menu.hud) ? banana_draw_menu : NULL, NULL,
+         menu_open ? "PORT MENU   F + START TO CLOSE" : NULL,
+         banana_menu.smooth_scale, banana_menu.integer_scale);
+     if (composed == RGDS_COMPOSE_BAD_STACK)
+         banana_fail("unexpected RG DS Plus stacked drawable (expected 1024x1536)");
+     if (composed == RGDS_COMPOSE_SKIPPED)
+         return;
++    if (rich) overlay_present(w, h, menu_on_top);
+     if (glGetError() != GL_NO_ERROR)
+         banana_fail("GLES framebuffer presentation");
+     SDL_ClearError();
+@@ -412,6 +420,9 @@
+     rgds_menu_init(&banana_menu, "rgds-menu.cfg", 30, 60, override);
+ #endif
+     rgds_menu_enable_video(&banana_menu);
++    const char *menu_skin = SDL_getenv("RGDS_SM64_OVERLAY");
++    overlay_enabled = !menu_skin || strcmp(menu_skin, "compact");
++    banana_menu.external_navigation = overlay_enabled;
+     const char *panel = SDL_getenv("RGDS_MENU_PANEL");
+     menu_on_top = panel && !strcmp(panel, "top");
+     rgds_sdl_menu_input_init(&menu_input, SDL_getenv("RGDS_MENU_F_BUTTON"));
+@@ -455,13 +466,26 @@
+ #ifdef RGDS_BANANAOS
+ static void banana_menu_input(unsigned source, uint16_t held) {
+     const bool was_open = banana_menu.page != RGDS_CLOSED;
++    const uint16_t pressed = held & ~banana_menu.held[source] & ~banana_menu.release[source];
+     const unsigned effects = rgds_menu_input(&banana_menu, source, held);
+     if (effects & RGDS_EXIT)
+         exit(0);
+     if ((effects & RGDS_CHANGED) && !rgds_menu_store(&banana_menu))
+         fputs("[rgds-menu] could not persist port settings\n", stderr);
+     const bool open = banana_menu.page != RGDS_CLOSED;
++    if (overlay_enabled && !overlay_failed && open && was_open)
++        overlay_snapshot(source, pressed, held);
+     if (open != was_open) {
++        if (open && overlay_enabled && !overlay_failed) {
++            overlay_failed = !overlay_capture();
++            banana_menu.external_navigation = !overlay_failed;
++            if (!overlay_failed) {
++                overlay_sync();
++                rgds_oot_skin_open(&overlay, overlay_now());
++                overlay_cached = false;
++                memset(overlay_repeat_at, 0, sizeof overlay_repeat_at);
++            }
++        }
+         if (on_all_keys_up_callback)
+             on_all_keys_up_callback();
+         rgds_sm64_audio_pause(open);
+@@ -471,7 +495,14 @@
+
+ static void banana_poll_pad(void) {
+     bool disconnected;
+-    const uint16_t held = rgds_sdl_menu_poll(&menu_input, &disconnected);
++    uint16_t held = rgds_sdl_menu_poll(&menu_input, &disconnected);
++    if (overlay_enabled && !overlay_failed && menu_input.pad) {
++        /* L2/R2 are alternate tab controls in the original. */
++        if (SDL_GameControllerGetAxis(menu_input.pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 30 * 256)
++            held |= RGDS_TAB_PREV;
++        if (SDL_GameControllerGetAxis(menu_input.pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 30 * 256)
++            held |= RGDS_TAB_NEXT;
++    }
+     if (disconnected)
+         banana_menu_input(1, 0);
+     banana_menu_input(1, held);
+@@ -490,9 +521,11 @@
+         gfx_sdl_poll_events();
+         banana_poll_pad();
+         if (banana_menu.page != RGDS_CLOSED) {
++            if (overlay_enabled && !overlay_failed) overlay_repeat();
+             if (page != banana_menu.page || selected != banana_menu.selected ||
+                 fps != banana_menu.fps || hud != banana_menu.hud ||
+-                smooth != banana_menu.smooth_scale || integer != banana_menu.integer_scale)
++                smooth != banana_menu.smooth_scale || integer != banana_menu.integer_scale ||
++                (overlay_enabled && !overlay_failed && rgds_oot_skin_dirty(&overlay, overlay_now())))
+                 banana_present(0, 0, false);
+             SDL_Delay(12);
+             continue;

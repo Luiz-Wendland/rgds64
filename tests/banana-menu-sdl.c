@@ -18,7 +18,7 @@ extern int rgds_sm64_fps(void);
 extern struct ControllerAPI controller_sdl;
 extern void __real_SDL_GL_SwapWindow(SDL_Window *window);
 static SDL_atomic_t phase, ticks, timer_checks, menu_visible, hud_visible, integer_border;
-static bool keyboard_start, expect_top, virtual_test;
+static bool keyboard_start, expect_top, virtual_test, rich_test;
 static SDL_Joystick *joystick;
 static int virtual_device = -1;
 static SDL_AudioDeviceID audio_device;
@@ -208,6 +208,55 @@ static Uint32 drive(Uint32 interval, void *unused)
     return interval;
 }
 
+static Uint32 drive_rich(Uint32 interval, void *unused)
+{
+    (void)unused;
+    static int stage, frozen;
+    const int n = SDL_AtomicGet(&ticks);
+    switch (stage) {
+    case 0:
+        if (n < 4) return interval;
+        key(SDL_SCANCODE_F, true);
+        tap(SDL_SCANCODE_RETURN);
+        key(SDL_SCANCODE_F, false);
+        break;
+    case 1:
+        if (!SDL_AtomicGet(&menu_visible)) return interval;
+        frozen = n;
+        tap(SDL_SCANCODE_PAGEUP); /* Save -> Graphics */
+        tap(SDL_SCANCODE_RIGHT); /* 60 to 30 */
+        tap(SDL_SCANCODE_DOWN);
+        tap(SDL_SCANCODE_SPACE); /* Smooth */
+        tap(SDL_SCANCODE_DOWN);
+        tap(SDL_SCANCODE_SPACE); /* Integer */
+        tap(SDL_SCANCODE_DOWN);
+        tap(SDL_SCANCODE_SPACE); /* HUD */
+        break;
+    case 2:
+        assert(n == frozen);
+        tap(SDL_SCANCODE_BACKSPACE);
+        SDL_AtomicSet(&phase, 1);
+        break;
+    case 3:
+        if (n < frozen + 4) return interval;
+        tap(SDL_SCANCODE_ESCAPE); /* Reopen in Graphics */
+        tap(SDL_SCANCODE_PAGEDOWN); /* Save */
+        tap(SDL_SCANCODE_PAGEDOWN); /* Load */
+        tap(SDL_SCANCODE_PAGEDOWN); /* General */
+        tap(SDL_SCANCODE_SPACE); /* Light theme */
+        tap(SDL_SCANCODE_UP); /* Wrap to Exit */
+        tap(SDL_SCANCODE_SPACE); /* Arm, do not exit yet */
+        break;
+    default:
+        assert(SDL_AtomicGet(&integer_border));
+        SDL_AtomicSet(&phase, 2);
+        tap(SDL_SCANCODE_SPACE);
+        return 0;
+    }
+    ++stage;
+    return interval;
+}
+
 static void pad_button(SDL_GameControllerButton id, bool held)
 {
     assert(!SDL_JoystickSetVirtualButton(joystick, id, held ? 1 : 0));
@@ -360,6 +409,7 @@ static void tick(void)
 static Uint32 finish(Uint32 interval, void *unused)
 {
     (void)unused;
+    if (rich_test) return 0;
     if (SDL_AtomicGet(&phase) != 2) return interval;
     assert(SDL_AtomicGet(&timer_checks) && SDL_AtomicGet(&menu_visible));
     tap(SDL_SCANCODE_DOWN);
@@ -377,6 +427,8 @@ static void check_at_exit(void)
     assert(fps == 30 && hud == 1);
     assert(smooth == !virtual_test && integer == !virtual_test);
     if (!virtual_test) assert(SDL_AtomicGet(&integer_border));
+    unsigned light;
+    assert(fscanf(f, " RGDSUI1 %u", &light) == 1 && light == rich_test);
     assert(!fclose(f));
     if (virtual_test) {
         assert(SDL_AtomicGet(&audio_pauses) == 1 && SDL_AtomicGet(&audio_resumes) == 1);
@@ -385,6 +437,8 @@ static void check_at_exit(void)
         SDL_JoystickClose(joystick);
         assert(!SDL_JoystickDetachVirtual(virtual_device));
         puts("SDL/GLES virtual pad: harmless GUIDE, chord pause + dummy PCM, 60->30 and fresh timers, held input suppressed until release/repress");
+    } else if (rich_test) {
+        puts("SDL/GLES red menu: pause, tab navigation, live video settings, light theme and confirmed exit passed");
     } else {
         puts("SDL/GLES stack smoke: overlay placement, held pause, keyboard chord, live 30, persisted and visible HUD, and confirmed exit passed");
     }
@@ -392,6 +446,7 @@ static void check_at_exit(void)
 
 int main(void)
 {
+    rich_test = getenv("RGDS_TEST_RICH") != NULL;
     assert(!SDL_setenv("SDL_VIDEODRIVER", "offscreen", 1));
     assert(!SDL_setenv("SDL_AUDIODRIVER", "dummy", 1));
     assert(!SDL_setenv("SM64_RGDS_STACK", "1", 1));
@@ -421,7 +476,7 @@ int main(void)
     if (virtual_test) {
         assert(SDL_AddTimer(100, drive_pad, NULL));
     } else {
-        assert(SDL_AddTimer(100, drive, NULL));
+        assert(SDL_AddTimer(100, rich_test ? drive_rich : drive, NULL));
         assert(SDL_AddTimer(300, finish, NULL));
     }
     gfx_sdl.main_loop(tick);

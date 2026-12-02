@@ -105,7 +105,7 @@ def execute(game, work, sdk, jobs, report_path):
         BASE["run"](cc, *flags, "-I" + str(inside(cwd, link["include"])),
                     inside(recipe, link["probe"]), *(objects[unit] for unit in link_units),
                     *shlex.split(sdk_vars["BANANA_LINK_PATHS"]),
-                    sdk_vars["BANANA_SDL"], sdk_vars["BANANA_GLES"], "-o", binary, cwd=cwd)
+                    sdk_vars["BANANA_SDL"], sdk_vars["BANANA_GLES"], "-lm", "-o", binary, cwd=cwd)
         elf = BASE["output"]("readelf", "-h", binary)
         dyn = BASE["output"]("readelf", "-d", binary)
         needed = re.findall(r"Shared library: \[([^\]]+)\]", dyn)

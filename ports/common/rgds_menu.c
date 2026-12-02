@@ -67,6 +67,9 @@ void rgds_menu_enable_video(RgdsMenu *m)
         m->smooth_scale = smooth != 0;
         m->integer_scale = integer != 0;
     }
+    unsigned light;
+    if (fgets(line, sizeof line, f) && sscanf(line, "RGDSUI1 %1u %c", &light, &extra) == 1 && light <= 1)
+        m->light_menu = light != 0;
     fclose(f);
 }
 
@@ -92,6 +95,8 @@ bool rgds_menu_store(const RgdsMenu *m)
     if (ok && m->video_options)
         ok = fprintf(f, "RGDSV1 %u %u\n", (unsigned)m->smooth_scale,
                      (unsigned)m->integer_scale) > 0;
+    if (ok && m->video_options)
+        ok = fprintf(f, "RGDSUI1 %u\n", (unsigned)m->light_menu) > 0;
     ok = ok && fflush(f) == 0 && fsync(fd) == 0;
     if (fclose(f) != 0)
         ok = false;
@@ -134,6 +139,10 @@ unsigned rgds_menu_input(RgdsMenu *m, unsigned source, uint16_t held)
     }
     if (m->page == RGDS_CLOSED)
         return 0;
+    if (m->external_navigation) {
+        if ((down & RGDS_BACK) || ((down & RGDS_START) && !(held & RGDS_F))) close_menu(m);
+        return 0;
+    }
     if (down & RGDS_BACK) {
         if (m->page == RGDS_MAIN)
             close_menu(m);
