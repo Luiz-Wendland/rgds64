@@ -11,6 +11,7 @@ typedef struct {
 } oot_gpu_timing;
 double oot_gpu_now_ms(void);
 int oot_gpu_set_probe(int x,int y);
+void oot_gpu_clear_live_probe(uint32_t task);
 /* Standalone A/B: both arms use sampled depth, optionally importing the
  * initial Z image. The caller must prove that its entire span was captured. */
 int oot_gpu_replay_depth(uint32_t address,int keep);

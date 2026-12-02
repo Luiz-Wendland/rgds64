@@ -16,7 +16,8 @@ static void *wrong_thread(void *p){
     return (void*)(uintptr_t)(rg64_oot_native_task(p,0x80000000u,&commands)||
                             rg64_oot_native_close(p));
 }
-int main(void){
+int main(int argc,char **argv){
+    int probe=argc==2&&!strcmp(argv[1],"--probe");
     const uintptr_t base=0x80000000u,color=base+0x10000u,depth=base+0x40000u;
     const uint32_t bytes=4u<<20,end=(uint32_t)(base+bytes);
     int rc=1;rg64_oot_native *n=NULL;
@@ -33,6 +34,8 @@ int main(void){
     dir=mkdtemp(tmp);CHECK(dir);
     CHECK(!setenv("RGDS_NATIVE_CAPTURE_DIR",dir,1));
     CHECK(!setenv("RGDS_NATIVE_CAPTURE_AT","1",1));
+    if(probe){CHECK(!setenv("RGDS_NATIVE_PROBE","2:220,120",1));}
+    else{CHECK(!unsetenv("RGDS_NATIVE_PROBE"));}
     char error[256]={0};n=rg64_oot_native_open(end,320,240,0,error,sizeof error);
     if(!n)fprintf(stderr,"%s\n",error);
     CHECK(n);
@@ -74,15 +77,22 @@ int main(void){
     CHECK(rg64_oot_native_present(n,color,0,0,320,240,0)==RG64_NATIVE_DEFERRED);
     const uint32_t partial[]={0xf7000000u,0xffffffffu,
         0xf6000000u|(1276u<<12)|956u,640u<<12,0xdf000000u,0};
+    CHECK(rg64_oot_native_stats(n,&s,&tasks,&presents));
+    uint64_t before=s.readbacks;
     memcpy(dl,partial,sizeof partial);CHECK(rg64_oot_native_task(n,base,&commands));
+    CHECK(rg64_oot_native_stats(n,&s,&tasks,&presents)&&s.readbacks==before+(probe?2u:0u));
     CHECK(rg64_oot_native_sync(n,color,320*240*2)&&fb[0]==0&&fb[1]==0x3f&&fb[320*240*2-2]==255);
     const uint32_t dz[]={0xfe000000u,(uint32_t)depth,0xff10013fu,(uint32_t)depth,0xef300000u,0,
         0xf7000000u,0xfffcfffcu,0xf6000000u|(1276u<<12)|956u,0,0xdf000000u,0};
+    CHECK(rg64_oot_native_stats(n,&s,&tasks,&presents));before=s.readbacks;
+    /* Task 3 would read the pixel again if the one-shot stayed active. */
+    CHECK(rg64_oot_native_task(n,base,&commands));
+    CHECK(rg64_oot_native_stats(n,&s,&tasks,&presents)&&s.readbacks==before);
     memcpy(dl,dz,sizeof dz);CHECK(rg64_oot_native_task(n,base,&commands));
     const int xy[2][2]={{160,120},{300,220}};uint32_t values[2];
     CHECK(rg64_oot_native_depth(n,depth,xy,2,values)&&values[0]==0xfffcu&&values[1]==0xfffcu);
     CHECK(rg64_oot_native_present(n,0,0,0,320,240,0)==RG64_NATIVE_PRESENTED);
-    CHECK(rg64_oot_native_stats(n,&s,&tasks,&presents)&&tasks==3&&presents==2);
+    CHECK(rg64_oot_native_stats(n,&s,&tasks,&presents)&&tasks==4&&presents==2);
     puts("Direct native OoT tasks, VI, ownership, color sync and depth passed (no worker)");
     rc=0;
 done:

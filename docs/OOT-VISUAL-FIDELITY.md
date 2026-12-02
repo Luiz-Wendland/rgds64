@@ -54,6 +54,30 @@ remaining corpus. Track deterministic decal/depth, coverage and blender
 modes separately from horizontal bands. Do not weaken format/alias checks
 or approve unresolved assets to suppress visual errors.
 
+### Probe one live graphics task without dumping guest memory
+
+The native integrated renderer produces a GPU/top-panel PPM pair, not an
+OOTCAP1. The live depth and color may only exist on the GPU. Neither the
+ARM32 software recorder nor the retired worker's FI RAM snapshot can
+recreate that state. Do not request a RAM dump or treat either path as
+a recording of this integrated session.
+
+On an isolated diagnostic build with this change, a separate
+`RGDS_NATIVE_VISUAL_TRACE=1` run identifies the `completed_task` that
+produced the visibly wrong GPU image. If the sequence repeats in the
+same scene, set `RGDS_NATIVE_PROBE=123:153,202` on that test launcher:
+the number before the colon is the 1-based graphics task (not the
+presentation count); X,Y is a top-left pixel in the 320x240 target.
+Use the actual task number and coordinate from the failing session.
+Inspect `[native-probe]` begin/end and `Probe:` lines in the private
+session log. Only one task is probed, up to 512 events; no assets or
+RAM are written. A truncated trace, read error or different task
+cannot validate the scene. Readbacks change submission timing: use
+this to identify depth/blend/fog state, not to measure performance or
+verify that timing-dependent flicker is gone. Keep the same verified
+renderer and toggles for each repeated route; similar routes are not
+an identical offline replay. Do not share raw logs.
+
 No private captures, saves, game binaries or ROM-derived data in commits
 or CI artifacts. Device evidence remains local. Do not ship this branch
 as a release or re-pin the game automatically.

@@ -60,7 +60,7 @@ typedef struct {
     uint32_t copy_source;
     int copy_pending;
     struct {uint32_t address;int x,y;uint32_t word;uint64_t generation;} depth_cache[64];
-    int probe_x,probe_y,probe_truncated;
+    int probe_x,probe_y,probe_truncated,probe_error;
     unsigned probe_events;
     uint32_t output_addr;
     int profile,inspect,experiment;
@@ -345,24 +345,31 @@ static int probe_begin(Probe *p,float x0,float y0,float x1,float y1){
     p->active=0;
     if(!probe_hits(x0,y0,x1,y1)||!probe_hits(a.sc[0],a.sc[1],a.sc[2],a.sc[3])||
        a.sc[2]<=a.sc[0]||a.sc[3]<=a.sc[1]||!probe_budget())return 1;
-    if(!rg64_read_pixel(a.r,a.probe_x,a.probe_y,p->before))return fail("probe before");
+    if(!rg64_read_pixel(a.r,a.probe_x,a.probe_y,p->before)){
+        if(!a.live)return fail("probe before");
+        a.probe_error=1;a.probe_x=-1;return 1;
+    }
     p->active=1;return 1;
 }
 static int probe_end(const Probe *p,const char *kind,const rg64_state *s,float zmin,float zmax){
     if(!p->active)return 1;
     uint8_t after[4];
-    if(!rg64_read_pixel(a.r,a.probe_x,a.probe_y,after))return fail("probe after");
+    if(!rg64_read_pixel(a.r,a.probe_x,a.probe_y,after)){
+        if(!a.live)return fail("probe after");
+        a.probe_error=1;a.probe_x=-1;return 1;
+    }
     fprintf(stderr,"Probe: event=%u kind=%s xy=%d,%d cmd=%08x color=%08x depth=%08x "
         "geom=%08x omH=%08x omL=%08x comb=%08x/%08x zmode=%u "
         "gl_depth_test=%u gl_depth_write=%u gl_blend=%u zrange=%.7g,%.7g "
-        "fog=%u,%u,%u,%u prim_alpha=%u "
+        "fog=%u,%u,%u,%u fog_range=%d,%d prim_alpha=%u "
         "before=%u,%u,%u,%u after=%u,%u,%u,%u changed=%d\n",
         a.probe_events,kind,a.probe_x,a.probe_y,(unsigned)gx.curCmd,
         (unsigned)(uintptr_t)gx.cimgRaw,(unsigned)(uintptr_t)gx.zimgRaw,
         (unsigned)gx.geom,(unsigned)gx.omH,(unsigned)gx.omL,
         (unsigned)gx.combW0,(unsigned)gx.combW1,(unsigned)((gx.omL&GX_RM_ZMODE_MASK)>>10),
         s?(unsigned)s->depth_test:0u,s?(unsigned)s->depth_write:0u,s?(unsigned)s->blend:0u,zmin,zmax,
-        (unsigned)gx.fogc[0],(unsigned)gx.fogc[1],(unsigned)gx.fogc[2],(unsigned)gx.fogc[3],(unsigned)gx.prim[3],
+        (unsigned)gx.fogc[0],(unsigned)gx.fogc[1],(unsigned)gx.fogc[2],(unsigned)gx.fogc[3],
+        (int)gx.fogMul,(int)gx.fogOff,(unsigned)gx.prim[3],
         (unsigned)p->before[0],(unsigned)p->before[1],(unsigned)p->before[2],(unsigned)p->before[3],
         (unsigned)after[0],(unsigned)after[1],(unsigned)after[2],(unsigned)after[3],
         memcmp(p->before,after,4)!=0);
@@ -1069,7 +1076,14 @@ int oot_gpu_live_default_target(void){
 }
 int oot_gpu_set_probe(int x,int y){
     if(!a.r||x<0||y<0||x>=W||y>=H)return 0;
-    a.probe_x=x;a.probe_y=y;return 1;
+    a.probe_x=x;a.probe_y=y;a.probe_events=0;
+    a.probe_truncated=a.probe_error=0;return 1;
+}
+void oot_gpu_clear_live_probe(uint32_t task){
+    if(!a.live)return;
+    fprintf(stderr,"[native-probe] end task=%u events=%u truncated=%d read_error=%d\n",
+            task,a.probe_events,a.probe_truncated,a.probe_error);
+    a.probe_x=-1;
 }
 int oot_gpu_diagnostics(int profile,int inspect,int experiment){
     if(!a.r||experiment<OOT_DIAG_NORMAL||experiment>OOT_DIAG_DECAL_TOLERANCE)return 0;

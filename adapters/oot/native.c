@@ -3,6 +3,7 @@
 #include "rg64_oot_guest.h"
 #include "rgds_memory.h"
 #include "zc_capture.h"
+#include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -20,6 +21,8 @@ struct rg64_oot_native {
     uint32_t last_color;
     int finish_before_swap,trace,profiling;
     unsigned trace_count;
+    uint32_t probe_task;
+    int probe_x,probe_y;
     ZcCapture capture;
 };
 static atomic_int used;
@@ -31,6 +34,25 @@ static int range(rg64_oot_native *n,uintptr_t addr,uint32_t bytes,unsigned acces
 }
 static int fail(rg64_oot_native *n){n->failed=1;return 0;}
 static void error_msg(char *e,size_t cap,const char *msg){if(e&&cap)snprintf(e,cap,"%s",msg);}
+static int probe_number(const char **text,char sep,unsigned long max,unsigned long *out){
+    const char *p=*text;
+    if(*p<'0'||*p>'9')return 0;
+    char *end;
+    errno=0;
+    unsigned long n=strtoul(p,&end,10);
+    if(errno||n>max||*end!=sep)return 0;
+    *out=n;*text=end+(sep!=0);return 1;
+}
+static void init_probe(rg64_oot_native *n){
+    const char *p=getenv("RGDS_NATIVE_PROBE");
+    if(!p||!*p)return;
+    unsigned long task,x,y;
+    if(!probe_number(&p,':',UINT32_MAX,&task)||!task||
+       !probe_number(&p,',',319,&x)||!probe_number(&p,0,239,&y)){
+        fprintf(stderr,"[native-probe] invalid TASK:X,Y; disabled\n");return;
+    }
+    n->probe_task=(uint32_t)task;n->probe_x=(int)x;n->probe_y=(int)y;
+}
 rg64_oot_native *rg64_oot_native_open(uint32_t end,int width,int height,int attach,
                                     char *error,size_t error_size){
     if(end<=RG64_OOT_GUEST_BASE||end>RG64_OOT_GUEST_BASE+RG64_OOT_GUEST_SPAN||width<=0||height<=0){
@@ -58,6 +80,7 @@ rg64_oot_native *rg64_oot_native_open(uint32_t end,int width,int height,int atta
     n->profiling=prof&&!strcmp(prof,"1")&&rg64_profile_begin(n->r);
     if(n->profiling)fprintf(stderr,"[native-profile] host CPU/driver wall time; no GPU timer or added readback\n");
     zc_capture_init_env(&n->capture,"RGDS_NATIVE_CAPTURE_DIR","RGDS_NATIVE_CAPTURE_AT");
+    init_probe(n);
     const char *finish=getenv("RGDS_NATIVE_FINISH_BEFORE_SWAP");
     n->finish_before_swap=finish&&!strcmp(finish,"1");
     const char *trace=getenv("RGDS_NATIVE_VISUAL_TRACE");
@@ -70,8 +93,18 @@ rg64_oot_native *rg64_oot_native_open(uint32_t end,int width,int height,int atta
 int rg64_oot_native_task(rg64_oot_native *n,uintptr_t dl,uint32_t *commands){
     if(!ready(n)||!commands||!range(n,dl,8,RGDS_MEM_READ)||(dl&7u))return 0;
     if(!oot_gpu_live_begin_task())return fail(n);
+    const int probe=n->probe_task&&n->tasks+1==n->probe_task;
+    if(probe){
+        oot_gpu_set_probe(n->probe_x,n->probe_y);
+        fprintf(stderr,"[native-probe] begin task=%u xy=%d,%d (timing affected)\n",
+                n->probe_task,n->probe_x,n->probe_y);
+    }
     gx_hr_pass_begin();
     int rc=gx_render((uint32_t)dl,NULL);
+    if(probe){
+        oot_gpu_clear_live_probe(n->probe_task);
+        n->probe_task=0;
+    }
     if(rc||gx.nBad||!oot_gpu_live_end_task())return fail(n);
     *commands=gx.nCmd;n->tasks++;return 1;
 }
