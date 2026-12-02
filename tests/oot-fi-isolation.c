@@ -32,6 +32,7 @@ static int dump(const unsigned char *p,unsigned step){
 }
 int main(void){
     int rc=1,started=0;rg64 *r=NULL;
+    const char *setting=getenv("RGDS_NATIVE_FI_DIRECT_SLOT");int direct=setting&&!strcmp(setting,"1");
     rg64_fi_packet *p=calloc(1,sizeof *p);
     unsigned char *pixels=malloc(320*240*4);
     void *ram=mmap((void*)(uintptr_t)BASE,BYTES,PROT_READ|PROT_WRITE,
@@ -61,7 +62,7 @@ int main(void){
         p->step=step;
         p->command[0].words[0]=0xf6000000u|(((split-1)*4)<<12)|956u;
         CHECK(oot_fi_bind(p,BASE,BASE+BYTES));
-        int result=oot_gpu_live_intermediate_readonly(BASE,&extra,&addr);oot_fi_replay_close();
+        int result=oot_gpu_live_intermediate_slot(BASE,&extra,&addr,direct?FB:0);oot_fi_replay_close();
         CHECK(result==1&&addr==FB&&extra&&extra!=canonical);
         uint32_t same;uint64_t g,t;
         CHECK(oot_gpu_live_completed_color(FB,&same,&g,&t)&&same==canonical&&g==gen&&t==epoch);
@@ -70,13 +71,17 @@ int main(void){
         CHECK(rg64_read_color_rgba(r,canonical,pixels,320*240*4));
         CHECK(matches(pixels,0));
     }
+    uint64_t outputs[2];oot_gpu_fi_output_counts(outputs);
+    CHECK(outputs[0]==(direct?2u:0u)&&outputs[1]==(direct?0u:2u));
     uint64_t counts[4];oot_gpu_fi_copy_counts(counts);
     /* Partial fills must copy previous color, even with lazy snapshots. */
     CHECK(counts[0]>=2);
     /* Full clear needs no previous color. Compare the entire output. */
     p->step=1;p->command[0].words[0]=dl[6];
     CHECK(oot_fi_bind(p,BASE,BASE+BYTES));
-    int full=oot_gpu_live_intermediate_readonly(BASE,&extra,&addr);oot_fi_replay_close();
+    /* A wrong/unregistered prediction must use the actual target. */
+    int full=oot_gpu_live_intermediate_slot(BASE,&extra,&addr,direct?FB+0x60000u:0);oot_fi_replay_close();
+    oot_gpu_fi_output_counts(outputs);CHECK(outputs[1]==(direct?1u:3u));
     CHECK(full==1&&rg64_read_color_rgba(r,extra,pixels,320*240*4)&&matches(pixels,320));
     uint64_t after[4];oot_gpu_fi_copy_counts(after);
     const char *opt=getenv("RGDS_NATIVE_FI_OPT");
@@ -101,8 +106,9 @@ int main(void){
     marker_dl[9]=0x5a434007u;memcpy(ram,marker_dl,sizeof marker_dl);
     CHECK(!mprotect(ram,BYTES,PROT_READ));
     CHECK(oot_fi_bind(p,BASE,BASE+BYTES));
-    marker=oot_gpu_live_intermediate_readonly(BASE,&extra,&addr);oot_fi_replay_close();
+    marker=oot_gpu_live_intermediate_slot(BASE,&extra,&addr,direct?FB:0);oot_fi_replay_close();
     CHECK(marker==0&&!strcmp(oot_gpu_fi_last_reason(),"portrait_export"));
+    CHECK(rg64_read_color_rgba(r,canonical,pixels,320*240*4)&&matches(pixels,320));
     CHECK(oot_fi_bind(p,BASE,BASE+BYTES));oot_gpu_fi_set_deadline(oot_gpu_now_ms()-1);
     marker=oot_gpu_live_intermediate_readonly(BASE,&extra,&addr);oot_gpu_fi_set_deadline(0);oot_fi_replay_close();
     CHECK(marker==0&&!strcmp(oot_gpu_fi_last_reason(),"pose_deadline"));

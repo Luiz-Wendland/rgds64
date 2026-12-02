@@ -21,6 +21,8 @@ struct rg64_oot_native {
     int attach,width,height,failed,last_valid;
     uint64_t tasks,presents,last_generation,last_task;
     uint32_t last_color;
+    int fi_direct_slot;
+    struct {uint32_t dl,addr;} fi_target_hint[8];
     int prepared,prepared_intermediate;
     int finish_before_swap,trace,profiling;
     unsigned trace_count;
@@ -103,6 +105,8 @@ rg64_oot_native *rg64_oot_native_open(uint32_t end,int width,int height,int atta
         error_msg(error,error_size,"native adapter initialization failed");return NULL;
     }
     n->owner=pthread_self();n->end=end;n->width=width;n->height=height;n->attach=!!attach;
+    const char *direct_slot=getenv("RGDS_NATIVE_FI_DIRECT_SLOT");
+    n->fi_direct_slot=direct_slot&&!strcmp(direct_slot,"1");
     gx_ram_end=end;gx_hr_max=gx_hr_max_opt=320;gx_hr_fixo=1;gx_fast=0;gx_brilho=0;gx_pontilhado=0;
     gx_rdp_init();
     const char *prof=getenv("RGDS_NATIVE_PROFILE");
@@ -150,6 +154,8 @@ int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
     b->mask=0;
     unsigned want=(p1?1u:0u)|(p2?2u:0u),good=0;
     uint32_t common=0;
+    unsigned hint_slot=((uint32_t)dl>>3)&7u;
+    uint32_t hint=n->fi_target_hint[hint_slot].dl==(uint32_t)dl?n->fi_target_hint[hint_slot].addr:0;
     const rg64_fi_packet *packets[2]={p1,p2};
     /* A missed deadline must never suppress the canonical task. The
      * previous measured wall cost estimates the budget, not GPU time. */
@@ -184,7 +190,10 @@ int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
             if(p->step!=i+1||!oot_fi_bind(p,(uint32_t)dl,n->end)){n->fi_invalid_packet++;invalid_pose=1;break;}
             double start=oot_gpu_now_ms();
             oot_gpu_fi_set_deadline(n->attach?t0+budget-canonical:0);
-            int rc=oot_gpu_live_intermediate_readonly((uint32_t)dl,&b->ids[i],&addr);
+            /* Admission invalidated any previous selected token sharing
+             * this slot. Preserve the last displayed image on rejection. */
+            uint32_t target_hint=n->fi_direct_slot&&(!b->ids[i]||b->ids[i]!=n->last_color)?(common?common:hint):0;
+            int rc=oot_gpu_live_intermediate_slot((uint32_t)dl,&b->ids[i],&addr,target_hint);
             oot_gpu_fi_set_deadline(0);
             oot_fi_replay_close();
             n->fi_step_ms[i]=oot_gpu_now_ms()-start;
@@ -206,6 +215,7 @@ int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
             if(!addr||(common&&common!=addr)){n->fi_color_mismatch++;invalid_pose=1;break;}
             rgds_fi_cost_observe(&n->pose_cost[i],n->fi_step_ms[i],1);
             common=addr;good|=1u<<i;n->fi_reject_streak=0;n->fi_previous_reason=NULL;
+            n->fi_target_hint[hint_slot].dl=(uint32_t)dl;n->fi_target_hint[hint_slot].addr=addr;
         }
         if(budget_stop)n->fi_budget_skips++;
         if(invalid_pose)n->fi_rejected++;

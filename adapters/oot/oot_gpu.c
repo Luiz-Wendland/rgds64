@@ -134,6 +134,8 @@ void oot_gpu_tri_run_stats(uint64_t out[4]){
 static uint8_t canonical_pixels[W*H*4],fi_pixels[W*H*4];
 static uint8_t *pixel_scratch(void){return a.fi_pass?fi_pixels:canonical_pixels;}
 static uint32_t fi_color_pending,fi_depth_pending;
+static uint64_t fi_output_direct,fi_output_copies;
+void oot_gpu_fi_output_counts(uint64_t out[2]){out[0]=fi_output_direct;out[1]=fi_output_copies;}
 static int fi_lazy;
 static const char *fi_last_reason;
 static double fi_deadline_ms;
@@ -1762,7 +1764,7 @@ int oot_gpu_finish(const char *path,oot_gpu_timing *timing){
  * privately for its duration. Unsupported operations drop the extra frame.
  * -1 means GL state cannot be restored and the session must stop. */
 int oot_gpu_readonly_intermediate(void){return a.fi_read_only;}
-static int live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr,int read_only){
+static int live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr,int read_only,uint32_t hint){
     fi_last_reason=NULL;
     if(!a.live||a.failed||a.fi_pass||a.copy_pending||a.preview.phase||!out_id||!out_addr){fi_reason("adapter_state");return 0;}
     if(read_only){
@@ -1771,6 +1773,21 @@ static int live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr,int
         if(a.rdp_raster||a.memory_blend||a.color_quantize||a.depth_tmem){fi_reason("incompatible_rdp_option");return 0;}
     }
     if(!rg64_flush(a.r)||!rg64_bind_target(a.r,0,0))return -1;
+    /* The caller owns a free presentation slot. A guessed guest address
+     * affects only storage placement, never the chosen output or draw order.
+     * Do not alias any canonical or internal scratch target. */
+    int direct=-1;
+    if(read_only&&hint){
+        for(unsigned i=0;i<a.nc;i++)if(a.color[i].addr==hint){direct=(int)i;break;}
+        if(direct>=0&&*out_id){
+            for(unsigned i=0;i<MAX_IMAGES;i++)
+                if(*out_id==resources.color[i]||*out_id==fi_resources.color[i])direct=-1;
+            if(*out_id==resources.scratch||*out_id==fi_resources.scratch||
+               *out_id==resources.bg_scratch||*out_id==fi_resources.bg_scratch||
+               *out_id==a.preview.color||*out_id==a.preview.scratch)direct=-1;
+        }
+        if(direct>=0&&!*out_id){*out_id=rg64_color_create(a.r,W,H);if(!*out_id)direct=-1;}
+    }
     fi_saved=a;GxState original=gx;AdapterResources normal=resources;
     int solid_alpha=gx_solid_alpha;
     resources=fi_resources;
@@ -1787,8 +1804,11 @@ static int live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr,int
     memset(a.depth_regions,0,sizeof a.depth_regions);a.depth_region_next=0;
     int ok=1;
     for(unsigned i=0;i<a.nc&&ok;i++){
-        if(!resources.color[i])resources.color[i]=rg64_color_create(a.r,W,H);
-        a.color[i].id=resources.color[i];
+        if((int)i==direct)a.color[i].id=*out_id;
+        else{
+            if(!resources.color[i])resources.color[i]=rg64_color_create(a.r,W,H);
+            a.color[i].id=resources.color[i];
+        }
         ok=a.color[i].id!=0;
         if(ok&&a.color[i].initialized){
             if(fi_lazy)fi_color_pending|=1u<<i;
@@ -1821,7 +1841,11 @@ static int live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr,int
     if(!ok&&!fi_last_reason)fi_reason("no_completed_pose_color");
     if(ok){
         if(!*out_id)*out_id=rg64_color_create(a.r,W,H);
-        ok=*out_id&&rg64_copy_color(a.r,*out_id,id);
+        if(id==*out_id){if(read_only)fi_output_direct++;}
+        else{
+            ok=*out_id&&rg64_copy_color(a.r,*out_id,id);
+            if(read_only&&ok)fi_output_copies++;
+        }
         if(!ok)fi_reason("pose_output_copy");
     }
     for(unsigned i=0;i<MAX_IMAGES;i++){
@@ -1842,13 +1866,18 @@ static int live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr,int
     if(ok)*out_addr=addr;
     return ok?1:0;
 }
-int oot_gpu_live_intermediate(uint32_t dl,uint32_t *id,uint32_t *addr){return live_intermediate(dl,id,addr,0);}
-int oot_gpu_live_intermediate_readonly(uint32_t dl,uint32_t *id,uint32_t *addr){return live_intermediate(dl,id,addr,1);}
+int oot_gpu_live_intermediate(uint32_t dl,uint32_t *id,uint32_t *addr){return live_intermediate(dl,id,addr,0,0);}
+int oot_gpu_live_intermediate_readonly(uint32_t dl,uint32_t *id,uint32_t *addr){return live_intermediate(dl,id,addr,1,0);}
+int oot_gpu_live_intermediate_slot(uint32_t dl,uint32_t *id,uint32_t *addr,uint32_t hint){
+    return live_intermediate(dl,id,addr,1,hint);
+}
 void oot_gpu_stop(void){
     if(a.material_runs)fprintf(stderr,"[oot-material-runs] canonical_prepares=%llu canonical_hits=%llu fi_prepares=%llu fi_hits=%llu\n",
         (unsigned long long)tri_run_prepares[0],(unsigned long long)tri_run_hits[0],
         (unsigned long long)tri_run_prepares[1],(unsigned long long)tri_run_hits[1]);
     oot_gpu_tri_run_end();memset(tri_run_prepares,0,sizeof tri_run_prepares);memset(tri_run_hits,0,sizeof tri_run_hits);
+    if(fi_metrics.passes)fprintf(stderr,"[oot-fi-output] direct=%llu copied=%llu\n",(unsigned long long)fi_output_direct,(unsigned long long)fi_output_copies);
+    fi_output_direct=fi_output_copies=0;
     if(fi_metrics.passes){
         fprintf(stderr,"[native-fi-copy] passes=%llu color_copies=%llu depth_copies=%llu color_avoided=%llu depth_avoided=%llu full_color=%llu full_depth=%llu texture_hits=%llu texture_misses=%llu texture_upload_bytes=%llu\n",
             (unsigned long long)fi_metrics.passes,(unsigned long long)fi_metrics.color_copies,(unsigned long long)fi_metrics.depth_copies,

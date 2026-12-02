@@ -137,12 +137,12 @@ rsp_replace("        gx_batch_flush(); /* a fila do caminho rapido termina junto
 # Every other opcode (including nested DL calls/returns) is a barrier.
 # The wrapper resets the run on every exit, including deadline aborts.
 rsp_replace("int gx_run_dl(uint32_t addr, volatile int *yield) {",
-            "static int rgds_run_dl_impl(uint32_t addr, volatile int *yield) {\\n    int rgds_tri_run = 0;")
-rsp_replace("        op = w0 >> 24;\\n",
-            "        op = w0 >> 24;\\n"
-            "        if (op == GX_TRI1 || op == GX_TRI2 || op == GX_QUAD) {\\n"
-            "            if (!rgds_tri_run) { oot_gpu_tri_run_begin(); rgds_tri_run = 1; }\\n"
-            "        } else if (rgds_tri_run) { oot_gpu_tri_run_end(); rgds_tri_run = 0; }\\n")
+            "static int rgds_run_dl_impl(uint32_t addr, volatile int *yield) {\n    int rgds_tri_run = 0;")
+rsp_replace("        op = w0 >> 24;\n",
+            "        op = w0 >> 24;\n"
+            "        if (op == GX_TRI1 || op == GX_TRI2 || op == GX_QUAD) {\n"
+            "            if (!rgds_tri_run) { oot_gpu_tri_run_begin(); rgds_tri_run = 1; }\n"
+            "        } else if (rgds_tri_run) { oot_gpu_tri_run_end(); rgds_tri_run = 0; }\n")
 code += """
 int gx_run_dl(uint32_t addr, volatile int *yield) {
     oot_gpu_tri_run_end();

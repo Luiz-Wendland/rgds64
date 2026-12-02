@@ -44,6 +44,12 @@ const char *oot_gpu_fi_last_reason(void);
 /* Actual copies and avoided copies: color, depth, color avoided, depth avoided. */
 void oot_gpu_fi_copy_counts(uint64_t out[4]);
 int oot_gpu_live_intermediate_readonly(uint32_t dl,uint32_t *color_id,uint32_t *address);
+/* A spare caller-owned RGBA8 320x240 slot (or zero). The caller must
+ * invalidate old tokens and not pass a currently displayed image.
+ * On rejection the spare slot may contain unfinished data. A wrong hint
+ * falls back to the correct completed target and ordinary output copy. */
+int oot_gpu_live_intermediate_slot(uint32_t dl,uint32_t *color_id,uint32_t *address,uint32_t hint);
+void oot_gpu_fi_output_counts(uint64_t out[2]);
 int oot_gpu_live_color(uint32_t address,uint32_t *id);
 int oot_gpu_live_color_generation(uint32_t address,uint32_t *id,uint64_t *generation);
 /* Lookup only. Unknown/invalidated/not-completed color returns zero. */
