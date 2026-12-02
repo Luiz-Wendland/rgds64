@@ -82,6 +82,7 @@ typedef struct {
     unsigned depth_region_min;
     uint64_t depth_region_sparse;
     int texture_index,material_runs,vertex_memo,command_blocks,projected_memo;
+    int replay_managed,replay_group;
     uint64_t depth_region_reads,depth_region_hits,depth_region_samples,depth_verify_calls,depth_probe_ns;
     unsigned depth_region_next;
     struct {uint32_t address;unsigned tx,ty;uint64_t generation;uint16_t words[256];} depth_regions[16];
@@ -113,12 +114,18 @@ typedef struct {
     ModeCount modes[STATE_LIMIT];
 } AdapterState;
 static AdapterState a,fi_saved;
+/* Native owner knows whether there is another pose to reuse the tape.
+ * Direct adapter fixtures retain explicit task-epoch control. */
+void oot_gpu_replay_scope(int managed,int active){
+    a.replay_managed=!!managed;a.replay_group=!!active;
+}
+static int replay_reuse_allowed(void){return !a.replay_managed||a.replay_group;}
 uint64_t oot_gpu_command_block_epoch(void){
-    return a.live&&a.command_blocks&&!a.failed&&!a.profile&&!a.inspect&&a.probe_x<0&&!a.preview.phase&&!gx_fast&&!gx_ge_scanning()?a.live_epoch:0;
+    return replay_reuse_allowed()&&a.live&&a.command_blocks&&!a.failed&&!a.profile&&!a.inspect&&a.probe_x<0&&!a.preview.phase&&!gx_fast&&!gx_ge_scanning()?a.live_epoch:0;
 }
 int oot_gpu_projected_enabled(void){return a.projected_memo;}
 uint64_t oot_gpu_vertex_memo_epoch(void){
-    return a.live&&(a.vertex_memo||a.projected_memo)&&!a.failed&&!a.profile&&!a.inspect&&a.probe_x<0&&!a.preview.phase&&!gx_fast&&!gx_ge_scanning()?a.live_epoch:0;
+    return replay_reuse_allowed()&&a.live&&(a.vertex_memo||a.projected_memo)&&!a.failed&&!a.profile&&!a.inspect&&a.probe_x<0&&!a.preview.phase&&!gx_fast&&!gx_ge_scanning()?a.live_epoch:0;
 }
 /* No resource ownership in this cache. A run is bounded by the donor's
  * contiguous triangle opcodes; no texture/TMEM/target writes between them. */

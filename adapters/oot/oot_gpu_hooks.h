@@ -77,6 +77,7 @@ void oot_gpu_reset_cpu_texture_memo(void);
 const uint8_t *oot_gpu_frame(size_t *size,uint32_t *target);
 int oot_gpu_write_ppm(const char *path);
 void oot_gpu_stop(void);
+void oot_gpu_replay_scope(int managed,int active);
 uint64_t oot_gpu_command_block_epoch(void);
 void oot_gpu_command_block_reset(void);
 void oot_gpu_command_block_stats(uint64_t out[6]);

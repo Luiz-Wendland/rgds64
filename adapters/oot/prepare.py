@@ -150,7 +150,7 @@ rsp_replace("        gx_touch(pc, 24);",
             """        const int rgds_blocks = rb_epoch && !gx_capturing && !gx_gamma_on &&
             !gx.traceN && !gx_ge_scanning();
         if(rgds_blocks){
-            unsigned used=rb_replay(pc,guard,&rgds_tri_run);
+            unsigned used=rb_lookup?rb_replay(pc,guard,&rgds_tri_run):0;
             if(used){pc+=used;guard+=used;continue;}
         }else rb_finish();
         gx_touch(pc, 24);""")

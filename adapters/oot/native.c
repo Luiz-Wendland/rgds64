@@ -105,6 +105,7 @@ rg64_oot_native *rg64_oot_native_open(uint32_t end,int width,int height,int atta
         error_msg(error,error_size,"native adapter initialization failed");return NULL;
     }
     n->owner=pthread_self();n->end=end;n->width=width;n->height=height;n->attach=!!attach;
+    oot_gpu_replay_scope(1,0);
     const char *direct_slot=getenv("RGDS_NATIVE_FI_DIRECT_SLOT");
     n->fi_direct_slot=direct_slot&&!strcmp(direct_slot,"1");
     gx_ram_end=end;gx_hr_max=gx_hr_max_opt=320;gx_hr_fixo=1;gx_fast=0;gx_brilho=0;gx_pontilhado=0;
@@ -188,6 +189,7 @@ int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
             }
             const rg64_fi_packet *p=packets[i];uint32_t addr=0;
             if(p->step!=i+1||!oot_fi_bind(p,(uint32_t)dl,n->end)){n->fi_invalid_packet++;invalid_pose=1;break;}
+            oot_gpu_replay_scope(1,1);
             double start=oot_gpu_now_ms();
             oot_gpu_fi_set_deadline(n->attach?t0+budget-canonical:0);
             /* Admission invalidated any previous selected token sharing
@@ -198,7 +200,7 @@ int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
             oot_fi_replay_close();
             n->fi_step_ms[i]=oot_gpu_now_ms()-start;
             n->pose_sum[i]+=n->fi_step_ms[i];n->pose_count[i]++;
-            if(rc<0)return fail(n);
+            if(rc<0){oot_gpu_replay_scope(1,0);return fail(n);}
             if(!rc){
                 const char *why=oot_gpu_fi_last_reason();
                 if(!strcmp(why,"pose_deadline")){
@@ -220,7 +222,9 @@ int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
         if(budget_stop)n->fi_budget_skips++;
         if(invalid_pose)n->fi_rejected++;
     }
-    if(!rg64_oot_native_task(n,dl,commands))return 0;
+    int canonical_ok=rg64_oot_native_task(n,dl,commands);
+    oot_gpu_replay_scope(1,0);
+    if(!canonical_ok)return 0;
     uint32_t id;uint64_t gen,task;
     int late_before_copy=n->attach&&oot_gpu_now_ms()-t0>48.0;
     if(valid&&!invalid_pose&&good&&late_before_copy){

@@ -30,13 +30,14 @@ typedef struct {
     union {RbDelta delta;RbTri tri[RB_MAX];} u;
 } RbBlock;
 static RbBlock rb_table[RB_SLOTS],rb_build;
-static uint64_t rb_epoch,rb_pass,rb_counts[6];
+static uint64_t rb_epoch,rb_pass,rb_last_epoch,rb_counts[6];
+static int rb_lookup;
 /* builds, state hits, triangle hits, reused commands, changed bytes,
  * dynamic fallback (no compiled block for this command). */
 void oot_gpu_command_block_stats(uint64_t out[6]){memcpy(out,rb_counts,sizeof rb_counts);}
 void oot_gpu_command_block_reset(void){
     memset(rb_table,0,sizeof rb_table);memset(&rb_build,0,sizeof rb_build);
-    memset(rb_counts,0,sizeof rb_counts);rb_epoch=rb_pass=0;
+    memset(rb_counts,0,sizeof rb_counts);rb_epoch=rb_pass=rb_last_epoch=0;rb_lookup=0;
 }
 static unsigned rb_index(uint32_t addr){
     uint32_t x=addr>>3;x^=x>>11;x*=0x9e3779b1u;x^=x>>16;
@@ -129,9 +130,11 @@ static void rb_finish(void){
     b->count=0;
 }
 static void rb_open(uint64_t epoch){
-    rb_build.count=0;rb_epoch=epoch;if(++rb_pass==0){oot_gpu_command_block_reset();rb_pass=1;rb_epoch=epoch;}
+    rb_build.count=0;rb_epoch=epoch;
+    if(++rb_pass==0){oot_gpu_command_block_reset();rb_pass=1;rb_epoch=epoch;}
+    rb_lookup=epoch&&epoch==rb_last_epoch;rb_last_epoch=epoch;
 }
-static void rb_close(void){rb_finish();rb_epoch=0;}
+static void rb_close(void){rb_finish();rb_epoch=0;rb_lookup=0;}
 static void rb_record(const GxCmd *pc,uint32_t w0,uint32_t w1){
     RbBlock *b=&rb_build;
     uintptr_t addr=(uintptr_t)pc;
