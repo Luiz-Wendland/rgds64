@@ -4,9 +4,12 @@
 #include <stdint.h>
 
 enum { RGDS_RES_COUNT = 5 };
+enum { RGDS_FX_OFF, RGDS_FX_SCANLINES, RGDS_FX_CRT, RGDS_FX_LCD, RGDS_FX_COUNT };
+enum { RGDS_FX_STRENGTHS=3 };
 typedef struct {
     unsigned resolution; /* index, not pixels */
     bool integer_scale, linear_output;
+    unsigned postfx, strength;
 } RgdsVideoSettings;
 typedef struct { int x, y, w, h; } RgdsViewport;
 

@@ -3,8 +3,6 @@
 #include <stdbool.h>
 #include <GLES3/gl3.h>
 #include "rgds_video.h"
-enum { RGDS_FX_OFF, RGDS_FX_SCANLINES, RGDS_FX_CRT, RGDS_FX_LCD, RGDS_FX_COUNT };
-enum { RGDS_FX_STRENGTHS=3 };
 typedef struct {
     GLuint program, vao, sampler;
     GLint image, output_size, mode, strength;

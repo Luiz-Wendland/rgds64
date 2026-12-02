@@ -17,7 +17,7 @@ largest whole-number multiple of the internal target that fits the panel,
 or aspect fit when downscaling. The existing 4:3 game HUD remains in the
 game render target; independent HUD rendering is future work.
 
-The RGDSM2 configuration reads existing RGDSM1 settings and writes the
+The RGDSM3 configuration reads existing RGDSM1/RGDSM2 settings and writes the
 selected mode atomically. The normal and smooth FPS override contract is
 unchanged. Graphics defaults preserve the prior output. No ROM or derived
 data is added to the branch.
@@ -46,7 +46,7 @@ data is added to the branch.
 
 - Adaptive resolution: separate GPU work from blocking present; hysteresis,
   cooldown, no changes during transitions; compare fixed presets first.
-- Texture three-point filter, CRT/LCD, HUD separation, AA and optional
+- Texture three-point filter, HUD separation, AA and optional
   texture fixes: reference captures and isolated shader switches.
 - Input: second stick currently maps to C-buttons, not free camera. Evaluate
   Puppycam/sm64ex, remapping/deadzones, rumble, preserve original controls.
@@ -68,3 +68,18 @@ References: [OOT Miyoo](https://github.com/cacuracaptors/oot-miyoomini),
 [Miyoo64](https://github.com/mr-finster/miyoo64),
 [sm64ex](https://github.com/sm64pc/sm64ex), and
 [sm64-port](https://github.com/sm64-port/sm64-port).
+
+## Retro presentation candidate
+
+Off (ordinary blit), scanlines, CRT RGB aperture mask and LCD grid, with
+three strengths. Single GLES3 triangle, one texture sample, analytic
+240-line/320-column mask, no bloom, extra target, CPU readback or imported
+shader code. The filter runs before the menu and restores affected GLES
+state. Output nearest/linear is separate from game texture sampling.
+Compilation/link failure uses the ordinary blit. Default off.
+
+Conceptual reference: [zfast-crt by Greg Hogan](https://github.com/libretro/glsl-shaders/blob/master/crt/shaders/zfast_crt.glsl),
+GPL-2.0-or-later; no copied GLSL. No claim of identical output or hardware
+performance. Compare the same scenes at 30/60 FPS, with off/on, p95/p99,
+GPU timing where available, and physical panel video. Prefer 960x720
+integer fit for a 320x240 reference image.

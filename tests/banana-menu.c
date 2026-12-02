@@ -102,10 +102,26 @@ int main(void)
     tap(&m, 0, RGDS_OK, RGDS_CHANGED);
     tap(&m, 0, RGDS_DOWN, 0);
     tap(&m, 0, RGDS_OK, RGDS_CHANGED);
+    tap(&m, 0, RGDS_DOWN, 0);
+    tap(&m, 0, RGDS_LEFT, RGDS_CHANGED);
+    assert(m.video.postfx == RGDS_FX_LCD);
+    tap(&m, 0, RGDS_DOWN, 0);
+    tap(&m, 0, RGDS_RIGHT, RGDS_CHANGED);
+    assert(m.video.strength == 2);
     assert(rgds_menu_store(&m));
     rgds_menu_init(&m, path, 30, 60, 60);
     assert(m.fps == 60 && m.preferred_fps == 30 && m.video.resolution == 1 &&
-           m.video.integer_scale && m.video.linear_output);
+           m.video.integer_scale && m.video.linear_output &&
+           m.video.postfx == RGDS_FX_LCD && m.video.strength == 2);
+    f = fopen(path, "w");
+    assert(f && fputs("RGDSM2 30 1 4 1 0\n", f) >= 0 && !fclose(f));
+    rgds_menu_init(&m, path, 30, 60, 0);
+    assert(m.video.resolution == 4 && m.video.integer_scale &&
+           m.video.postfx == RGDS_FX_OFF && m.video.strength == 1);
+    f = fopen(path, "w");
+    assert(f && fputs("RGDSM3 30 1 0 0 0 9 2\n", f) >= 0 && !fclose(f));
+    rgds_menu_init(&m, path, 30, 60, 0);
+    assert(m.video.postfx == RGDS_FX_OFF && m.video.strength == 1);
     f = fopen(path, "w");
     assert(f && fputs("RGDSM2 30 1 9 0 0\n", f) >= 0 && !fclose(f));
     rgds_menu_init(&m, path, 30, 60, 0);

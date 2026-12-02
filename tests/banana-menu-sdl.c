@@ -146,7 +146,7 @@ static void check_at_exit(void)
     assert(SDL_AtomicGet(&phase) == 2 && SDL_AtomicGet(&hud_visible));
     FILE *f = fopen("rgds-menu.cfg", "r");
     unsigned fps, hud;
-    assert(f && fscanf(f, "RGDSM2 %u %u", &fps, &hud) == 2 && fps == 30 && hud == 1);
+    assert(f && fscanf(f, "RGDSM3 %u %u", &fps, &hud) == 2 && fps == 30 && hud == 1);
     assert(!fclose(f));
     puts("SDL/GLES stack smoke: overlay placement, held pause, keyboard chord, live 30, persisted and visible HUD, and confirmed exit passed");
 }

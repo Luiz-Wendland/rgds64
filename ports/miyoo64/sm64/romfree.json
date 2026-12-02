@@ -35,7 +35,8 @@
       "src/pc/gfx/rgds_menu.c",
       "src/pc/gfx/rgds_menu_draw.c",
       "src/pc/audio/audio_sdl.c",
-      "src/pc/audio/rgds_pcm.c"
+      "src/pc/audio/rgds_pcm.c",
+      "src/pc/gfx/rgds_postfx.c"
     ]
   }
 }

@@ -11,25 +11,31 @@ void rgds_menu_init(RgdsMenu *m, const char *path, unsigned normal_fps,
     unsigned smooth_fps, unsigned override_fps)
 {
     *m = (RgdsMenu){.fps=smooth_fps, .preferred_fps=smooth_fps, .normal_fps=normal_fps,
-                   .smooth_fps=smooth_fps, .settings_path=path};
+                   .smooth_fps=smooth_fps, .settings_path=path, .video={.strength=1}};
     FILE *f = path ? fopen(path, "r") : NULL;
     if (f) {
         char line[64];
-        unsigned fps, hud, res = 0, integer = 0, linear = 0;
+        unsigned fps, hud, res = 0, integer = 0, linear = 0, effect = 0, strength = 1;
         char extra;
         /* Accept exactly one complete record; migrate the old two-field format. */
         if (fgets(line, sizeof line, f) && strchr(line, '\n') && fgetc(f) == EOF) {
-            bool valid = sscanf(line, "RGDSM2 %3u %1u %1u %1u %1u %c",
-                &fps, &hud, &res, &integer, &linear, &extra) == 5;
+            bool valid = sscanf(line, "RGDSM3 %3u %1u %1u %1u %1u %1u %1u %c",
+                &fps, &hud, &res, &integer, &linear, &effect, &strength, &extra) == 7;
+            if (!valid) {
+                effect = 0; strength = 1;
+                valid = sscanf(line, "RGDSM2 %3u %1u %1u %1u %1u %c",
+                    &fps, &hud, &res, &integer, &linear, &extra) == 5;
+            }
             if (!valid) {
                 res = integer = linear = 0;
                 valid = sscanf(line, "RGDSM1 %3u %1u %c", &fps, &hud, &extra) == 2;
             }
             if (valid && hud <= 1 && res < RGDS_RES_COUNT && integer <= 1 && linear <= 1 &&
+                effect < RGDS_FX_COUNT && strength < RGDS_FX_STRENGTHS &&
                 (fps == normal_fps || fps == smooth_fps)) {
                 m->fps = m->preferred_fps = fps;
                 m->hud = hud != 0;
-                m->video = (RgdsVideoSettings){res, integer != 0, linear != 0};
+                m->video = (RgdsVideoSettings){res, integer != 0, linear != 0, effect, strength};
             }
         }
         fclose(f);
@@ -56,9 +62,9 @@ bool rgds_menu_store(const RgdsMenu *m)
         unlink(tmp);
         return false;
     }
-    bool ok = fprintf(f, "RGDSM2 %u %u %u %u %u\n", m->preferred_fps,
+    bool ok = fprintf(f, "RGDSM3 %u %u %u %u %u %u %u\n", m->preferred_fps,
               (unsigned)m->hud, m->video.resolution, (unsigned)m->video.integer_scale,
-              (unsigned)m->video.linear_output) > 0 &&
+              (unsigned)m->video.linear_output, m->video.postfx, m->video.strength) > 0 &&
               fflush(f) == 0 && fsync(fd) == 0;
     if (fclose(f) != 0)
         ok = false;
@@ -114,7 +120,7 @@ unsigned rgds_menu_input(RgdsMenu *m, unsigned source, uint16_t held)
     if (m->page == RGDS_CONTROLS)
         return 0;
     unsigned rows = m->page == RGDS_CONFIRM_EXIT ? 2 :
-                    m->page == RGDS_GRAPHICS_PAGE ? 4 : RGDS_ROWS;
+                    m->page == RGDS_GRAPHICS_PAGE ? 6 : RGDS_ROWS;
     if (down & RGDS_UP) {
         m->selected = (m->selected + rows - 1) % rows;
         if (m->page == RGDS_MAIN && !m->video_enabled && m->selected == RGDS_GRAPHICS)
@@ -136,7 +142,15 @@ unsigned rgds_menu_input(RgdsMenu *m, unsigned source, uint16_t held)
         case 1: m->video.integer_scale = !m->video.integer_scale; break;
         case 2: m->video.linear_output = !m->video.linear_output; break;
         case 3:
-            m->video = (RgdsVideoSettings){0};
+            m->video.postfx = (m->video.postfx +
+                ((down & RGDS_LEFT) ? RGDS_FX_COUNT - 1 : 1)) % RGDS_FX_COUNT;
+            break;
+        case 4:
+            m->video.strength = (m->video.strength +
+                ((down & RGDS_LEFT) ? RGDS_FX_STRENGTHS - 1 : 1)) % RGDS_FX_STRENGTHS;
+            break;
+        case 5:
+            m->video = (RgdsVideoSettings){.strength=1};
             break;
         }
         return RGDS_CHANGED;

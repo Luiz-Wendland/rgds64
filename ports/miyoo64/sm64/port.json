@@ -16,7 +16,8 @@
     "0007-interpolate-gameplay-poses.patch",
     "0008-present-interpolated-frames.patch",
     "0009-rgds-pause-menu.patch",
-    "0010-configurable-render-target.patch"
+    "0010-configurable-render-target.patch",
+    "0011-lightweight-retro-postfx.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -58,7 +59,8 @@
         "src/pc/gfx/rgds_perf.c",
         "src/pc/gfx/rgds_menu.c",
         "src/pc/gfx/rgds_menu_draw.c",
-        "src/pc/controller/controller_sdl.c"
+        "src/pc/controller/controller_sdl.c",
+        "src/pc/gfx/rgds_postfx.c"
       ]
     },
     "audit_aarch64_runtime": true
@@ -82,7 +84,9 @@
     "settings persist across launches",
     "all five render targets boot and preserve 4:3 with verified dimensions",
     "integer scale and output filter switch without gameplay state changes",
-    "graphics preferences persist; resolution applies at next launch"
+    "graphics preferences persist; resolution applies at next launch",
+    "CRT scanlines/mask/LCD change live without changing game tick rate or lower menu",
+    "compare postprocess cost with filter off in identical scenes"
   ],
   "distribution": "source-and-patches-only",
   "stage": {
@@ -126,6 +130,14 @@
     {
       "common": "rgds_video.h",
       "target": "port/src/pc/gfx/rgds_video.h"
+    },
+    {
+      "common": "rgds_postfx.c",
+      "target": "port/src/pc/gfx/rgds_postfx.c"
+    },
+    {
+      "common": "rgds_postfx.h",
+      "target": "port/src/pc/gfx/rgds_postfx.h"
     }
   ],
   "stage_support": [

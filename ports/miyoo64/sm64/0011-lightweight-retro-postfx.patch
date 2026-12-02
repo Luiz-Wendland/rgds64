@@ -1,0 +1,60 @@
+--- a/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
+@@ -45,6 +45,8 @@
+ #include <ultra64.h>
+ #include "rgds_perf.h"
+ #include "rgds_menu.h"
+ #include "rgds_menu_draw.h"
++#include "rgds_postfx.h"
++static RgdsPostfx banana_postfx;
+ #include "../audio/audio_sdl.h"
+ static uint64_t perf_start;
+@@ -140,8 +142,13 @@
+         snprintf(resolution, sizeof resolution, "RESOLUTION %dX%d%s",
+                  next_w, next_w * 3 / 4, next_w != banana_render_w ? " (RESTART)" : "");
+-        const char *rows[] = {resolution,
+-            banana_menu.video.integer_scale ? "INTEGER SCALE   ON" : "INTEGER SCALE   OFF",
+-            banana_menu.video.linear_output ? "OUTPUT FILTER   LINEAR" : "OUTPUT FILTER   NEAREST",
+-            "RESTORE GRAPHICS DEFAULTS"};
++        const char *effects[] = {"RETRO FILTER   OFF", "RETRO FILTER   SCANLINES",
++            "RETRO FILTER   CRT MASK", "RETRO FILTER   LCD GRID"};
++        const char *strengths[] = {"RETRO STRENGTH   LOW", "RETRO STRENGTH   MEDIUM",
++            "RETRO STRENGTH   HIGH"};
++        const char *rows[] = {resolution,
++            banana_menu.video.integer_scale ? "INTEGER SCALE   ON" : "INTEGER SCALE   OFF",
++            banana_menu.video.linear_output ? "OUTPUT FILTER   LINEAR" : "OUTPUT FILTER   NEAREST",
++            effects[banana_menu.video.postfx], strengths[banana_menu.video.strength],
++            "RESTORE GRAPHICS DEFAULTS"};
+         rgds_menu_draw(banana_menu_rect, &top_y, width, panel_h, "GRAPHICS", rows,
+             sizeof rows / sizeof *rows, banana_menu.selected, "LEFT/RIGHT CHANGE   B BACK");
+@@ -180,5 +187,6 @@
+     if (menu_pad)
+         SDL_GameControllerClose(menu_pad);
+     if (banana_context) {
++        rgds_postfx_destroy(&banana_postfx);
+         glDeleteFramebuffers(1, &banana_fbo);
+         glDeleteRenderbuffers(1, &banana_depth);
+@@ -250,7 +258,11 @@
+     glClear(GL_COLOR_BUFFER_BIT);
+     glBindFramebuffer(GL_READ_FRAMEBUFFER, banana_fbo);
+-    glBlitFramebuffer(0, 0, banana_render_w, banana_render_h, x, y,
+-        x + viewport_w, y + viewport_h, GL_COLOR_BUFFER_BIT,
+-        banana_menu.video.linear_output ? GL_LINEAR : GL_NEAREST);
++    if (!rgds_postfx_draw(&banana_postfx, banana_color,
++            (RgdsViewport){x,y,viewport_w,viewport_h}, banana_menu.video.postfx,
++            banana_menu.video.strength, banana_menu.video.linear_output)) {
++        glBlitFramebuffer(0, 0, banana_render_w, banana_render_h, x, y,
++            x + viewport_w, y + viewport_h, GL_COLOR_BUFFER_BIT,
++            banana_menu.video.linear_output ? GL_LINEAR : GL_NEAREST);
++    }
+     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+     banana_draw_menu(w, panel_h, h);
+@@ -650,5 +662,7 @@
+                 video.resolution != banana_menu.video.resolution ||
+                 video.integer_scale != banana_menu.video.integer_scale ||
+-                video.linear_output != banana_menu.video.linear_output)
++                video.linear_output != banana_menu.video.linear_output ||
++                video.postfx != banana_menu.video.postfx ||
++                video.strength != banana_menu.video.strength)
+                 banana_present(0, 0, false);
+             SDL_Delay(12);
