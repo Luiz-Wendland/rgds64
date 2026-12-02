@@ -12,7 +12,7 @@ struct RgdsOwner {
     RgdsOwnerOps ops;
     void *context,*request;
     unsigned poll_ms;
-    int initialized,running,closing,joined,pending,result;
+    int initialized,running,closing,joined,pending,result,notified;
     atomic_int failed;
 };
 static struct timespec deadline(unsigned ms){
@@ -40,11 +40,12 @@ static void *owner_main(void *opaque){
             pthread_cond_broadcast(&o->changed);
         }
         if(o->closing)break;
+        o->notified=0;
         pthread_mutex_unlock(&o->lock);
         ok=!o->ops.tick||o->ops.tick(o->context);
         pthread_mutex_lock(&o->lock);
         if(!ok)break;
-        if(!o->pending&&!o->closing){
+        if(!o->pending&&!o->closing&&!o->notified){
             struct timespec t=deadline(o->poll_ms);
             pthread_cond_timedwait(&o->changed,&o->lock,&t);
         }
@@ -100,6 +101,12 @@ int rgds_owner_call(RgdsOwner *o,void *request){
     pthread_mutex_unlock(&o->lock);
     pthread_mutex_unlock(&o->submit);
     return result;
+}
+void rgds_owner_notify(RgdsOwner *o){
+    if(!o)return;
+    pthread_mutex_lock(&o->lock);
+    o->notified=1;pthread_cond_signal(&o->changed);
+    pthread_mutex_unlock(&o->lock);
 }
 int rgds_owner_failed(const RgdsOwner *o){
     return !o||atomic_load(&o->failed);

@@ -1,5 +1,7 @@
-#define SDL_MAIN_HANDLED
-#include <SDL2/SDL.h>
+#include "rgds_display.h"
+#include "rgds_layout.h"
+#include "rgds_present_clock.h"
+#include "rg64_oot_guest.h"
 #include "rg64_oot_local.h"
 #include "rg64_oot_native.h"
 #include "rg64_oot_zc_wire.h"
@@ -23,12 +25,8 @@ struct rg64_oot_local {
     rg64_oot_local_config config;
     RgdsOwner *owner;
     rg64_oot_native *native;
-    SDL_Window *window;
-    SDL_GLContext context;
-    SDL_LogOutputFunction log;
-    void *log_data;
-    int video,logging,width,height;
-    atomic_int in_swap,swap_error;
+    RgdsDisplay display;
+    int width,height;
     atomic_int fatal,stopping,quit;
     atomic_uint_least64_t vi;
     atomic_uint_least32_t ui;
@@ -44,35 +42,11 @@ static int error(rg64_oot_local *s,const char *msg){
     fprintf(stderr,"[rgds-local] %s\n",s->error);
     atomic_store(&s->fatal,1);return 0;
 }
-static void log_sdl(void *p,int category,SDL_LogPriority priority,const char *msg){
-    rg64_oot_local *s=p;
-    if(atomic_load(&s->in_swap)&&category==SDL_LOG_CATEGORY_VIDEO&&priority>=SDL_LOG_PRIORITY_ERROR)
-        atomic_store(&s->swap_error,1);
-    if(s->log)s->log(s->log_data,category,priority,msg);
-}
 static int init(void *p){
     rg64_oot_local *s=p;rg64_oot_local_config *c=&s->config;
     s->width=(int)c->width;s->height=(int)c->height;
-    if(c->window){
-        SDL_SetMainReady();
-        if(SDL_InitSubSystem(SDL_INIT_VIDEO)!=0)return error(s,SDL_GetError());
-        s->video=1;
-        SDL_LogGetOutputFunction(&s->log,&s->log_data);SDL_LogSetOutputFunction(log_sdl,s);s->logging=1;
-        const int attrs[][2]={{SDL_GL_CONTEXT_PROFILE_MASK,SDL_GL_CONTEXT_PROFILE_ES},
-          {SDL_GL_CONTEXT_MAJOR_VERSION,3},{SDL_GL_CONTEXT_MINOR_VERSION,0},
-          {SDL_GL_RED_SIZE,8},{SDL_GL_GREEN_SIZE,8},{SDL_GL_BLUE_SIZE,8},
-          {SDL_GL_ALPHA_SIZE,8},{SDL_GL_DOUBLEBUFFER,1},{SDL_GL_MULTISAMPLEBUFFERS,0}};
-        for(unsigned i=0;i<sizeof attrs/sizeof attrs[0];i++)
-            if(SDL_GL_SetAttribute(attrs[i][0],attrs[i][1])<0)return error(s,SDL_GetError());
-        s->window=SDL_CreateWindow("RGDS64 native",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,
-                                  s->width,s->height,SDL_WINDOW_OPENGL|SDL_WINDOW_ALLOW_HIGHDPI);
-        if(!s->window)return error(s,SDL_GetError());
-        s->context=SDL_GL_CreateContext(s->window);
-        if(!s->context||SDL_GL_MakeCurrent(s->window,s->context)!=0)return error(s,SDL_GetError());
-        SDL_GL_GetDrawableSize(s->window,&s->width,&s->height);
-        if(SDL_GL_SetSwapInterval((int)c->swap_interval)!=0)
-            fprintf(stderr,"[rgds-local] swap interval request: %s\n",SDL_GetError());
-    }
+    if(c->window&&(!rgds_display_open(&s->display,"RGDS64 native",s->width,s->height,c->swap_interval)||
+                   !rgds_display_size(&s->display,&s->width,&s->height)))return error(s,SDL_GetError());
     if(s->width<=0||s->height<=0||c->top_width>(unsigned)s->width||c->top_height>(unsigned)s->height)
         return error(s,"invalid actual drawable/top region");
     s->native=rg64_oot_native_open(c->guest_end,s->width,s->height,c->window,s->error,sizeof s->error);
@@ -143,28 +117,20 @@ static int draw_menu(rg64_oot_local *s,uint32_t ui,int rw,int rh){
 static int tick(void *p){
     rg64_oot_local *s=p;
     if(atomic_load(&s->fatal))return 0;
-    if(s->window){
-        SDL_Event e;
-        while(SDL_PollEvent(&e)){
-            if(e.type==SDL_QUIT||(e.type==SDL_WINDOWEVENT&&e.window.event==SDL_WINDOWEVENT_CLOSE))
-                atomic_store(&s->quit,1);
-        }
-    }
+    if(rgds_display_quit_requested(&s->display))atomic_store(&s->quit,1);
     uint64_t vi=atomic_load_explicit(&s->vi,memory_order_acquire);
     uint32_t seq=(uint32_t)(vi>>32);
     if(seq&&seq!=s->vi_seen){s->vi_seen=seq;s->pending_addr=(uint32_t)vi;s->pending=1;}
     uint32_t ui=atomic_load_explicit(&s->ui,memory_order_acquire);
     int ui_changed=ui!=s->drawn_ui;
     int old_w=s->width,old_h=s->height;
-    if(s->window)SDL_GL_GetDrawableSize(s->window,&s->width,&s->height);
+    if(s->display.window&&!rgds_display_size(&s->display,&s->width,&s->height))return error(s,"invalid drawable");
     int resize=old_w!=s->width||old_h!=s->height;
     if(!s->pending&&!ui_changed&&!(resize&&s->last_valid))return 1;
-    int rw=s->config.top_width?(int)s->config.top_width:s->width;
-    int rh=s->config.top_height?(int)s->config.top_height:s->height;
-    if(rw<=0||rh<=0||rw>s->width||rh>s->height)return error(s,"drawable resize outside top region");
-    int w=rw,h=rh;
-    if((int64_t)rw*3>(int64_t)rh*4)w=(int)((int64_t)rh*4/3);
-    else h=(int)((int64_t)rw*3/4);
+    RgdsRect top,bottom,fit;
+    if(!rgds_layout_panels(s->width,s->height,s->config.top_width,s->config.top_height,&top,&bottom)||
+       !rgds_layout_fit(top,4,3,&fit))return error(s,"drawable resize outside top region");
+    int rw=top.w,rh=top.h,w=fit.w,h=fit.h;
     uint32_t addr=s->pending?s->pending_addr:(s->last_valid?s->last_addr:0);
     int result=rg64_oot_native_present(s->native,addr,(rw-w)/2,(rh-h)/2,w,h,ui_changed||resize);
     if(!result)return error(s,"native VI presentation failed");
@@ -182,10 +148,8 @@ static int tick(void *p){
         if(!draw_menu(s,ui,rw,rh))return error(s,"native shared menu draw failed");
         int menu=(ui&RG64_ZC_UI_OPEN)||ui_changed;
         if(menu)s->menu_redraws++;
-        if(s->window){
-            atomic_store(&s->swap_error,0);atomic_store(&s->in_swap,1);
-            SDL_GL_SwapWindow(s->window);atomic_store(&s->in_swap,0);
-            if(atomic_load(&s->swap_error))return error(s,"SDL video error during native swap");
+        if(s->display.window){
+            if(!rgds_display_swap(&s->display))return error(s,"SDL video error during native swap");
             s->swaps++;if(menu)s->menu_swaps++;
         }
         s->last_addr=addr;s->last_valid=1;
@@ -196,16 +160,13 @@ static int tick(void *p){
 static void close_owner(void *p){
     rg64_oot_local *s=p;
     if(s->native)rg64_oot_native_close(s->native);
-    if(s->context)SDL_GL_DeleteContext(s->context);
-    if(s->window)SDL_DestroyWindow(s->window);
-    if(s->logging)SDL_LogSetOutputFunction(s->log,s->log_data);
-    if(s->video)SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    rgds_display_close(&s->display);
     free(s->menu_pixels);s->menu_pixels=NULL;
-    s->native=NULL;s->window=NULL;s->context=NULL;
+    s->native=NULL;
 }
 rg64_oot_local *rg64_oot_local_start(const rg64_oot_local_config *c,char *e,size_t n){
-    if(!c||c->abi!=RG64_OOT_LOCAL_ABI||c->guest_end<=RG64_ZC_BASE||
-       c->guest_end>RG64_ZC_BASE+RG64_ZC_SPAN||!c->width||!c->height||
+    if(!c||c->abi!=RG64_OOT_LOCAL_ABI||c->guest_end<=RG64_OOT_GUEST_BASE||
+       c->guest_end>RG64_OOT_GUEST_BASE+RG64_OOT_GUEST_SPAN||!c->width||!c->height||
        c->width>8192||c->height>8192||c->window>1||c->swap_interval>1||c->menu_bottom>1||
        (!!c->top_width!=!!c->top_height)||c->top_width>8192||c->top_height>8192){
         if(e&&n)snprintf(e,n,"invalid local backend configuration");return NULL;
@@ -214,7 +175,6 @@ rg64_oot_local *rg64_oot_local_start(const rg64_oot_local_config *c,char *e,size
     if(!s){if(e&&n)snprintf(e,n,"local backend allocation failed");return NULL;}
     s->config=*c;atomic_init(&s->vi,0);atomic_init(&s->ui,0);atomic_init(&s->fatal,0);
     atomic_init(&s->stopping,0);atomic_init(&s->quit,0);
-    atomic_init(&s->in_swap,0);atomic_init(&s->swap_error,0);
     if(!atomic_is_lock_free(&s->vi)){
         if(e&&n)snprintf(e,n,"local VI requires lock-free 64-bit atomics");free(s);return NULL;
     }
@@ -251,21 +211,21 @@ int rg64_oot_local_depth(rg64_oot_local *s,uintptr_t addr,const int xy[][2],unsi
 }
 int rg64_oot_local_vi(rg64_oot_local *s,uintptr_t addr){
     if(!s||atomic_load(&s->stopping)||atomic_load(&s->fatal)||
-       (addr&&(addr<RG64_ZC_BASE||addr>=s->config.guest_end||
-        RG64_ZC_COLOR_BYTES>s->config.guest_end-addr)))return 0;
+       (addr&&(addr<RG64_OOT_GUEST_BASE||addr>=s->config.guest_end||
+        RG64_OOT_COLOR_BYTES>s->config.guest_end-addr)))return 0;
     uint_least64_t old=atomic_load_explicit(&s->vi,memory_order_relaxed),next;
     do{
         uint32_t seq=(uint32_t)(old>>32)+1;if(!seq)seq=1;
         next=((uint64_t)seq<<32)|(uint32_t)addr;
     }while(!atomic_compare_exchange_weak_explicit(&s->vi,&old,next,memory_order_release,memory_order_relaxed));
-    return 1;
+    rgds_owner_notify(s->owner);return 1;
 }
 int rg64_oot_local_ui(rg64_oot_local *s,uint32_t state){
     if(!s||atomic_load(&s->stopping)||atomic_load(&s->fatal)||
        (state&~(RG64_ZC_UI_OPEN|RG64_ZC_UI_EXIT_ROW|RG64_ZC_UI_CONFIRM))||
        ((state&RG64_ZC_UI_CONFIRM)&&!(state&RG64_ZC_UI_EXIT_ROW))||
        (state&&!(state&RG64_ZC_UI_OPEN)))return 0;
-    atomic_store_explicit(&s->ui,state,memory_order_release);return 1;
+    atomic_store_explicit(&s->ui,state,memory_order_release);rgds_owner_notify(s->owner);return 1;
 }
 int rg64_oot_local_get_stats(rg64_oot_local *s,rg64_oot_local_stats *out){
     if(!out)return 0;Request r={.op=STATS,.stats=out};return call(s,&r);

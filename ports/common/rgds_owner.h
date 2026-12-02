@@ -21,6 +21,8 @@ typedef struct {
 RgdsOwner *rgds_owner_start(const RgdsOwnerOps *ops,void *context,unsigned poll_ms);
 int rgds_owner_call(RgdsOwner *o,void *request);
 int rgds_owner_failed(const RgdsOwner *o);
+/* Wake a mailbox consumer; retain a notification racing with tick. */
+void rgds_owner_notify(RgdsOwner *o);
 void rgds_owner_stop(RgdsOwner *o);
 void rgds_owner_destroy(RgdsOwner *o);
 #endif
