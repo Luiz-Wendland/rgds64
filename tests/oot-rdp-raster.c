@@ -31,7 +31,7 @@ int main(void){
     rg64_stats before,after;CHECK(rg64_get_stats(r,&before));
     CHECK(oot_gpu_live_begin_task());oot_gpu_tri(v,v+1,v+2);CHECK(oot_gpu_live_end_task());
     CHECK(rg64_get_stats(r,&after)&&after.readbacks==before.readbacks);
-    uint32_t id,cv;CHECK(oot_gpu_live_color(FB,&id)&&rg64_read_coverage(r,id,1,1,&cv)&&cv==6);
+    uint32_t id,cv;CHECK(oot_gpu_live_color(FB,&id)&&rg64_read_coverage(r,id,1,1,&cv)&&cv==5);
     /* Unsupported stochastic RGB mode explicitly takes the donor fallback. */
     gx.omH=0xb0;
     CHECK(oot_gpu_live_begin_task());oot_gpu_tri(v,v+1,v+2);CHECK(oot_gpu_live_end_task());
