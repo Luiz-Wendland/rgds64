@@ -64,6 +64,9 @@ int main(void){
     oot_gpu_command_block_stats(s);uint64_t reused=s[3];
     CHECK(oot_gpu_live_begin_task()&&!gx_run_dl(BASE,NULL)&&pixels(r,rgba,0,0,255)&&oot_gpu_live_end_task());
     oot_gpu_command_block_stats(s);CHECK(s[3]==reused);
+    oot_gpu_replay_scope(1,0);oot_gpu_command_block_stats(s);uint64_t built=s[0];
+    CHECK(oot_gpu_live_begin_task()&&!gx_run_dl(BASE,NULL)&&!gx_run_dl(BASE,NULL)&&pixels(r,rgba,0,0,255)&&oot_gpu_live_end_task());
+    oot_gpu_command_block_stats(s);CHECK(s[0]==built&&s[3]==reused);
     puts("command blocks: exact pixels/histogram, nested DL, changed command and dynamic branch, epoch isolation");rc=0;
 done:
     if(started)oot_gpu_stop();else if(r)rg64_destroy(r);

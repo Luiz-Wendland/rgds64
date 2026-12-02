@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "rg64_oot_native.h"
 #include "rg64_fi_wire.h"
+#include "oot_gpu_hooks.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +28,9 @@ int main(void){
     Rg64NativeFiBatch b={0};uint32_t commands;
     CHECK(rg64_oot_native_task_fi(n,base,&commands,60,p,p+1,sizeof *p,&b));
     CHECK(b.mask==7&&b.addr==color&&b.task==1);
+    uint64_t block_stats[6];oot_gpu_command_block_stats(block_stats);
+    const char *block_setting=getenv("RG64_OOT_COMMAND_BLOCKS");
+    if(block_setting&&!strcmp(block_setting,"1"))CHECK(block_stats[0]>0&&block_stats[1]>0&&block_stats[3]>=4);
     CHECK(rg64_oot_native_fi_select(n,color,&b));
     CHECK(!rg64_oot_native_fi_select(n,color,&b));
     for(unsigned i=0;i<3;i++)CHECK(rg64_oot_native_present_fi(n,&b,i,0,0,320,240));
@@ -51,7 +55,9 @@ int main(void){
     CHECK(rg64_oot_native_task_fi(n,base,&commands,60,p,p+1,sizeof *p,&queued)&&queued.mask==7);
     CHECK(rg64_oot_native_fi_select(n,color,&queued));
     CHECK(rg64_oot_native_present_selected_fi(n,&queued,0,0,0,320,240));
+    oot_gpu_command_block_stats(block_stats);uint64_t before_blocks=block_stats[0],before_reuse=block_stats[3];
     CHECK(rg64_oot_native_task(n,base,&commands));
+    oot_gpu_command_block_stats(block_stats);CHECK(block_stats[0]==before_blocks&&block_stats[3]==before_reuse);
     CHECK(!rg64_oot_native_fi_matches(n,color,&queued));
     CHECK(!rg64_oot_native_present_fi(n,&queued,2,0,0,320,240));
     CHECK(rg64_oot_native_present_selected_fi(n,&queued,2,0,0,320,240));
