@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include "rgds64.h"
 
-/* Experimental canonical-only, in-process adapter. Trusted game data only.
+/* Experimental in-process adapter. Trusted game data only.
  * The caller already owns and maps its guest memory at 0x80000000, with all
  * referenced display lists, textures and buffers accessible below guest_end.
  * No allocation/remapping of guest memory, subprocess, memfd, or IPC.
@@ -14,8 +14,8 @@
  * buffers from game threads while a graphics operation owns them.
  * One successful session per process for now: donor state has globals.
  * Attach uses a fresh current caller-owned GLES3 EGL context, not GLX.
- * This boundary deliberately has no live interpolation: the worker's
- * MAP_FIXED scratch mapping is unsafe inside the actual game's process.
+ * Experimental interpolation is read-only GPU replay, never the worker's
+ * MAP_FIXED scratch mapping. Canonical tasks still own game state.
  */
 typedef struct rg64_oot_native rg64_oot_native;
 enum { RG64_NATIVE_ERROR=0, RG64_NATIVE_PRESENTED=1,
@@ -23,6 +23,19 @@ enum { RG64_NATIVE_ERROR=0, RG64_NATIVE_PRESENTED=1,
 rg64_oot_native *rg64_oot_native_open(uint32_t guest_end,int width,int height,
                                     int attach,char *error,size_t error_size);
 int rg64_oot_native_task(rg64_oot_native *n,uintptr_t dl,uint32_t *commands);
+/* Borrow both validated fixed-width pose packets only during the call.
+ * The three GPU snapshots are presentation-only and live in this batch slot.
+ * A rejected intermediate is optional; canonical task failure is not. */
+typedef struct {
+    uint32_t ids[3],addr,mask;
+    uint64_t task,generation;
+} Rg64NativeFiBatch;
+int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
+                            const void *p1,const void *p2,size_t bytes,
+                            Rg64NativeFiBatch *batch);
+int rg64_oot_native_fi_select(rg64_oot_native *n,uintptr_t addr,const Rg64NativeFiBatch *batch);
+int rg64_oot_native_present_fi(rg64_oot_native *n,const Rg64NativeFiBatch *batch,
+                               unsigned index,int x,int y,int w,int h);
 int rg64_oot_native_sync(rg64_oot_native *n,uintptr_t addr,uint32_t bytes);
 int rg64_oot_native_invalidate(rg64_oot_native *n,uintptr_t addr,uint32_t bytes);
 int rg64_oot_native_depth(rg64_oot_native *n,uintptr_t addr,const int xy[][2],

@@ -17,6 +17,11 @@ hooks = {
     ],
     "gfx_hires.c": [
         ("void gx_hr_reading(const void *p) {", "oot_gpu_reading(p); return;"),
+        ("void gx_hr_retarget(void) {", """if (oot_gpu_readonly_intermediate()) {
+        gx.cle=0; gx.cimg.addr=gx.cimgRaw; gx.cimg.width=gx.cimgRawW;
+        gx.zimg=gx.zimgRaw; gx.hrActive=0; gx.rs=1.0f;
+        gx_hr_scissor(); gx_hr_viewport(); return;
+    }"""),
     ],
 }
 for name, replacements in hooks.items():
@@ -68,4 +73,8 @@ anchor = "            case GX_NOOP:\n"
 if code.count(anchor) != 1:
     raise SystemExit("unsupported RSP no-op dispatch")
 code = code.replace(anchor, anchor + "                if (oot_gpu_port_command(w1,w0)) break;\n")
+anchor = "        gx_batch_flush(); /* a fila do caminho rapido termina junto com a tarefa */"
+if code.count(anchor) != 1:
+    raise SystemExit("unsupported RSP batch tail")
+code = code.replace(anchor, "        if (!oot_gpu_readonly_intermediate()) gx_batch_flush();")
 (out / "gfx_rsp.c").write_text(code, encoding="utf-8")

@@ -2,6 +2,8 @@
 #include "oot_gpu_hooks.h"
 #include "rg64_oot_guest.h"
 #include "rgds_memory.h"
+#include "fi_replay.h"
+#include "rg64_fi_wire.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -16,6 +18,7 @@ struct rg64_oot_native {
     int overlay_w,overlay_h;
     int attach,width,height,failed,last_valid;
     uint64_t tasks,presents,last_generation;
+    double canonical_ms;
 };
 static atomic_int used;
 static int owner(rg64_oot_native *n){return n&&pthread_equal(n->owner,pthread_self());}
@@ -53,11 +56,63 @@ rg64_oot_native *rg64_oot_native_open(uint32_t end,int width,int height,int atta
 }
 int rg64_oot_native_task(rg64_oot_native *n,uintptr_t dl,uint32_t *commands){
     if(!ready(n)||!commands||!range(n,dl,8,RGDS_MEM_READ)||(dl&7u))return 0;
+    double t0=oot_gpu_now_ms();
     if(!oot_gpu_live_begin_task())return fail(n);
     gx_hr_pass_begin();
     int rc=gx_render((uint32_t)dl,NULL);
     if(rc||gx.nBad||!oot_gpu_live_end_task())return fail(n);
-    *commands=gx.nCmd;n->tasks++;return 1;
+    *commands=gx.nCmd;n->tasks++;n->canonical_ms=oot_gpu_now_ms()-t0;return 1;
+}
+int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
+                            const void *p1,const void *p2,size_t bytes,Rg64NativeFiBatch *b){
+    if(!ready(n)||!commands||!b||!range(n,dl,8,RGDS_MEM_READ)||(dl&7u))return 0;
+    b->mask=0;
+    const rg64_fi_packet *packets[2]={p1,p2};
+    uint32_t addr[2]={0,0};int good=0;
+    /* Headless fixtures exercise the full path. On device, avoid extra
+       work when the last canonical task already exceeded the 20 Hz budget. */
+    double t0=oot_gpu_now_ms();
+    if(p1&&p2&&bytes==sizeof(rg64_fi_packet)&&(!n->attach||n->canonical_ms<25.0)){
+        for(unsigned i=0;i<2;i++){
+            const rg64_fi_packet *p=packets[i];
+            if(p->step!=i+1||!oot_fi_bind(p,(uint32_t)dl,n->end))break;
+            int rc=oot_gpu_live_intermediate_readonly((uint32_t)dl,&b->ids[i],&addr[i]);
+            oot_fi_replay_close();
+            if(rc<0)return fail(n);
+            if(!rc)break;
+            good++;
+            if(i==0&&n->attach&&oot_gpu_now_ms()-t0>25.0)break;
+        }
+    }
+    if(!rg64_oot_native_task(n,dl,commands))return 0;
+    uint32_t id;uint64_t gen,task;
+    if(good==2&&addr[0]&&addr[0]==addr[1]&&
+       oot_gpu_live_completed_color(addr[0],&id,&gen,&task)&&task==n->tasks){
+        if(!b->ids[2])b->ids[2]=rg64_color_create(n->r,320,240);
+        if(!b->ids[2]||!rg64_copy_color(n->r,b->ids[2],id))return fail(n);
+        b->addr=addr[0];b->generation=gen;b->task=task;b->mask=7;
+    }
+    return 1;
+}
+int rg64_oot_native_fi_select(rg64_oot_native *n,uintptr_t addr,const Rg64NativeFiBatch *b){
+    uint32_t id;uint64_t gen,task;
+    if(!ready(n)||!b||b->mask!=7||b->addr!=addr||
+       !range(n,addr,RG64_OOT_COLOR_BYTES,RGDS_MEM_READ)||
+       !oot_gpu_live_completed_color((uint32_t)addr,&id,&gen,&task)||
+       gen!=b->generation||task!=b->task||
+       (n->last_valid&&n->last_addr==addr&&n->last_generation==gen))return 0;
+    n->last_valid=1;n->last_addr=(uint32_t)addr;n->last_generation=gen;
+    return 1;
+}
+int rg64_oot_native_present_fi(rg64_oot_native *n,const Rg64NativeFiBatch *b,
+                               unsigned index,int x,int y,int w,int h){
+    if(!ready(n)||!b||index>=3||!(b->mask&(1u<<index))||!b->ids[index])return 0;
+    if(n->attach&&!rg64_refresh_drawable(n->r,&n->width,&n->height))return fail(n);
+    if(x<0||y<0||w<=0||h<=0||x>=n->width||y>=n->height||
+       w>n->width-x||h>n->height-y)return 0;
+    if(!rg64_present_color(n->r,b->ids[index],x,y,w,h,0)||
+       !oot_gpu_live_default_target())return fail(n);
+    n->presents++;return 1;
 }
 int rg64_oot_native_sync(rg64_oot_native *n,uintptr_t addr,uint32_t bytes){
     if(!ready(n)||!range(n,addr,bytes,RGDS_MEM_READ|RGDS_MEM_WRITE))return 0;
@@ -107,7 +162,7 @@ int rg64_oot_native_overlay(rg64_oot_native *n,const void *pixels,int sw,int sh,
 }
 int rg64_oot_native_hud(rg64_oot_native *n,const void *pixels,int sw,int sh,
                         int x,int y,int w,int h){
-    if(!ready(n)||sw!=432||sh!=128||x<0||y<0||w<1||h<1||
+    if(!ready(n)||sw!=432||sh!=144||x<0||y<0||w<1||h<1||
        x>=n->width||y>=n->height||w>n->width-x||h>n->height-y)return 0;
     if(!n->hud){
         if(!pixels)return 0;

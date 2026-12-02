@@ -33,6 +33,9 @@ int oot_gpu_live_begin_task(void);
 int oot_gpu_live_end_task(void);
 /* Render one isolated GPU intermediate, caller owns a private RAM map. */
 int oot_gpu_live_intermediate(uint32_t dl,uint32_t *color_id,uint32_t *address);
+/* Native experimental replay: no guest remap, CPU raster or feedback export. */
+int oot_gpu_readonly_intermediate(void);
+int oot_gpu_live_intermediate_readonly(uint32_t dl,uint32_t *color_id,uint32_t *address);
 int oot_gpu_live_color(uint32_t address,uint32_t *id);
 int oot_gpu_live_color_generation(uint32_t address,uint32_t *id,uint64_t *generation);
 /* Lookup only. Unknown/invalidated/not-completed color returns zero. */
