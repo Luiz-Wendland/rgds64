@@ -1,17 +1,31 @@
 # RGDS64
 
-Shared GPU renderer for native Nintendo 64 ports on Anbernic RG DS / RG DS Plus running BananaOS.
+Shared GPU renderer for native Nintendo 64 ports on low-power ARM64 Linux handhelds, with the Anbernic RG DS Plus running BananaOS as the reference platform.
 
-The goal is to reuse the CPU-efficient native game runtimes and display-list interpreters of [Miyoo64](https://github.com/mr-finster/miyoo64) and [OOT Miyoo](https://github.com/cacuracaptors/oot-miyoomini), while moving rasterization and pixel operations to the Mali GPU. This is not a Nintendo 64 emulator, a fork of Shipwright, or a game distribution.
+RGDS64 combines CPU-efficient native game runtimes and display-list interpreters with GPU rasterization. It is not a Nintendo 64 emulator, a game distribution, or a fork of Shipwright.
 
 ## Status
 
-Early development. The first target is an offscreen GLES renderer with deterministic synthetic tests, followed by OOTCAP1 replay and native game integration. No game compatibility or device FPS is claimed yet.
+Early development. The GLES3 renderer and synthetic OOTCAP1 replay have passed native x86-64 and AArch64 CI. Offscreen diagnostics and six real OOT captures at 320x240 ran on RG DS Plus (Mali-G52/Panfrost); see [hardware evidence #1](https://github.com/Luiz-Wendland/rgds64/issues/1) and [issue #2](https://github.com/Luiz-Wendland/rgds64/issues/2). The official BananaOS Ports launcher also completed 600 synthetic presentation frames at 60 Hz and 600 unpaced mixed-capture frames in 16.711 s (27.85 ms/frame) through the patched SDL offscreen/GBM path ([hardware report](https://github.com/Luiz-Wendland/rgds64/issues/2#issuecomment-7329599601)). Direct visual observation of the panel was not recorded; the separate KMSDRM path still fails at the first swap. Fog and shadow/depth differences remain open. No game is integrated or certified playable; replay throughput is not gameplay FPS.
 
-- [oot-rgds-test](https://github.com/Luiz-Wendland/oot-rgds-test): reference runtime and capture/replay.
-- [Miyoo64](https://github.com/mr-finster/miyoo64): shared Fast3D backend interface across its game ports.
-- [shipwright-rgds](https://github.com/Luiz-Wendland/shipwright-rgds): reference for BananaOS GPU integration.
+The first workload is Ocarina of Time. The target is 320x240 at 60 presented FPS with normal game speed, not a demonstrated result.
 
-Development takes place on `dev`. Keep original ports and software rendering intact until the accelerated path is validated.
+## Development
 
-No ROMs, extracted assets, capture files containing game data, or saves belong in this repository.
+`main` is the project entry point. The implementation and development documentation live on [`dev`](https://github.com/Luiz-Wendland/rgds64/tree/dev):
+
+- [Roadmap](https://github.com/Luiz-Wendland/rgds64/blob/dev/ROADMAP.md)
+- [Architecture](https://github.com/Luiz-Wendland/rgds64/blob/dev/docs/ARCHITECTURE.md)
+- [Development and build instructions](https://github.com/Luiz-Wendland/rgds64/blob/dev/docs/DEVELOPMENT.md)
+- [Native runtime integration](https://github.com/Luiz-Wendland/rgds64/blob/dev/docs/NATIVE-RUNTIME.md)
+- [ARM64 runtime audit](https://github.com/Luiz-Wendland/rgds64/blob/dev/docs/ARM64-RUNTIME-AUDIT.md)
+
+## Related projects
+
+- [OOT Miyoo](https://github.com/cacuracaptors/oot-miyoomini) — first interpreter donor.
+- [Miyoo64](https://github.com/mr-finster/miyoo64) — shared Fast3D interface and native ports.
+- [oot-rgds-test](https://github.com/Luiz-Wendland/oot-rgds-test) — software reference runtime and experimental ARM64 integration.
+- [shipwright-rgds](https://github.com/Luiz-Wendland/shipwright-rgds) — GPU integration and profiling reference.
+- [BananaLinux](https://github.com/JorreFog/BananaLinux) — target firmware.
+
+Keep original ports and software rendering intact until the accelerated path is validated. No ROMs, extracted assets, raw game-data captures or saves belong in this repository. See the [donor license](https://github.com/Luiz-Wendland/rgds64/blob/dev/third_party/oot-miyoo-LICENSE.txt).
