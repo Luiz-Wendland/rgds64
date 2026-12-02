@@ -16,8 +16,8 @@ PORTS = {
     "sm64": {
         "root": "super-mario-64/port",
         "build": "Makefile",
-        "api": "src/pc/gfx/gfx_rendering_api.h",
-        "scan": ("src/hh", "src/pc/gfx", "kit/platform"),
+        "api": "src/hh/gfx/gfx_rendering_api.h",
+        "scan": ("src/hh", "kit/platform"),
     },
     "mk64": {
         "root": "mario-kart-64/base-psp",
