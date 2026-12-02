@@ -19,7 +19,7 @@ extern int rgds_sm64_fps(void);
 extern struct ControllerAPI controller_sdl;
 extern void __real_SDL_GL_SwapWindow(SDL_Window *window);
 static SDL_atomic_t phase, ticks, timer_checks, menu_visible, hud_visible, integer_border;
-static bool keyboard_start, expect_top, virtual_test, rich_test, basic_test, single_test;
+static bool keyboard_start, expect_top, virtual_test, rich_test, basic_test, single_test, reload_test;
 static SDL_atomic_t status_seen, cleared_status, fast_seen, normal_seen;
 static SDL_Joystick *joystick;
 static int virtual_device = -1;
@@ -428,6 +428,7 @@ static Uint32 drive_pad(Uint32 interval, void *unused)
 
 static void tick(void)
 {
+    if(reload_test)assert(rgds_sm64_fps()==30);
     if (virtual_test) {
         const int p = SDL_AtomicGet(&phase);
         const Uint16 actions = START_BUTTON | A_BUTTON | B_BUTTON | U_CBUTTONS |
@@ -502,6 +503,11 @@ static Uint32 finish(Uint32 interval, void *unused)
 
 static void check_at_exit(void)
 {
+    if(reload_test){
+        assert(SDL_AtomicGet(&hud_visible)&&SDL_AtomicGet(&integer_border));
+        puts("Fresh process: saved 30 FPS, integer scale and HUD restored");
+        return;
+    }
     if(basic_test){
         assert(SDL_AtomicGet(&phase)==3&&SDL_AtomicGet(&status_seen)&&
             SDL_AtomicGet(&cleared_status)&&SDL_AtomicGet(&fast_seen)&&SDL_AtomicGet(&normal_seen));
@@ -536,6 +542,15 @@ static void check_at_exit(void)
     }
 }
 
+static Uint32 drive_reload(Uint32 interval,void *unused)
+{
+    (void)unused;
+    if(SDL_AtomicGet(&ticks)<4||!SDL_AtomicGet(&hud_visible)||!SDL_AtomicGet(&integer_border))
+        return interval;
+    SDL_Event quit={.type=SDL_QUIT};
+    assert(SDL_PushEvent(&quit)==1);
+    return 0;
+}
 static Uint32 next_drive,next_finish,drive_interval;
 static Uint32 (*drive_fn)(Uint32,void *);
 static bool finish_enabled;
@@ -563,7 +578,8 @@ int main(void)
     assert(!SDL_setenv("SDL_AUDIODRIVER", "dummy", 1));
     single_test=getenv("RGDS_TEST_SINGLE")!=NULL;
     assert(!SDL_setenv("SM64_RGDS_STACK",single_test?"0":"1",1));
-    assert(!SDL_setenv("RGDS_SM64_FPS", "60", 1));
+    reload_test=getenv("RGDS_TEST_RELOAD")!=NULL;
+    assert(!SDL_setenv("RGDS_SM64_FPS",reload_test?"":"60",1));
     virtual_test = SDL_getenv("RGDS_TEST_VIRTUAL_PAD") != NULL;
     if (virtual_test) {
         /* Start a HUD interval before pausing; resume must not time from it. */
@@ -587,9 +603,9 @@ int main(void)
     gfx_sdl.set_keyboard_callbacks(key_down, key_up, reset_keys);
     assert(atexit(check_at_exit) == 0);
     drive_interval=basic_test?150:100;
-    drive_fn=basic_test?drive_basics:virtual_test?drive_pad:rich_test?drive_rich:drive;
+    drive_fn=reload_test?drive_reload:basic_test?drive_basics:virtual_test?drive_pad:rich_test?drive_rich:drive;
     next_drive=SDL_GetTicks()+drive_interval;
-    finish_enabled=!basic_test&&!virtual_test;
+    finish_enabled=!basic_test&&!virtual_test&&!reload_test;
     next_finish=SDL_GetTicks()+300;
     gfx_sdl.main_loop(tick);
     return 1;

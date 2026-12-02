@@ -67,6 +67,19 @@ for panel in bottom top; do
     (cd "$run/rich-$panel"; RGDS_SM64_OVERLAY=miyoo RGDS_TEST_RICH=1 RGDS_MENU_PANEL="$panel" timeout 12 "$run/stack")
 done
 
+# A second process loads exactly the first rich-bottom run's preferences.
+before=$(sha256sum "$run/rich-bottom/rgds-menu.cfg")
+(cd "$run/rich-bottom"; RGDS_TEST_RELOAD=1 RGDS_MENU_PANEL=bottom timeout 12 "$run/stack")
+test "$before" = "$(sha256sum "$run/rich-bottom/rgds-menu.cfg")"
+
+# Native EEPROM round trip across two processes; injected rename failure.
+"$compiler" -std=gnu11 -O2 -DRGDS_BANANAOS -D_LANGUAGE_C -DNON_MATCHING -DAVOID_UB \
+    -DVERSION_US -DTARGET_LINUX -I"$p" -I"$p/include" -I"$p/src" \
+    "$repo/tests/banana-sm64-eeprom.c" "$c/ultra_reimplementation.c" \
+    -Wl,--wrap=rename -o "$run/eeprom"
+mkdir "$run/eeprom-state"
+(cd "$run/eeprom-state"; "$run/eeprom" write; "$run/eeprom" read)
+
 mkdir "$run/basics"
 (cd "$run/basics"; RGDS_SM64_OVERLAY=miyoo RGDS_TEST_BASICS=1 RGDS_MENU_PANEL=bottom timeout 12 "$run/stack")
 

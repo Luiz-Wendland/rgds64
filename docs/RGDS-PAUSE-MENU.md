@@ -374,3 +374,11 @@ The dashboard fixture checks clipped drawing and interval graph colors in
 both surface sizes. The SDL fixture distinguishes the modal menu from the
 lower-screen HUD using the actual paused audio device rather than assuming
 that any non-black lower panel is a menu.
+
+The relaunch fixture starts a second SDL process with the first run's
+settings and no FPS override, checks 30 FPS, integer scaling and the visible
+HUD, and confirms the config checksum is unchanged. A separate ROM-free
+fixture calls the real native EEPROM API in two processes, injects rename
+failure, and verifies the prior 512-byte save survives. A malformed existing
+EEPROM is not used as a zero-filled base for a partial write. These are
+host persistence tests, not a playthrough or proof of SD-card durability.

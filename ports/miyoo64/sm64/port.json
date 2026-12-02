@@ -115,7 +115,8 @@
     "SIGCONT reanchors audio/pacing and blocks wake input; SIGTERM exits at a game tick boundary",
     "native EEPROM writes survive partial writes without replacing the previous valid save",
     "left/right switches are idempotent; independent shoulder and trigger release latches; unavailable save/load tabs have no selectable slots",
-    "HUD samples independent owner ticks, completed swaps, p95/max, CPU/RSS and valid GPU counters; cached card remains available without companion or on one panel"
+    "HUD samples independent owner ticks, completed swaps, p95/max, CPU/RSS and valid GPU counters; cached card remains available without companion or on one panel",
+    "fresh process restores persisted display preferences without rewriting configuration; EEPROM round-trip across processes and rename failure preserves existing file"
   ],
   "distribution": "source-and-patches-only",
   "stage": {

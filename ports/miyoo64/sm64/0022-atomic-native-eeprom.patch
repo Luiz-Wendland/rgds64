@@ -1,25 +1,38 @@
 --- a/super-mario-64/port/src/pc/ultra_reimplementation.c
 +++ b/super-mario-64/port/src/pc/ultra_reimplementation.c
-@@ -1,3 +1,8 @@
+@@ -1,3 +1,9 @@
  #include <stdio.h>
  #include <string.h>
 +#ifdef RGDS_BANANAOS
 +#include <stdlib.h>
 +#include <unistd.h>
 +#include <fcntl.h>
++#include <errno.h>
 +#endif
  #include "lib/src/libultra_internal.h"
-@@ -125,3 +130,4 @@
+@@ -125,3 +131,5 @@
  s32 osEepromLongRead(UNUSED OSMesgQueue *mq, u8 address, u8 *buffer, int nbytes) {
      u8 content[512];
 +    if(address>64||nbytes<0||(unsigned)nbytes>512u-(unsigned)address*8u||(!buffer&&nbytes))return -1;
++    if(!nbytes)return 0;
      s32 ret = -1;
-@@ -163,3 +169,4 @@
+@@ -163,6 +171,15 @@
  s32 osEepromLongWrite(UNUSED OSMesgQueue *mq, u8 address, u8 *buffer, int nbytes) {
      u8 content[512] = {0};
 +    if(address>64||nbytes<0||(unsigned)nbytes>512u-(unsigned)address*8u||(!buffer&&nbytes))return -1;
++    if(!nbytes)return 0;
      if (address != 0 || nbytes != 512) {
-@@ -179,2 +186,19 @@
++#ifdef RGDS_BANANAOS
++        /* A missing EEPROM is a legitimate first boot. An unreadable or
++         * truncated existing file must not become a zero-filled partial save. */
++        errno=0;
++        if(osEepromLongRead(mq,0,content,512)!=0 && errno!=ENOENT)return -1;
++#else
+         osEepromLongRead(mq, 0, content, 512);
++#endif
+     }
+     memcpy(content + address * 8, buffer, nbytes);
+@@ -179,2 +196,19 @@
  #else
 +#ifdef RGDS_BANANAOS
 +    /* Keep the last complete EEPROM file on interrupted/failed writes. */
@@ -39,7 +52,7 @@
 +    s32 ret=ok?0:-1;
 +#else
      FILE* fp = fopen("sm64_save_file.bin", "wb");
-@@ -185,4 +209,5 @@
+@@ -185,4 +219,5 @@
      s32 ret = fwrite(content, 1, 512, fp) == 512 ? 0 : -1;
      fclose(fp);
 +#endif
