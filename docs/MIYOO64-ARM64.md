@@ -127,3 +127,27 @@ speaker symptom has not been reproduced or verified fixed on the RG DS.
 The recipe changed, so make a fresh private prepared directory; keep the
 original ROM outside source control. If updating an existing experimental
 install later, preserve its `state/`.
+
+## First device build and timing
+
+[Issue #4](https://github.com/Luiz-Wendland/rgds64/issues/4#issuecomment-7333087259)
+records a private build of the earlier recipe: ELF64 AArch64, native
+SDL2/GLES, no RPATH/RUNPATH and a launch through Ports. The two source
+fixes from that report (host armips's `<cstdint>` and the AArch64 C++
+link driver) are applied by `prepare` now. The recorded ALSA error was
+an open-time busy device on a pre-recovery build; that log is not
+evidence of an in-game dropout or a retest of the new audio module.
+
+For a short, controlled run, start with `RGDS_AUDIO_TRACE=1 RGDS_PERF=1`.
+The existing launcher inherits these variables. `run.log` will have
+`[rgds-perf] scene` markers and one-second samples including completed SDL
+swap rate, interval p95/max, Fast3D submission, pacing, present setup,
+swap wait, process CPU as a percentage of one core, and queued audio.
+The `swap_fps` estimate counts completed swaps, not panel flips, and the
+submission time is host time, not a GPU timer. GPU fragment and
+vertex/tiler percentages are read separately from Panfrost fdinfo only
+when the counters advance for a single DRM client; otherwise `gpu=N/D`.
+This code never enables profiling or writes sysfs. See
+[the Panfrost kernel documentation](https://www.kernel.org/doc/html/next/gpu/panfrost.html).
+The diagnostic is opt-in log output, not an on-screen overlay. The game
+logic and rendering rate have not been changed.
