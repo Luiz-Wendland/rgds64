@@ -1,0 +1,17 @@
+--- a/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
+@@ -240,4 +240,13 @@
+     if (*error)
+         banana_fail("SDL GL swap");
+-    if (gameplay)
++    if (gameplay) {
++        /* Log effective settings, not requested environment variables. */
++        const unsigned flags=(banana_stack?1u:0u)|(menu_on_top?2u:0u)|
++            (banana_menu.smooth_scale?4u:0u)|(banana_menu.integer_scale?8u:0u)|
++            (banana_menu.hud?16u:0u)|(banana_status_enabled?32u:0u)|
++            (banana_fast_forward?64u:0u)|(skip_covered_clear?128u:0u);
++        rgds_perf_mode(banana_fast_forward?2u*banana_menu.normal_fps:banana_menu.fps,
++            banana_fast_forward?2u*banana_menu.normal_fps:banana_menu.normal_fps,
++            w,h,flags,banana_menu.retro_mode,banana_menu.retro_strength);
+         rgds_perf_present(perf_start, drawn, paced, start_swap, done_swap);
++    }

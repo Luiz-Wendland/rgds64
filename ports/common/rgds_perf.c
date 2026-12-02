@@ -1,5 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "rgds_perf.h"
+#include "rgds_banana_metrics.h"
+#include "rgds_panfrost_profile.inc"
 #include <SDL2/SDL.h>
 #include <dirent.h>
 #include <inttypes.h>
@@ -10,7 +12,18 @@
 #include <unistd.h>
 
 enum { SAMPLE_MAX=240 };
-static bool enabled, trace, hud;
+static bool enabled, trace, record, hud;
+static unsigned target_swap,target_tick,mode_flags,mode_filter,mode_strength;
+static int mode_width,mode_height;
+static uint64_t epoch,window_id,between_sum;
+static unsigned late_intervals,between_count,total_intervals;
+static char gpu_path[384];
+static Rg64PanfrostProfile profile;
+static bool profile_cleanup_registered;
+static void close_profile(void){
+    if(!rg64_panfrost_profile_close(&profile))
+        fputs("[rgds-perf] warning gpu_profile_restore_failed\n",stderr);
+}
 static uint64_t serial;
 static RgdsPerfSnapshot snapshot;
 static uint64_t frequency, wall_start, last_frame, cpu_start;
@@ -121,10 +134,13 @@ void rgds_perf_reset_window(void)
 {
     snapshot=(RgdsPerfSnapshot){.serial=++serial,.cpu_pct_one_core=-1,.rss_mib=-1,.audio_frames=-1};
     frames = count = ticks = 0;
+    late_intervals=between_count=total_intervals=0;between_sum=0;
+    ++epoch;window_id=0;
     fast3d=(RgdsFast3DStats){0};render_calls=0;
     audio_frames=-1;
     draw_sum = pace_sum = blit_sum = swap_sum = max_interval = last_frame = 0;
     if(!enabled)return;
+    if(record)fprintf(stderr,"[rgds-perf] reset epoch=%" PRIu64 "\n",epoch);
     wall_start = SDL_GetPerformanceCounter();
     cpu_start = process_ns();
     gpu_previous = sample_gpu();
@@ -135,17 +151,32 @@ void rgds_perf_init(void)
 {
     const char *env = SDL_getenv("RGDS_PERF");
     trace=env&&!strcmp(env,"1");
+    record=trace||(env&&!strcmp(env,"summary"));
     frequency=SDL_GetPerformanceFrequency();
-    enabled=frequency&&(trace||hud);
+    enabled=frequency&&(record||hud);
+    target_swap=target_tick=0;mode_width=mode_height=0;
+    rgds_banana_gpu_path(gpu_path,sizeof gpu_path);
+    const char *gpu=SDL_getenv("RGDS_PERF_GPU");
+    if(trace&&gpu&&!strcmp(gpu,"1")){
+        if(!profile_cleanup_registered)profile_cleanup_registered=atexit(close_profile)==0;
+        if(profile_cleanup_registered&&!profile.active)rg64_panfrost_profile_discover(&profile);
+    }
+    if(record){
+        char firmware[48],board[48],thermal[48];
+        rgds_metric_token("/etc/banana/version",firmware,sizeof firmware);
+        rgds_metric_token("/etc/banana/board",board,sizeof board);
+        rgds_metric_token("/sys/class/thermal/thermal_zone0/type",thermal,sizeof thermal);
+        fprintf(stderr,"[rgds-perf] session schema=2 firmware=%s board=%s thermal_zone=%s trace=%s gpu_profile=%s\n",
+            firmware,board,thermal,trace?"full":"summary",profile.active?"enabled":"unchanged");
+    }
     rgds_perf_reset_window();
-    if(trace)fputs("[rgds-perf] completed SDL swaps and owner ticks, not panel flips or unique frames\n",stderr);
 }
 
 bool rgds_perf_set_hud(bool on)
 {
     if(hud==on)return false;
     hud=on;
-    enabled=frequency&&(trace||hud);
+    enabled=frequency&&(record||hud);
     rgds_perf_reset_window();
     return true;
 }
@@ -184,7 +215,20 @@ void rgds_perf_scene(int level, int area)
         return;
     level_id = level;
     area_id = area;
-    if(trace)fprintf(stderr, "[rgds-perf] scene level=%d area=%d\n", level, area);
+    if(record)fprintf(stderr, "[rgds-perf] scene level=%d area=%d\n", level, area);
+    rgds_perf_reset_window();
+}
+void rgds_perf_mode(unsigned swap_target,unsigned tick_target,int width,int height,
+    unsigned flags,unsigned filter,unsigned strength)
+{
+    if(!enabled)return;
+    if(target_swap==swap_target&&target_tick==tick_target&&mode_width==width&&mode_height==height&&
+       mode_flags==flags&&mode_filter==filter&&mode_strength==strength)return;
+    target_swap=swap_target;target_tick=tick_target;mode_width=width;mode_height=height;
+    mode_flags=flags;mode_filter=filter;mode_strength=strength;
+    if(record)fprintf(stderr,"[rgds-perf] mode swap_target=%u tick_target=%u drawable=%dx%d flags=%u filter=%u strength=%u\n",
+        swap_target,tick_target,width,height,flags,filter,strength);
+    rgds_perf_reset_window();
 }
 
 void rgds_perf_audio(int n)
@@ -203,10 +247,22 @@ void rgds_perf_present(uint64_t start, uint64_t drawn,
 {
     if (!enabled || !(start <= drawn && drawn <= paced && paced <= swap_start && swap_start <= done))
         return;
+    /* Exclude a frame straddling a scene/mode reset. The next complete
+     * interval starts at its completion, not at the reset inside it. */
+    if(start<wall_start){
+        frames=count=ticks=late_intervals=between_count=total_intervals=0;
+        fast3d=(RgdsFast3DStats){0};render_calls=0;
+        draw_sum=pace_sum=blit_sum=swap_sum=max_interval=between_sum=0;
+        wall_start=last_frame=done;cpu_start=process_ns();
+        gpu_previous=sample_gpu();return;
+    }
     if (last_frame > 0 && done > last_frame) {
         const uint64_t delta = done - last_frame;
+        ++total_intervals;
         if (count < SAMPLE_MAX)
             intervals[count++] = delta;
+        if(target_swap&&(double)delta*target_swap>(double)frequency*1.5)++late_intervals;
+        if(start>=last_frame){between_sum+=start-last_frame;++between_count;}
         if (delta > max_interval)
             max_interval = delta;
     }
@@ -223,7 +279,11 @@ void rgds_perf_present(uint64_t start, uint64_t drawn,
     const double elapsed = (done-wall_start)/(double)frequency;
     const uint64_t cpu_now = process_ns();
     const double cpu = cpu_start && cpu_now >= cpu_start ? (cpu_now-cpu_start) / (elapsed * 1.0e7) : -1.0;
+    const RgdsBananaMetrics device=rgds_banana_sample(gpu_path);
     RgdsPerfSnapshot sample={.serial=++serial,.valid=true,
+        .late_intervals=late_intervals,.interval_count=total_intervals,
+        .cpu_khz=device.cpu_khz,.gpu_hz=device.gpu_hz,.temp_mc=device.temp_mc,
+        .between_ms=between_count?between_sum*scale/between_count:-1,
         .swap_fps=frames/elapsed,.tick_hz=ticks/elapsed,
         .max_ms=max_interval*scale,.cpu_pct_one_core=cpu,.rss_mib=rss_mib(),
         .work_ms=draw_sum*scale/frames,.pace_ms=pace_sum*scale/frames,
@@ -233,21 +293,28 @@ void rgds_perf_present(uint64_t start, uint64_t drawn,
     for(unsigned i=0;i<sample.history_count;i++)
         sample.history_ms[i]=(float)(intervals[count-sample.history_count+i]*scale);
     qsort(intervals,count,sizeof intervals[0],compare);
-    sample.p95_ms=count?intervals[(count*95+99)/100-1]*scale:-1;
+    sample.p95_ms=count&&count==total_intervals?intervals[(count*95+99)/100-1]*scale:-1;
     char gpu[64];
     gpu_metric(gpu,elapsed,done,&sample);
     snapshot=sample;
-    if(trace)fprintf(stderr, "[rgds-perf] level=%d area=%d swaps=%u swap_fps=%.2f ticks=%u tick_hz=%.2f interval_p95_ms=%.2f "
+    if(record)fprintf(stderr, "[rgds-perf] level=%d area=%d swaps=%u swap_fps=%.2f ticks=%u tick_hz=%.2f interval_p95_ms=%.2f "
         "interval_max_ms=%.2f fast3d_submit_ms=%.2f pace_ms=%.2f present_setup_ms=%.2f "
         "swap_ms=%.2f cpu_pct_one_core=%.1f rss_mib=%.1f pcm_frames=%d "
         "render_calls=%" PRIu64 " draw_batches=%" PRIu64 " triangles=%" PRIu64
         " vertex_bytes=%" PRIu64 " texture_hits=%" PRIu64 " texture_misses=%" PRIu64
-        " texture_reuses=%" PRIu64 " texture_evictions=%" PRIu64 " %s\n",
+        " texture_reuses=%" PRIu64 " texture_evictions=%" PRIu64 " %s "
+        "schema=2 epoch=%" PRIu64 " window=%" PRIu64 " elapsed_s=%.6f swap_target=%u tick_target=%u "
+        "drawable=%dx%d flags=%u filter=%u strength=%u trace=%s intervals=%u late_intervals=%u between_ms=%.3f "
+        "cpu_khz=%ld cpu_min_khz=%ld cpu_max_khz=%ld cpu_governor=%s gpu_hz=%ld gpu_governor=%s temp_mc=%ld\n",
         level_id,area_id,frames,sample.swap_fps,ticks,sample.tick_hz,sample.p95_ms,sample.max_ms,
         sample.work_ms,sample.pace_ms,sample.setup_ms,sample.swap_ms,cpu,sample.rss_mib,audio_frames,
         render_calls,fast3d.batches,fast3d.triangles,fast3d.vertex_bytes,fast3d.texture_hits,
-        fast3d.texture_misses,fast3d.texture_reuses,fast3d.texture_evictions,gpu);
+        fast3d.texture_misses,fast3d.texture_reuses,fast3d.texture_evictions,gpu,
+        epoch,++window_id,elapsed,target_swap,target_tick,mode_width,mode_height,mode_flags,
+        mode_filter,mode_strength,trace?"full":"summary",total_intervals,late_intervals,sample.between_ms,
+        device.cpu_khz,device.cpu_min_khz,device.cpu_max_khz,device.cpu_governor,device.gpu_hz,device.gpu_governor,device.temp_mc);
     frames = count = ticks = 0;
+    late_intervals=between_count=total_intervals=0;between_sum=0;
     fast3d=(RgdsFast3DStats){0};render_calls=0;
     draw_sum = pace_sum = blit_sum = swap_sum = max_interval = 0;
     wall_start = done;
@@ -266,19 +333,23 @@ void rgds_perf_hud_text(char out[RGDS_PERF_HUD_LINES][RGDS_PERF_HUD_COLS],
     }
     snprintf(out[0],RGDS_PERF_HUD_COLS,"SWAPS %.1f/%u   TICKS %.1f/%u",s->swap_fps,swap_target,s->tick_hz,tick_target);
     if(s->p95_ms>=0)
-        snprintf(out[1],RGDS_PERF_HUD_COLS,"P95 %.1f   MAX %.1f MS",s->p95_ms,s->max_ms);
+        snprintf(out[1],RGDS_PERF_HUD_COLS,"P95 %.1f MAX %.1f MS LATE %u",s->p95_ms,s->max_ms,s->late_intervals);
     else snprintf(out[1],RGDS_PERF_HUD_COLS,"P95 N/D   MAX N/D");
     char cpu[20],rss[20];
     if(s->cpu_pct_one_core>=0)snprintf(cpu,sizeof cpu,"%.1f%%",s->cpu_pct_one_core);
     else snprintf(cpu,sizeof cpu,"N/D");
     if(s->rss_mib>=0)snprintf(rss,sizeof rss,"%.1f MIB",s->rss_mib);
     else snprintf(rss,sizeof rss,"N/D");
-    snprintf(out[2],RGDS_PERF_HUD_COLS,"CPU/CORE %s   RSS %s",cpu,rss);
+    char cpu_clock[24]="N/D",gpu_clock[24]="N/D",temp[24]="N/D";
+    if(s->cpu_khz>=0)snprintf(cpu_clock,sizeof cpu_clock,"%ld MHZ",s->cpu_khz/1000);
+    if(s->gpu_hz>=0)snprintf(gpu_clock,sizeof gpu_clock,"%ld MHZ",s->gpu_hz/1000000);
+    if(s->temp_mc>=0)snprintf(temp,sizeof temp,"%.1f C",s->temp_mc/1000.0);
+    snprintf(out[2],RGDS_PERF_HUD_COLS,"CPU/CORE %.10s  %.12s  %.10s",cpu,cpu_clock,temp);
     if(s->gpu_valid)
-        snprintf(out[3],RGDS_PERF_HUD_COLS,"GPU FRAG %.1f%%   TILER %.1f%%",s->fragment_pct,s->tiler_pct);
-    else snprintf(out[3],RGDS_PERF_HUD_COLS,"GPU N/D (NO VALID COUNTERS)");
-    snprintf(out[4],RGDS_PERF_HUD_COLS,"WORK %.1f SETUP %.1f SWAP %.1f MS",s->work_ms,s->setup_ms,s->swap_ms);
+        snprintf(out[3],RGDS_PERF_HUD_COLS,"GPU F %.1f%% V %.1f%%  %.12s",s->fragment_pct,s->tiler_pct,gpu_clock);
+    else snprintf(out[3],RGDS_PERF_HUD_COLS,"GPU USE N/D  CLOCK %.12s",gpu_clock);
+    snprintf(out[4],RGDS_PERF_HUD_COLS,"WORK %.1f COMP %.1f SWAP %.1f MS",s->work_ms,s->setup_ms,s->swap_ms);
     if(s->audio_frames>=0)
-        snprintf(out[5],RGDS_PERF_HUD_COLS,"PACE %.1f MS   PCM %d FR",s->pace_ms,s->audio_frames);
-    else snprintf(out[5],RGDS_PERF_HUD_COLS,"PACE %.1f MS   PCM N/D",s->pace_ms);
+        snprintf(out[5],RGDS_PERF_HUD_COLS,"WAIT %.1f PCM %d RSS %.12s",s->pace_ms,s->audio_frames,rss);
+    else snprintf(out[5],RGDS_PERF_HUD_COLS,"WAIT %.1f PCM N/D RSS %.12s",s->pace_ms,rss);
 }
