@@ -41,7 +41,7 @@ jobs:
           set -o pipefail
           mkdir -p package
           cp build-banana/rgds64-{smoke,combiner,tiles,targets,oot-replay,oot-window,oot-bridge,oot-bridge-test,oot-zc,oot-zc-test,oot-s2dex-test,miyoo64-test,zc-diagnostics-test,fi-wire-test,panfrost-profile-test,oot-zc-fi-test,fi-snapshot-test,native-menu-test,native-clock-test,native-memory-test,native-layout-test,native-pcm-test,oot-native-test,oot-depth-init-test,oot-opaque-blend-test,native-owner-test,oot-local-test,oot-local-dso-test,oot-local-compat-test} package/
-          cp build-banana/rgds64-combiner-rdp9 build-banana/rgds64-lifecycle-failures build-banana/rgds64-oot-color-quantize-test build-banana/rgds64-batch-canonical package/
+          cp build-banana/rgds64-combiner-rdp9 build-banana/rgds64-lifecycle-failures build-banana/rgds64-oot-color-quantize-test build-banana/rgds64-batch-canonical build-banana/rgds64-public-abi build-banana/rgds64-cpu-contract package/
           cp build-banana/rgds64-texture-order build-banana/rgds64-sm64-handheld-smoke build-banana/rgds64-fast3d-probe build-banana/rgds64-fast3d-test build-banana/rgds64-fast3d-gpu-test build-banana/rgds64-adapters-test build-banana/rgds64-rdp-semantics build-banana/rgds64-shader-reuse package/
           # Donor gfx_cc.c has no verified redistribution license; keep linked
           # donor tests and objects in the runner workspace, not artifacts.
@@ -51,7 +51,7 @@ jobs:
           cp build-banana/librgds64-oot-local-compat.a package/
           cp include/rg64_oot_local.h include/rg64_oot_guest.h include/rg64_oot_zc_client.h include/rg64_oot_zc_wire.h include/rg64_fi_wire.h include/rgds64.h package/
           python3 tools/audit-native-library.py package/librgds64-oot-local.so.1 --aarch64
-          cp tools/device-check.sh tools/diagnose-corpus.sh tools/analyze-zc-session.py third_party/oot-miyoo-LICENSE.txt banana-sdk/provenance.txt package/
+          cp tools/device-check.sh tools/diagnose-corpus.sh tools/analyze-zc-session.py tools/measure-mesa-cache.sh third_party/oot-miyoo-LICENSE.txt banana-sdk/provenance.txt package/
           rootfs="$PWD/banana-sdk/rootfs"
           for candidate in build-banana/rgds64-sm64-donor-test build-banana/rgds64-mk64-donor-test; do
             readelf -h "$candidate" | grep -q AArch64
@@ -67,6 +67,10 @@ jobs:
           if grep -E 'not found|undefined symbol' package/elf-audit.txt; then exit 1; fi
           qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-oot-replay --fixture "$RUNNER_TEMP/synthetic.cap"
           test -s "$RUNNER_TEMP/synthetic.cap"
+          qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-public-abi
+          qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-cpu-contract
+          qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-oot-replay --fixture-depth "$RUNNER_TEMP/synthetic-depth.cap"
+          test -s "$RUNNER_TEMP/synthetic-depth.cap"
           qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-rdp-semantics
           qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-fast3d-test
           qemu-aarch64 -L "$rootfs" -E LD_BIND_NOW=1 package/rgds64-native-owner-test

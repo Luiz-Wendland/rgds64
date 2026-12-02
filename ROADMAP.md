@@ -116,3 +116,5 @@ entry, not another capture replay score.
 ## Next Foundation: P0–P4 acceptance gates
 
 See [NEXT-CLOSURE.md](docs/NEXT-CLOSURE.md). P0 shader reuse is validated in native/SDK CI; P1 and P2 have separate opt-in candidates and still require scene-matched Mali evidence. P3a shared contract and P3c Fast3D subset are implemented; P3b uses one candidate callback adapter against both SM64/MK64 donor headers, not whole-game backend switches. P3d declares title-specific build/layout/test/acceptance metadata. F-Zero X is a future third workload. No phase-completion claim until its stated exit gate is met.
+
+Foundation follow-up: lifecycle rollback and EGL drawable safety, opt-in RGB5551/dither, canonical ordered batching, expanded QEMU ABI/CPU contract and isolated Mesa cache diagnostic are under validation. Physical P1/P2 gates remain independent; see [NEXT-CLOSURE.md](docs/NEXT-CLOSURE.md).
