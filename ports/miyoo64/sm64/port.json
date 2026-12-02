@@ -119,7 +119,8 @@
     "HUD samples independent owner ticks, completed swaps, p95/max, CPU/RSS and valid GPU counters; cached card remains available without companion or on one panel",
     "fresh process restores persisted display preferences without rewriting configuration; EEPROM round-trip across processes and rename failure preserves existing file",
     "SM64 rich overlay exposes only General, Controls and Graphics; no duplicate swap collector or legacy N64 button masking",
-    "Fast3D draw ordering, buffer contents, texture imports and render API calls unchanged; dead donor profiling timers removed"
+    "Fast3D draw ordering, buffer contents, texture imports and render API calls unchanged; dead donor profiling timers removed",
+    "overlay retains only two CPU skin pages and preserves GL pixel store/PBO state around capture/upload; in-place conversion matches original RGBA pixels"
   ],
   "distribution": "source-and-patches-only",
   "stage": {
@@ -247,6 +248,14 @@
     {
       "common": "rgds_sm64_lifecycle.c",
       "target": "port/src/pc/gfx/rgds_sm64_lifecycle.c"
+    },
+    {
+      "common": "rgds_pixels.h",
+      "target": "port/src/pc/gfx/rgds_pixels.h"
+    },
+    {
+      "common": "rgds_gles_pixel_transfer.h",
+      "target": "port/src/pc/gfx/rgds_gles_pixel_transfer.h"
     }
   ],
   "stage_support": [

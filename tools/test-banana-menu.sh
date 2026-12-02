@@ -19,6 +19,8 @@ sh "$repo/tests/banana-panels.sh"
 "$run/rich-logic"
 "$compiler" -std=c99 -Wall -Wextra -Werror -I"$common" "$repo/tests/banana-dashboard.c" "$common/rgds_menu_draw.c" -o "$run/dashboard"
 "$run/dashboard"
+"$compiler" -std=c99 -Wall -Wextra -Werror -I"$common" "$repo/tests/banana-pixels.c" -o "$run/pixels"
+"$run/pixels"
 [ "$#" -gt 0 ] || exit 0
 p=$(CDPATH= cd -- "$1/super-mario-64/port" && pwd)
 c="$p/src/pc"

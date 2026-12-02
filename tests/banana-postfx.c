@@ -4,6 +4,7 @@
 #include <GLES3/gl3.h>
 #include <stdio.h>
 #include "rgds_postfx.h"
+#include "rgds_gles_pixel_transfer.h"
 static void pixel(int x,int y,unsigned char rgba[4])
 {
     glReadPixels(x,y,1,1,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
@@ -23,6 +24,38 @@ int main(void)
     EGLSurface surf=eglCreatePbufferSurface(d,cfg,pa);
     EGLContext ctx=eglCreateContext(d,cfg,EGL_NO_CONTEXT,ctxa);
     assert(surf!=EGL_NO_SURFACE && ctx!=EGL_NO_CONTEXT && eglMakeCurrent(d,surf,surf,ctx));
+    /* Both transfer guards must restore non-default driver state. */
+    GLuint pbo;
+    glGenBuffers(1,&pbo);
+    for(unsigned pack=0;pack<=1;pack++){
+        GLenum target=pack?GL_PIXEL_PACK_BUFFER:GL_PIXEL_UNPACK_BUFFER;
+        GLenum binding=pack?GL_PIXEL_PACK_BUFFER_BINDING:GL_PIXEL_UNPACK_BUFFER_BINDING;
+        GLenum align=pack?GL_PACK_ALIGNMENT:GL_UNPACK_ALIGNMENT;
+        GLenum row=pack?GL_PACK_ROW_LENGTH:GL_UNPACK_ROW_LENGTH;
+        GLenum skip=pack?GL_PACK_SKIP_ROWS:GL_UNPACK_SKIP_ROWS;
+        GLenum pixel_skip=pack?GL_PACK_SKIP_PIXELS:GL_UNPACK_SKIP_PIXELS;
+        glBindBuffer(target,pbo);
+        glPixelStorei(align,8);glPixelStorei(row,17);
+        glPixelStorei(skip,2);glPixelStorei(pixel_skip,3);
+        RgdsPixelTransfer t=rgds_pixel_transfer_begin(pack!=0);
+        GLint v;
+        glGetIntegerv(binding,&v);assert(v==0);
+        glGetIntegerv(align,&v);assert(v==4);
+        glGetIntegerv(row,&v);assert(v==0);
+        glGetIntegerv(skip,&v);assert(v==0);
+        glGetIntegerv(pixel_skip,&v);assert(v==0);
+        rgds_pixel_transfer_end(t);
+        glGetIntegerv(binding,&v);assert((GLuint)v==pbo);
+        glGetIntegerv(align,&v);assert(v==8);
+        glGetIntegerv(row,&v);assert(v==17);
+        glGetIntegerv(skip,&v);assert(v==2);
+        glGetIntegerv(pixel_skip,&v);assert(v==3);
+        glBindBuffer(target,0);
+        glPixelStorei(align,4);glPixelStorei(row,0);
+        glPixelStorei(skip,0);glPixelStorei(pixel_skip,0);
+    }
+    glDeleteBuffers(1,&pbo);
+    assert(glGetError()==GL_NO_ERROR);
     GLuint tex,sentinel,vao,sampler;
     glGenTextures(1,&tex); glBindTexture(GL_TEXTURE_2D,tex);
     const unsigned char white[]={255,255,255,255};

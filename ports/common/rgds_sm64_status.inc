@@ -1,6 +1,8 @@
 /* Included on the single SDL/GLES owner thread. Cached companion card,
  * redrawn only when game values change. Never reads the game framebuffer. */
 #include "rgds_sm64_status.h"
+#include "rgds_pixels.h"
+#include "rgds_gles_pixel_transfer.h"
 static RgdsSm64Status banana_status;
 static bool banana_status_enabled=true, banana_status_dirty=true;
 static GLuint status_fbo,status_texture;
@@ -33,7 +35,7 @@ static bool status_allocate(void)
     glGetIntegerv(GL_TEXTURE_BINDING_2D,&old);
     glGenTextures(1,&status_texture);
     glBindTexture(GL_TEXTURE_2D,status_texture);
-    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,320,240,0,GL_RGBA,GL_UNSIGNED_BYTE,NULL);
+    glTexStorage2D(GL_TEXTURE_2D,1,GL_RGBA8,320,240);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
     glBindTexture(GL_TEXTURE_2D,(GLuint)old);
@@ -50,7 +52,7 @@ static bool status_allocate(void)
 }
 /* Upright layout written into bottom-up RGBA rows. One bounded upload per
  * changed status/measurement, rather than a GL clear for every glyph run. */
-static uint8_t status_pixels[320u*240u*4u];
+static uint32_t status_pixels[320u*240u];
 static void status_rect(void *ctx,int x,int y,int w,int h,unsigned rgb)
 {
     (void)ctx;
@@ -59,36 +61,23 @@ static void status_rect(void *ctx,int x,int y,int w,int h,unsigned rgb)
     if(rgb==0x49617a)rgb=0x754149;
     if(rgb==0x131c27)rgb=0x29191d;
     if(rgb==0x1b2939)rgb=0x382328;
+    /* Clip defensively as well as in the dashboard's box renderer. */
+    if(x<0||y<0||w<=0||h<=0||x>320||y>240||w>320-x||h>240-y)return;
+    const uint32_t rgba=rgds_rgba_word(rgb);
     for(int row=0;row<h;row++){
-        uint8_t *out=status_pixels+((size_t)(239-y-row)*320+x)*4;
-        for(int col=0;col<w;col++,out+=4){
-            out[0]=(uint8_t)(rgb>>16);out[1]=(uint8_t)(rgb>>8);
-            out[2]=(uint8_t)rgb;out[3]=255;
-        }
+        uint32_t *out=status_pixels+(size_t)(239-y-row)*320+x;
+        for(int col=0;col<w;col++)out[col]=rgba;
     }
 }
 static void status_upload(void)
 {
-    GLint tex,pbo,alignment,row_length,skip_rows,skip_pixels;
+    GLint tex;
     glGetIntegerv(GL_TEXTURE_BINDING_2D,&tex);
-    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING,&pbo);
-    glGetIntegerv(GL_UNPACK_ALIGNMENT,&alignment);
-    glGetIntegerv(GL_UNPACK_ROW_LENGTH,&row_length);
-    glGetIntegerv(GL_UNPACK_SKIP_ROWS,&skip_rows);
-    glGetIntegerv(GL_UNPACK_SKIP_PIXELS,&skip_pixels);
-    glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);
-    glPixelStorei(GL_UNPACK_ALIGNMENT,4);
-    glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
-    glPixelStorei(GL_UNPACK_SKIP_ROWS,0);
-    glPixelStorei(GL_UNPACK_SKIP_PIXELS,0);
+    const RgdsPixelTransfer transfer=rgds_pixel_transfer_begin(false);
     glBindTexture(GL_TEXTURE_2D,status_texture);
     glTexSubImage2D(GL_TEXTURE_2D,0,0,0,320,240,GL_RGBA,GL_UNSIGNED_BYTE,status_pixels);
     glBindTexture(GL_TEXTURE_2D,(GLuint)tex);
-    glPixelStorei(GL_UNPACK_ALIGNMENT,alignment);
-    glPixelStorei(GL_UNPACK_ROW_LENGTH,row_length);
-    glPixelStorei(GL_UNPACK_SKIP_ROWS,skip_rows);
-    glPixelStorei(GL_UNPACK_SKIP_PIXELS,skip_pixels);
-    glBindBuffer(GL_PIXEL_UNPACK_BUFFER,(GLuint)pbo);
+    rgds_pixel_transfer_end(transfer);
 }
 static void status_present(int width,int height)
 {

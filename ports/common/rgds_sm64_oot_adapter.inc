@@ -1,5 +1,7 @@
 /* Included by the SM64 SDL2/GLES adapter. No Miyoo hardware backend. */
 #include "rgds_oot_skin.h"
+#include "rgds_pixels.h"
+#include "rgds_gles_pixel_transfer.h"
 
 static int overlay_fps, overlay_hud, overlay_filter, overlay_scale, overlay_theme;
 static int overlay_retro, overlay_strength, overlay_fast_forward, overlay_status;
@@ -70,7 +72,6 @@ static RgdsOotMenu overlay = {
 
 static GLuint overlay_fbo, overlay_texture;
 static uint32_t *overlay_bg, *overlay_page;
-static uint8_t *overlay_upload;
 static bool overlay_enabled, overlay_cached, overlay_failed;
 
 static double overlay_now(void)
@@ -195,9 +196,8 @@ static void overlay_release_gl(void)
     glDeleteFramebuffers(1, &overlay_fbo);
     glDeleteTextures(1, &overlay_texture);
     overlay_fbo = overlay_texture = 0;
-    free(overlay_bg); free(overlay_page); free(overlay_upload);
+    free(overlay_bg); free(overlay_page);
     overlay_bg = overlay_page = NULL;
-    overlay_upload = NULL;
 }
 
 static bool overlay_allocate(void)
@@ -205,8 +205,7 @@ static bool overlay_allocate(void)
     if (overlay_fbo) return true;
     overlay_bg = malloc((size_t)RGDS_OOT_W * RGDS_OOT_H * sizeof *overlay_bg);
     overlay_page = malloc((size_t)RGDS_OOT_W * RGDS_OOT_H * sizeof *overlay_page);
-    overlay_upload = malloc((size_t)RGDS_OOT_W * RGDS_OOT_H * 4);
-    if (!overlay_bg || !overlay_page || !overlay_upload) {
+    if (!overlay_bg || !overlay_page) {
         overlay_release_gl();
         return false;
     }
@@ -214,8 +213,7 @@ static bool overlay_allocate(void)
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture);
     glGenTextures(1, &overlay_texture);
     glBindTexture(GL_TEXTURE_2D, overlay_texture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, RGDS_OOT_W, RGDS_OOT_H, 0,
-                 GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexStorage2D(GL_TEXTURE_2D,1,GL_RGBA8,RGDS_OOT_W,RGDS_OOT_H);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
     glBindTexture(GL_TEXTURE_2D, previous_texture);
@@ -231,16 +229,20 @@ static bool overlay_allocate(void)
 static bool overlay_capture(void)
 {
     if (!overlay_allocate()) return false;
+    GLint previous_read;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&previous_read);
+    const RgdsPixelTransfer transfer=rgds_pixel_transfer_begin(true);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, banana_fbo);
-    glReadPixels(0, 0, SM64_W, SM64_H, GL_RGBA, GL_UNSIGNED_BYTE, overlay_upload);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glReadPixels(0, 0, SM64_W, SM64_H, GL_RGBA, GL_UNSIGNED_BYTE, overlay_page);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,(GLuint)previous_read);
+    rgds_pixel_transfer_end(transfer);
     if (glGetError() != GL_NO_ERROR) return false;
     /* 320x240 -> 640x480; donor background dims to one quarter intensity.
      * One readback at opening, never a readback per frame. */
     for (int y = 0; y < RGDS_OOT_H; ++y)
         for (int x = 0; x < RGDS_OOT_W; ++x) {
             const int sy = SM64_H - 1 - y / 2, sx = x / 2;
-            const uint8_t *p = overlay_upload + ((size_t)sy * SM64_W + sx) * 4;
+            const uint8_t *p = (const uint8_t *)overlay_page + ((size_t)sy * SM64_W + sx) * 4;
             overlay_bg[(size_t)y * RGDS_OOT_W + x] =
                 ((uint32_t)(p[0] >> 2) << 16) | ((uint32_t)(p[1] >> 2) << 8) | (p[2] >> 2);
         }
@@ -258,19 +260,15 @@ static void overlay_present(int width, int height, bool top)
     if (!overlay_cached || rgds_oot_skin_dirty(&overlay, now)) {
         memcpy(overlay_page, overlay_bg, (size_t)RGDS_OOT_W * RGDS_OOT_H * 4);
         rgds_oot_skin_draw(&overlay, overlay_page, now);
-        for (int y = 0; y < RGDS_OOT_H; ++y) {
-            uint8_t *out = overlay_upload + (size_t)(RGDS_OOT_H - 1 - y) * RGDS_OOT_W * 4;
-            for (int x = 0; x < RGDS_OOT_W; ++x, out += 4) {
-                const uint32_t p = overlay_page[(size_t)y * RGDS_OOT_W + x];
-                out[0] = p >> 16; out[1] = p >> 8; out[2] = p; out[3] = 255;
-            }
-        }
+        rgds_rgb_page_to_rgba_bottom_up(overlay_page,RGDS_OOT_W,RGDS_OOT_H);
         GLint previous_texture;
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture);
+        const RgdsPixelTransfer transfer=rgds_pixel_transfer_begin(false);
         glBindTexture(GL_TEXTURE_2D, overlay_texture);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, RGDS_OOT_W, RGDS_OOT_H,
-                        GL_RGBA, GL_UNSIGNED_BYTE, overlay_upload);
+                        GL_RGBA, GL_UNSIGNED_BYTE, overlay_page);
         glBindTexture(GL_TEXTURE_2D, previous_texture);
+        rgds_pixel_transfer_end(transfer);
         overlay_cached = true;
     }
     const int x = (width - w) / 2, y = (top && banana_stack ? h : 0) + (h - ih) / 2;

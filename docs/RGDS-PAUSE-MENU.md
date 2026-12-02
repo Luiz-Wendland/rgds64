@@ -416,3 +416,18 @@ keys, buffer streaming policy, interpolation or optimization flags changed.
 Exact saved work: two clock reads per nonempty flush, two per import miss,
 and two window timer calls per render. Actual CPU time saved needs hardware
 A/B measurements; do not infer a percentage from static inspection.
+
+### UI memory and transfer ownership
+
+Reuse the 640x480 CPU page as raw pause-capture scratch and as bottom-up
+RGBA upload storage after drawing the skin. The next redraw restores it
+from the original background. Removes one 1,228,800-byte allocation
+(1.171875 MiB) after first menu open; two retained CPU pages instead of three.
+No new readback, no change to the overlay artwork or screenshot size. Both
+cached UI textures use immutable GLES3 storage. A shared pixel-transfer
+guard temporarily clears pack/unpack PBO and non-default pixel-store state
+for host buffers and restores it afterwards; avoids interpreting CPU pointers
+as PBO offsets. The status renderer writes one packed RGBA word per pixel.
+Tests verify odd/even-sized in-place conversion, bounds, and actual GLES3
+transfer-state restoration. This is a memory/correctness cleanup, not proof
+of faster gameplay.
