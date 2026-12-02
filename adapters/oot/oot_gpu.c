@@ -14,11 +14,20 @@ double oot_gpu_now_ms(void){
 
 /* Initial native-resolution replay, not a full RDP emulator. The interpreter
  * keeps its original TMEM and CPU geometry. Only the pixel path is replaced. */
-enum { W=320,H=240,PW=64,PH=112,MAX_IMAGES=16,MAX_TEX=128,MAX_BG=4,PROBE_LIMIT=512,STATE_LIMIT=256 };
+enum { W=320,H=240,PW=64,PH=112,MAX_IMAGES=16,MAX_TEX=128,MAX_BG=4,PROBE_LIMIT=512,STATE_LIMIT=256, FOG_LIMIT=32 };
 typedef struct {
     uint32_t geom,omH,omL,comb0,comb1;
     unsigned kind,depth_test,depth_write,blend,count;
 } ModeCount;
+/* Bounded live fog audit. No address, guest data, pixel read or GL wait. */
+typedef struct {
+    uint32_t other_l;
+    unsigned cycles,geom_fog,fog_applied,blend,opaque,affine;
+    unsigned alpha_min,alpha_max,zero_range;
+    int mul_min,mul_max,off_min,off_max;
+    uint8_t color_min[4],color_max[4];
+    uint64_t triangles,first_task,last_task;
+} FogCount;
 typedef struct { uintptr_t addr; uint32_t id; int initialized,dirty; uint64_t generation,export_epoch,export_generation,ready_generation,ready_task; } Img;
 typedef struct { uint64_t key,age; int w,h; uint32_t id; } Tex;
 /* Backgrounds are much larger than TMEM textures. Keep a small independent
@@ -56,7 +65,10 @@ typedef struct {
     uint64_t triangles,rectangles,uploads,bg_draws,bg_uploads,bg_hits,bg_resident,generation;
     uint64_t depth_cache_hits,depth_far_hits,resident_copies,live_epoch;
     uint64_t depth_duplicate_hits,depth_tile_hits,depth_probe_calls,depth_probe_samples;
-    int depth_tile_cache;
+    int depth_tile_cache,fog_trace;
+    unsigned fog_count;
+    uint64_t fog_overflow;
+    FogCount fog_modes[FOG_LIMIT];
     /* 20x15 16px tiles. A bit is set only if all samples are known far. */
     uint32_t far_mask[MAX_IMAGES][15];
     /* At most 300 tiles per target. Only tiles sampled by the CPU become
@@ -478,6 +490,47 @@ static int material(rg64_state *s,rg64_material *m,int kind,int copy){
     return !a.failed;
 }
 static uint8_t byte(float f){return (uint8_t)(f<=0?0:f>=255?255:f+0.5f);}
+/* Count only fog-relevant draws: geometry fog or a fog color/alpha
+ * selector in an active blender cycle. A configured selector does not
+ * prove it contributes to the final pixel. Record the actual mapping. */
+static void count_fog(const rg64_state *s,const rg64_material *m,const rg64_vertex v[3]){
+    if(!a.fog_trace)return;
+    unsigned l=gx.omL,cycles=m->cycles,geom=!!(gx.geom&GX_G_FOG);
+    unsigned fog_select=((l>>30)&3u)==3u||((l>>22)&3u)==3u||((l>>26)&3u)==1u;
+    if(cycles==2)fog_select|=((l>>28)&3u)==3u||((l>>20)&3u)==3u||((l>>24)&3u)==1u;
+    if(!geom&&!fog_select)return;
+    FogCount *p=NULL;
+    for(unsigned i=0;i<a.fog_count;i++){
+        FogCount *f=&a.fog_modes[i];
+        if(f->other_l==l&&f->cycles==cycles&&f->geom_fog==geom&&
+           f->fog_applied==m->fog_blend&&f->blend==s->blend&&
+           f->opaque==m->opaque_after_alpha_test&&f->affine==s->affine_shade){p=f;break;}
+    }
+    if(!p){
+        if(a.fog_count==FOG_LIMIT){a.fog_overflow++;return;}
+        p=&a.fog_modes[a.fog_count++];
+        *p=(FogCount){.other_l=l,.cycles=cycles,.geom_fog=geom,.fog_applied=m->fog_blend,
+            .blend=s->blend,.opaque=m->opaque_after_alpha_test,.affine=s->affine_shade,
+            .alpha_min=255,.mul_min=gx.fogMul,.mul_max=gx.fogMul,.off_min=gx.fogOff,
+            .off_max=gx.fogOff,.first_task=a.live_epoch};
+        memcpy(p->color_min,gx.fogc,4);memcpy(p->color_max,gx.fogc,4);
+    }
+    for(unsigned i=0;i<3;i++){
+        unsigned alpha=v[i].rgba[3];
+        if(alpha<p->alpha_min)p->alpha_min=alpha;
+        if(alpha>p->alpha_max)p->alpha_max=alpha;
+    }
+    for(unsigned i=0;i<4;i++){
+        if(gx.fogc[i]<p->color_min[i])p->color_min[i]=gx.fogc[i];
+        if(gx.fogc[i]>p->color_max[i])p->color_max[i]=gx.fogc[i];
+    }
+    if(gx.fogMul<p->mul_min)p->mul_min=gx.fogMul;
+    if(gx.fogMul>p->mul_max)p->mul_max=gx.fogMul;
+    if(gx.fogOff<p->off_min)p->off_min=gx.fogOff;
+    if(gx.fogOff>p->off_max)p->off_max=gx.fogOff;
+    if(!gx.fogMul&&!gx.fogOff)p->zero_range++;
+    p->triangles++;p->last_task=a.live_epoch;
+}
 static rg64_vertex vertex(float x,float y,float z,float w,float s,float t,const uint8_t rgba[4]){
     const int tw=a.bound_w?a.bound_w:W,th=a.bound_h?a.bound_h:H;
     rg64_vertex v={.position={(x*(2.f/tw)-1.f)*w,(1.f-y*(2.f/th))*w,(2.f*z-1.f)*w,w},.uv={s,t}};
@@ -564,6 +617,7 @@ void oot_gpu_tri(const GxVtx *p,const GxVtx *q,const GxVtx *r){
         fail(resident_decal?"resident decal submission":"triangle submission");return;
     }
     if(resident_decal)a.experiment_changes++;
+    count_fog(&s,&m,v);
     mark_color_write();if(s.depth_write)depth_triangle(p,q,r);
     if(!probe_end(&probe,"triangle",&s,zmin,zmax))return;
     a.triangles++;
@@ -864,6 +918,8 @@ int oot_gpu_live_start(rg64 *r){
     a.live=1;const char *trace=getenv("RG64_ZC_TRACE");a.trace=trace&&strcmp(trace,"0");
     const char *tiles=getenv("RG64_OOT_DEPTH_TILE_CACHE");
     a.depth_tile_cache=tiles&&!strcmp(tiles,"1");
+    const char *fog=getenv("RG64_OOT_FOG_TRACE");
+    a.fog_trace=fog&&!strcmp(fog,"1");
     const char *opaque=getenv("RG64_OOT_OPAQUE_BLEND");
     a.opaque_blender=opaque&&!strcmp(opaque,"1");
     if(a.opaque_blender)fprintf(stderr,"[oot-opaque-blend] exact donor pass-through enabled\n");
@@ -1312,6 +1368,21 @@ int oot_gpu_live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr){
     return ok?1:0;
 }
 void oot_gpu_stop(void){
+    if(a.fog_trace){
+        fprintf(stderr,"[oot-fog-summary] modes=%u overflow_triangles=%llu opaque_option=%d legacy_blend=%d\n",
+            a.fog_count,(unsigned long long)a.fog_overflow,a.opaque_blender,a.legacy_blender);
+        for(unsigned i=0;i<a.fog_count;i++){
+            const FogCount *p=&a.fog_modes[i];
+            fprintf(stderr,"[oot-fog-mode] omL=%08x cycles=%u geom_fog=%u applied=%u blend=%u opaque=%u affine=%u "
+                "shade_alpha=%u..%u fog_mul=%d..%d fog_off=%d..%d zero_range=%u "
+                "fog_rgba_min=%u,%u,%u,%u fog_rgba_max=%u,%u,%u,%u triangles=%llu tasks=%llu..%llu\n",
+                p->other_l,p->cycles,p->geom_fog,p->fog_applied,p->blend,p->opaque,p->affine,
+                p->alpha_min,p->alpha_max,p->mul_min,p->mul_max,p->off_min,p->off_max,p->zero_range,
+                p->color_min[0],p->color_min[1],p->color_min[2],p->color_min[3],
+                p->color_max[0],p->color_max[1],p->color_max[2],p->color_max[3],
+                (unsigned long long)p->triangles,(unsigned long long)p->first_task,(unsigned long long)p->last_task);
+        }
+    }
     if(a.live)fprintf(stderr,"[oot-depth-queries] tile_cache=%d cached=%llu cross_generation=%llu far=%llu duplicates=%llu probe_calls=%llu probe_samples=%llu\n",
         a.depth_tile_cache,(unsigned long long)a.depth_cache_hits,
         (unsigned long long)a.depth_tile_hits,(unsigned long long)a.depth_far_hits,
