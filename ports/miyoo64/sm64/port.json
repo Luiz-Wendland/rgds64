@@ -15,7 +15,8 @@
     "0006-guard-aarch64-native-abi.patch",
     "0007-interpolate-gameplay-poses.patch",
     "0008-present-interpolated-frames.patch",
-    "0009-rgds-pause-menu.patch"
+    "0009-rgds-pause-menu.patch",
+    "0010-use-shared-present-clock.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -57,7 +58,8 @@
         "src/pc/gfx/rgds_perf.c",
         "src/pc/gfx/rgds_menu.c",
         "src/pc/gfx/rgds_menu_draw.c",
-        "src/pc/controller/controller_sdl.c"
+        "src/pc/controller/controller_sdl.c",
+        "src/pc/gfx/rgds_present_clock.c"
       ]
     },
     "audit_aarch64_runtime": true
@@ -118,6 +120,14 @@
     {
       "common": "rgds_menu_draw.h",
       "target": "port/src/pc/gfx/rgds_menu_draw.h"
+    },
+    {
+      "common": "rgds_present_clock.c",
+      "target": "port/src/pc/gfx/rgds_present_clock.c"
+    },
+    {
+      "common": "rgds_present_clock.h",
+      "target": "port/src/pc/gfx/rgds_present_clock.h"
     }
   ],
   "stage_support": [

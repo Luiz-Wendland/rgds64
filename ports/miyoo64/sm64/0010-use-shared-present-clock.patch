@@ -1,0 +1,90 @@
+--- a/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
+@@ -46,6 +46,7 @@
+ #include "rgds_perf.h"
+ #include "rgds_menu.h"
+ #include "rgds_menu_draw.h"
++#include "rgds_present_clock.h"
+ #include "../audio/audio_sdl.h"
+ static uint64_t perf_start;
+ /* The lower panel is unused by gameplay. A single display falls back to an
+@@ -58,9 +59,8 @@
+ static bool menu_on_top;
+ static Uint32 next_pad_probe;
+ static uint16_t keyboard_held;
+-static uint64_t pace_deadline, pace_remainder;
+-static uint64_t hud_start, hud_prev, hud_max;
+-static unsigned hud_frames;
++static RgdsPresentClock present_clock;
++static RgdsSwapWindow hud_clock;
+ static char hud_label[64] = "SWAPS/S --";
+ 
+ int rgds_sm64_fps(void) { return (int)banana_menu.fps; }
+@@ -73,8 +73,8 @@
+ }
+ 
+ static void banana_timing_reset(void) {
+-    pace_deadline = pace_remainder = 0;
+-    hud_start = hud_prev = hud_max = hud_frames = 0;
++    present_clock = (RgdsPresentClock){0};
++    hud_clock = (RgdsSwapWindow){0};
+     strcpy(hud_label, "SWAPS/S --");
+     rgds_perf_reset_window();
+ }
+@@ -82,26 +82,11 @@
+ static void banana_hud_sample(void) {
+     if (!banana_menu.hud)
+         return;
+-    uint64_t hz = SDL_GetPerformanceFrequency();
+-    if (!hz)
+-        return;
+-    uint64_t now = SDL_GetPerformanceCounter();
+-    if (!hud_start) {
+-        hud_start = hud_prev = now;
+-        return;
+-    }
+-    if (now - hud_prev > hud_max)
+-        hud_max = now - hud_prev;
+-    hud_prev = now;
+-    ++hud_frames;
+-    if (now - hud_start >= hz) {
++    RgdsSwapSample sample;
++    if (rgds_swap_window_record(&hud_clock, SDL_GetPerformanceCounter(),
++                                SDL_GetPerformanceFrequency(), &sample))
+         snprintf(hud_label, sizeof hud_label, "SWAPS/S %.1f  MAX %.1f MS",
+-                 (double)hud_frames * hz / (now - hud_start),
+-                 1000.0 * hud_max / hz);
+-        hud_frames = 0;
+-        hud_max = 0;
+-        hud_start = now;
+-    }
++                 sample.swaps_per_second, sample.max_interval_ms);
+ }
+ 
+ static void banana_menu_rect(void *ctx, int x, int y, int w, int h, unsigned rgb) {
+@@ -251,21 +236,10 @@
+ #else
+     const uint64_t fps = (uint64_t)rgds_sm64_fps();
+ #endif
+-    if (hz < fps)
+-        return;
+-    const uint64_t now = SDL_GetPerformanceCounter();
+-    if (!pace_deadline || (now > pace_deadline && now - pace_deadline > hz / 4)) {
+-        pace_deadline = now;
+-        pace_remainder = 0;
+-    }
+-    if (now < pace_deadline)
+-        SDL_Delay((Uint32)((pace_deadline - now) * 1000 / hz));
+-    pace_deadline += hz / fps;
+-    pace_remainder += hz % fps;
+-    if (pace_remainder >= fps) {
+-        pace_deadline++;
+-        pace_remainder -= fps;
+-    }
++    const uint64_t wait = rgds_present_wait(&present_clock,
++            SDL_GetPerformanceCounter(), hz, (unsigned)fps);
++    if (wait)
++        SDL_Delay((Uint32)(wait * 1000 / hz));
+ }
+ #endif
+ static int inverted_scancode_table[512];

@@ -1,8 +1,9 @@
 # RGDS64 native portability
 
 This branch joins the latest v4 OoT renderer (4a051de) with the SM64 recipe
-and platform code from experimental/sm64-rgds-menu (ca7957f). It deliberately
-does not merge the older renderer revisions from that branch.
+and platform code from experimental/sm64-rgds-menu. It deliberately does not
+merge the older renderer revisions from that branch. The isolated SM64 60 Hz
+baseline remains available for hardware A/B tests.
 
 ## One platform, separate game adapters
 
@@ -10,6 +11,8 @@ does not merge the older renderer revisions from that branch.
 | --- | --- | --- |
 | SDK | tools/banana-sdk.sh; pinned BananaOS 0.5.3.6 / Cortex-A55 | Link profile and additional static archives |
 | Platform state | RGDS64::platform, ports/common | Actual game pause/resume and input mapping |
+| Frame timing | Shared fractional presentation clock and completed-swap window | Simulation tick rate, interpolation, and time source |
+| Device panels | Shared BananaOS Ports handoff and top-panel fallback | Existing renderer and actual per-panel layout |
 | SDL services | RGDS64::platform_sdl, ports/common | Mixer rate, audio ownership and scheduler |
 | Graphics | RGDS64 low-level GLES library | Fast3D interpreter, command ABI, assets and renderer ownership |
 | SM64 | ports/miyoo64/sm64/port.json | Pinned donor, private ROM and patched build |
@@ -24,8 +27,25 @@ rectangle callback, not a second display owner. F alone must never exit.
 An adapter must actually stop simulation and audio before claiming pause.
 
 The SM64 manifest automatically imports these same common files into its
-private prepared work tree. The SDL services are optional CMake targets
-for future native consumers; no claim that OoT already uses those modules.
+private prepared work tree. The SDL services are optional CMake targets for native consumers. The
+SM64 adapter uses the shared presentation clock and HUD sample; 30 Hz
+simulation remains independent from 60 Hz interpolated presentation. The
+clock must be called once per presentation, only with timestamps from one
+clock domain. Reset on pause/resume; switching the target rate or clock
+frequency automatically reanchors. Feed completed gameplay swaps to its
+HUD sampler, not duplicate source ticks, paused redraws or panel flips.
+
+The companion-panel helper follows BananaOS's native marker as verified
+against Zelda3; SM64 still owns one SDL/GLES stack and falls back to the
+top panel if the handoff fails. Do not add it to an OoT launcher unless
+that launcher actually presents a companion panel. See
+[the menu guide](RGDS-PAUSE-MENU.md) for the installed-port checks.
+
+OoT's worker and in-process direct API are separate render routes. A
+ROM-free direct test validates the API; it is not evidence that the game
+has been linked and booted in that mode. The SM64 renderer is not replaced
+with OoT's command decoder: they use different command and guest-memory
+contracts.
 
 ## Acceptance order
 

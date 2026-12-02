@@ -9,6 +9,9 @@ compiler=${CC:-cc}
 "$compiler" -std=c99 -Wall -Wextra -Werror -I"$common" \
     "$repo/tests/banana-menu.c" "$common/rgds_menu.c" "$common/rgds_menu_draw.c" \
     -o "$run/state"
+"$compiler" -std=c99 -Wall -Wextra -Werror -I"$common"     "$repo/tests/banana-present-clock.c" "$common/rgds_present_clock.c" -o "$run/clock"
+"$run/clock"
+sh "$repo/tests/banana-panels.sh"
 "$run/state"
 [ "$#" -gt 0 ] || exit 0
 p=$(CDPATH= cd -- "$1/super-mario-64/port" && pwd)
@@ -24,7 +27,7 @@ fi
     -DNON_MATCHING -DAVOID_UB -DVERSION_US -DTARGET_LINUX \
     -I"$p/include" -I"$p/src" -I"$c/gfx" -I"$c/audio" \
     "$repo/tests/banana-menu-sdl.c" "$c/gfx/gfx_sdl2.c" "$c/gfx/rgds_menu.c" \
-    "$c/gfx/rgds_menu_draw.c" "$c/gfx/rgds_perf.c" "$c/audio/audio_sdl.c" \
+    "$c/gfx/rgds_menu_draw.c" "$c/gfx/rgds_present_clock.c" "$c/gfx/rgds_perf.c" "$c/audio/audio_sdl.c" \
     "$c/audio/rgds_pcm.c" -Wl,--wrap=SDL_GL_SwapWindow "$@" -o "$run/stack"
 export LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true
 for panel in bottom top; do
