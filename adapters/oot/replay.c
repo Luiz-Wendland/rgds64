@@ -2,6 +2,7 @@
 #include "oot_gpu_hooks.h"
 #include "capture.h"
 #include "sequence.h"
+#include "fi_replay.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
@@ -133,9 +134,13 @@ int main(int argc,char **argv){
     if(argc==2&&!strcmp(argv[1],"--selftest-decal"))return oot_gpu_decal_selftest()?0:1;
     if(argc==3&&!strcmp(argv[1],"--fixture"))return fixture(argv[2])?0:1;
     int arg=1,px=-1,py=-1,timing=0;
+    const char *fi_path=NULL;
     unsigned repeat=0;
     int profile=0,resident=0,inspect=0,experiment=OOT_DIAG_NORMAL;
-    if(argc>1&&!strcmp(argv[1],"--probe")){
+    if(argc>1&&!strcmp(argv[1],"--interpolation")){
+        if(argc!=5)return 2;
+        fi_path=argv[2];arg=3;
+    }else if(argc>1&&!strcmp(argv[1],"--probe")){
         if(argc!=5||!parse_probe(argv[2],&px,&py)){fprintf(stderr,"invalid probe: expected X,Y within 320x240\n");return 2;}
         arg=3;
     }else if(argc>1&&!strcmp(argv[1],"--timing")){arg=2;timing=1;}
@@ -156,7 +161,7 @@ int main(int argc,char **argv){
         arg=3;
     }
     if(argc-arg!=2||argv[arg][0]=='-'){
-        fprintf(stderr,"usage: %s [--probe X,Y | --timing | --repeat N | --profile N | --resident N | --resident-profile N | --inspect | --experiment NAME] trusted-local.cap output.ppm\n",argv[0]);return 2;
+        fprintf(stderr,"usage: %s [--interpolation FILE | --probe X,Y | --timing | --repeat N | --profile N | --resident N | --resident-profile N | --inspect | --experiment NAME] trusted-local.cap output.ppm\n",argv[0]);return 2;
     }
     double t=timing?oot_gpu_now_ms():0,load_ms=0,egl_ms=0,setup_ms=0,submit_ms=0;
     oot_capture capture;
@@ -190,7 +195,12 @@ int main(int argc,char **argv){
         oot_gpu_stop();oot_capture_unmap(mem);return 2;
     }
     if(timing){setup_ms=oot_gpu_now_ms()-t;t=oot_gpu_now_ms();}
+    if(fi_path&&!oot_fi_replay_open(fi_path,dl,end)){
+        fprintf(stderr,"invalid or mismatched FI sidecar\n");
+        oot_gpu_stop();oot_capture_unmap(mem);return 2;
+    }
     ok=gx_render(dl,NULL)==0&&gx.nBad==0;
+    oot_fi_replay_close();
     if(timing)submit_ms=oot_gpu_now_ms()-t;
     oot_gpu_timing stages={0};
     ok=ok&&oot_gpu_finish(argv[arg+1],timing?&stages:NULL);
