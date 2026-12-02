@@ -106,3 +106,5 @@ SDL/GBM presentation without routine readbacks, and make CPU access
 exceptions explicit. The AArch64 whole-game ABI experiment remains separate.
 The next milestone is the first real boot/gameplay in an isolated Ports
 entry, not another capture replay score.
+
+- Live follow-up: S2DEX background rendering, explicit resident pause copies, generation-based depth/VI caching, optional shared game statics, and stage timings are implemented in the next batch. Physical gameplay, exact coverage and player preview compatibility remain open. Keep the public renderer and game-side ROM-free build gates separate from the private full game build.

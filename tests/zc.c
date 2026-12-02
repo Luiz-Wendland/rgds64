@@ -80,6 +80,31 @@ int main(int argc,char **argv){
     CHECK(rg64_zc_present(z,color));
     CHECK(rg64_zc_stats(z,&r,&copied)&&r.readbacks==3&&r.depth_queries==2&&r.tasks==4);
     CHECK(rg64_zc_present(z,0));
+    /* Exercise S2DEX and custom resident-copy tags through the same real
+       display-list interpreter and mixed-ABI protocol used by the game. */
+    const uint32_t desc=base+0x70000,src=base+0x71000,dst=base+0x100000;
+    typedef struct {
+        uint16_t ix,iw;int16_t fx;uint16_t fw;
+        uint16_t iy,ih;int16_t fy;uint16_t fh;
+        uint32_t ptr;uint16_t load;uint8_t fmt,siz;
+        uint16_t pal,flip,sw,sh;int32_t yorig;
+    } Bg;
+    _Static_assert(sizeof(Bg)==36,"S2DEX descriptor ABI");
+    Bg b={.iw=8,.ih=8,.fw=16,.fh=16,.ptr=src,.fmt=0,.siz=2};
+    const uint8_t pixels[]={0xf8,1,0x07,0xc1,0,0x3f,0xff,0xff};
+    memcpy((void*)(uintptr_t)desc,&b,sizeof b);
+    memcpy((void*)(uintptr_t)src,pixels,sizeof pixels);
+    const uint32_t bg_dl[]={0xff10013fu,color,0xef200000u,0,0x0a000000u,desc,0xdf000000u,0};
+    memcpy(dl,bg_dl,sizeof bg_dl);
+    CHECK(rg64_zc_task(z,base,&r)&&r.tasks==5&&r.readbacks==3);
+    CHECK(rg64_zc_present(z,color)&&rg64_zc_sync_color(z,color,RG64_ZC_COLOR_BYTES));
+    CHECK(!memcmp(fb,pixels,4)&&!memcmp(fb+640,pixels+4,4));
+    const uint32_t copy_dl[]={color&0xffffffu,0x5a434001u,dst&0xffffffu,0x5a434003u,0xdf000000u,0};
+    memcpy(dl,copy_dl,sizeof copy_dl);
+    CHECK(rg64_zc_task(z,base,&r)&&r.tasks==6&&r.readbacks==4);
+    CHECK(rg64_zc_present(z,dst)&&rg64_zc_sync_color(z,dst,RG64_ZC_COLOR_BYTES));
+    CHECK(!memcmp((void*)(uintptr_t)dst,fb,RG64_ZC_COLOR_BYTES));
+    CHECK(rg64_zc_stats(z,&r,&copied)&&r.readbacks==5);
     printf("zero-copy passed: tasks=%u presents=%u shared_ram_copy=0 normal_present_readbacks=0 exceptional_readbacks=%u static_copied=%llu\n",
         r.tasks,r.presents,r.readbacks,(unsigned long long)copied);
     rc=0;

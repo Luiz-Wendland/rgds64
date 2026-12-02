@@ -19,7 +19,7 @@ typedef struct {
     uint32_t geom,omH,omL,comb0,comb1;
     unsigned kind,depth_test,depth_write,blend,count;
 } ModeCount;
-typedef struct { uintptr_t addr; uint32_t id; int initialized,dirty; uint64_t generation; } Img;
+typedef struct { uintptr_t addr; uint32_t id; int initialized,dirty; uint64_t generation,export_epoch,export_generation; } Img;
 typedef struct { uint64_t key,age; int w,h; uint32_t id; } Tex;
 /* Backgrounds are much larger than TMEM textures. Keep a small independent
  * cache with exact source-byte equality, including the effective TLUT. */
@@ -46,7 +46,7 @@ static struct {
     uint32_t bound_c,bound_d;
     int sc[4],failed,live,approx_blend,approx_depth,approx_fog,approx_alpha;
     uint64_t triangles,rectangles,uploads,bg_draws,bg_uploads,bg_hits,bg_resident,generation;
-    uint64_t depth_cache_hits,resident_copies;
+    uint64_t depth_cache_hits,resident_copies,live_epoch;
     uint32_t copy_source;
     int copy_pending;
     struct {uint32_t address;int x,y;uint32_t word;uint64_t generation;} depth_cache[64];
@@ -589,7 +589,7 @@ void oot_gpu_bg(uint32_t w1,int copy){
     }
     for(unsigned i=0;i<a.nd;i++){
         uintptr_t q=(uintptr_t)src,b=a.depth[i].addr;
-        if(q<=b?b-q<bytes:q-b<W*H*2u){fail("S2DEX depth source not implemented");return;}
+        if(a.depth[i].initialized&&(q<=b?b-q<bytes:q-b<W*H*2u)){fail("S2DEX depth source not implemented");return;}
     }
     if(!id)id=bg_texture(&bg,src,w,h,bytes);
     if(!id||!rg64_draw_background(a.r,id,&draw)){fail("S2DEX background draw");return;}
@@ -621,7 +621,10 @@ void oot_gpu_reading(const void *p){
             /* Internal TMEM readback writes into the mirror; the ARM32
                private-static refresh may overwrite it later. Keep dirty
                until an explicit parent synchronization confirms ownership. */
-            if(a.color[i].dirty&&export_color(&a.color[i]))a.color[i].dirty=1;
+            Img *im=&a.color[i];
+            if(im->dirty&&(im->export_epoch!=a.live_epoch||im->export_generation!=im->generation)){
+                if(export_color(im)){im->dirty=1;im->export_epoch=a.live_epoch;im->export_generation=im->generation;}
+            }
             return;
         }
         fail("framebuffer-to-TMEM read not implemented");return;
@@ -640,7 +643,7 @@ int oot_gpu_live_start(rg64 *r){
 }
 int oot_gpu_live_begin_task(void){
     if(!a.live||a.failed||a.copy_pending)return 0;
-    a.triangles=a.rectangles=0;
+    a.triangles=a.rectangles=0;a.live_epoch++;
     return 1;
 }
 int oot_gpu_live_end_task(void){

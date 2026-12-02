@@ -35,7 +35,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p package
-          cp build-banana/rgds64-{smoke,combiner,tiles,targets,oot-replay,oot-window,oot-bridge,oot-bridge-test,oot-zc,oot-zc-test,miyoo64-test} package/
+          cp build-banana/rgds64-{smoke,combiner,tiles,targets,oot-replay,oot-window,oot-bridge,oot-bridge-test,oot-zc,oot-zc-test,oot-s2dex-test,miyoo64-test} package/
           cp tools/device-check.sh tools/diagnose-corpus.sh third_party/oot-miyoo-LICENSE.txt banana-sdk/provenance.txt package/
           rootfs="$PWD/banana-sdk/rootfs"
           for binary in package/rgds64-*; do

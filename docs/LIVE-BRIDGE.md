@@ -83,3 +83,55 @@ The actual ARM32 runtime hooks are maintained in the isolated
 launch wrapper; do not launch a competing renderer alongside banana-ui or
 the installed Zelda. Full CPU-access/asset lifetime audit, pause-menu
 render targets and physical panel confirmation are still required.
+
+## Live gameplay follow-up (issue #2)
+
+The `22f6321` worker and ARM32 game reached the menu on the device.
+The next explicit blocker was S2DEX backgrounds, after 509 tasks. ALSA
+initialization also failed on the game side. Those runs are real game
+execution, but not confirmed gameplay or independently measured scanout.
+
+This batch adds a dedicated integer point-sampled background shader:
+COPY and 1CYC geometry, negative/clipped frame origins, wrap, flip,
+RGBA16, CI4/CI8 with the donor's TLUT interpretation and the donor's
+I8/IA8 grayscale approximation. Background inputs are content-checked
+and cached; GPU-resident RGBA16 sources are sampled directly. Exact
+self-copy uses a GPU scratch image. No ordinary framebuffer readback
+or CPU destination raster. Unsupported dimensions/formats and partial
+aliases remain explicit failures. Synthetic tests compare every pixel
+against the original software loop and exercise real display lists
+through the zero-copy IPC. This does not implement all S2DEX sprites
+or exact microcode/RDP coverage.
+
+The port can emit explicit resident full-screen copy commands for
+pause/transition (tags 0x5a434001 through 0x5a434003). Exact-address
+color/depth role transitions invalidate the inactive representation;
+simultaneous color/depth aliasing and partial overlap remain unsupported.
+Internal framebuffer-to-TMEM conversion is limited to one export per
+image generation per task, without discarding the parent's explicit
+synchronization obligation. OoT's coverage filter can be bypassed only
+in its experimental pause path: this is a visual approximation.
+
+`RG64_ZC_PROFILE=1` enables bounded host wall-time histograms for
+client static refresh, task round trip, IPC, worker interpretation,
+flush, selective sync/depth, presentation and SDL swap. Logs contain
+sample counts, mean and approximate p50/p95/p99/max. These are NOT GPU
+timer queries or confirmed display flips. Image generations skip
+unchanged mailbox notifications, and report coalesced/unchanged
+notifications separately from successful swaps. Explicit diagnostic
+present requests are not suppressed. Repeated depth samples are cached
+only for the same depth generation.
+
+Optional page-isolated mutable game sections may be mapped onto their
+guest offsets in the same memfd before gameplay starts. The client
+verifies mapping permissions and memfd identity; matching shared ranges
+are excluded from the per-task scan and writeback. The old private
+static mirror is still the default until the real game layout is
+validated. One startup migration copy is required for such sections;
+it is reported as shared-static size, not counted as ordinary
+per-task copying. Remaining private ELF pages are still scanned, and
+the scan/copy byte counters are reported independently.
+
+Do not conflate source implementation, ROM-free CI, and a validated
+menu-to-gameplay transition. The next device run must use a matching
+new ARM32 game build and worker; do not repeat the old 40-run matrix.
