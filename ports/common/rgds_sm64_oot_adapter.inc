@@ -2,7 +2,7 @@
 #include "rgds_oot_skin.h"
 
 static int overlay_fps, overlay_hud, overlay_filter, overlay_scale, overlay_theme;
-static int overlay_retro, overlay_strength;
+static int overlay_retro, overlay_strength, overlay_fast_forward, overlay_status;
 static const char *const overlay_retro_modes[] = {"Off", "Scanlines", "CRT"};
 static const char *const overlay_strengths[] = {"Low", "Medium", "High"};
 static const char *const overlay_rates[] = {"30 FPS", "60 FPS"};
@@ -13,6 +13,10 @@ enum { OVERLAY_DEFAULTS = 3, OVERLAY_EXIT };
 static const RgdsOotRow general_rows[] = {
     {"Menu theme", "Switch between the dark and light Mario red palettes. The layout stays the same.",
      RGDS_OOT_CHOICE, &overlay_theme, overlay_themes, 1, 0},
+    {"Fast-forward", "Session-only 2x target: one current pose per 60 Hz game tick, no interpolation, muted audio. Off restores normal timing.",
+     RGDS_OOT_SWITCH, &overlay_fast_forward, NULL, 1, 0},
+    {"Status panel", "Shows actual course progress, coins, stars, lives and power on the lower screen during play.",
+     RGDS_OOT_SWITCH, &overlay_status, NULL, 1, 0},
     {.label="Restore defaults", .help="Restore the display and menu defaults. Press A twice.",
      .kind=RGDS_OOT_ACTION, .action=OVERLAY_DEFAULTS},
     {.label="Exit", .help="Returns to BananaOS Ports. Save in-game first. Press A twice.",
@@ -75,6 +79,8 @@ static void overlay_sync(void)
     overlay_scale = banana_menu.integer_scale;
     overlay_retro = banana_menu.retro_mode;
     overlay_strength = banana_menu.retro_strength;
+    overlay_fast_forward = banana_fast_forward;
+    overlay_status = banana_status_enabled;
     overlay_theme = banana_menu.light_menu;
     overlay.light = overlay_theme;
 }
@@ -89,6 +95,11 @@ static void overlay_apply(void)
     banana_menu.retro_mode = (unsigned)overlay_retro;
     banana_menu.retro_strength = (unsigned)overlay_strength;
     banana_menu.light_menu = overlay.light = overlay_theme;
+    if (banana_fast_forward != (bool)overlay_fast_forward ||
+        banana_status_enabled != (bool)overlay_status)
+        banana_status_dirty = true;
+    banana_fast_forward = overlay_fast_forward != 0;
+    banana_status_enabled = overlay_status != 0;
     if (!rgds_menu_store(&banana_menu))
         fputs("[rgds-menu] could not persist port settings\n", stderr);
 }
@@ -109,6 +120,8 @@ static void overlay_input(uint16_t pressed)
             overlay_fps = banana_menu.smooth_fps == 60;
             overlay_hud = overlay_filter = overlay_scale = overlay_theme = overlay_retro = 0;
             overlay_strength = 1;
+            overlay_fast_forward = 0;
+            overlay_status = 1;
         }
         if (result == RGDS_OOT_CHANGED || result == OVERLAY_DEFAULTS)
             overlay_apply();

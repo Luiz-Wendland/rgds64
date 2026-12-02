@@ -23,7 +23,8 @@
     "0014-claim-native-play-session.patch",
     "0015-describe-sm64-overlay-options.patch",
     "0016-reuse-oot-overlay-layout.patch",
-    "0017-lightweight-crt-scanlines.patch"
+    "0017-lightweight-crt-scanlines.patch",
+    "0018-fast-forward-companion-status.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -94,7 +95,9 @@
     "settings persist across launches",
     "left analog moves; D-pad is classic camera; right analog never moves camera",
     "experimental SM64 and OoT refuse concurrent play before device or save initialization",
-    "CRT and scanlines change live in the original OOT-style overlay without affecting the lower panel or game tick rate"
+    "CRT and scanlines change live in the original OOT-style overlay without affecting the lower panel or game tick rate",
+    "fast-forward targets 2x simulation without double interpolation and restores PCM/pacing when disabled",
+    "companion status uses real game values; title screen and one-panel mode stay clear"
   ],
   "distribution": "source-and-patches-only",
   "stage": {
@@ -198,6 +201,14 @@
     {
       "common": "rgds_postfx.c",
       "target": "port/src/pc/gfx/rgds_postfx.c"
+    },
+    {
+      "common": "rgds_sm64_status.h",
+      "target": "port/src/pc/gfx/rgds_sm64_status.h"
+    },
+    {
+      "common": "rgds_sm64_status.inc",
+      "target": "port/src/pc/gfx/rgds_sm64_status.inc"
     }
   ],
   "stage_support": [

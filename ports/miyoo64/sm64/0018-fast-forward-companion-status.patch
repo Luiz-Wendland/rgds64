@@ -1,0 +1,80 @@
+--- a/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
+@@ -54,6 +54,8 @@
+ static RgdsPresentClock present_clock;
+ static RgdsSwapWindow hud_clock;
+ static char hud_label[64] = "SWAPS/S --";
+ 
++#include "rgds_sm64_status.inc"
++
+ #include "rgds_oot_skin.inc"
+ #include "rgds_sm64_oot_adapter.inc"
+@@ -70,5 +72,7 @@
+ /* One SDL controller instance feeds both the menu and the gameplay mapper. */
+ SDL_GameController *rgds_sm64_game_pad(void) { return menu_input.pad; }
+ 
+-int rgds_sm64_fps(void) { return (int)banana_menu.fps; }
++/* During fast-forward, draw only the current pose once per game tick.
++ * The scheduler separately targets twice the original simulation rate. */
++int rgds_sm64_fps(void) { return banana_fast_forward ? (int)banana_menu.normal_fps : (int)banana_menu.fps; }
+ void rgds_sm64_mask_menu_pad(OSContPad *pad, SDL_GameController *cntrl) {
+@@ -164,4 +168,5 @@
+     if (banana_context) {
+         overlay_release_gl();
+         rgds_postfx_destroy(&banana_postfx);
++        status_release();
+         glDeleteFramebuffers(1, &banana_fbo);
+@@ -216,4 +221,5 @@
+     if (composed == RGDS_COMPOSE_SKIPPED)
+         return;
+     if (rich) overlay_present(w, h, menu_on_top);
++    if (!menu_open) status_present(w,h);
+     if (glGetError() != GL_NO_ERROR)
+@@ -234,8 +240,5 @@
+ static void banana_pace(void) {
+     const uint64_t hz = SDL_GetPerformanceFrequency();
+-#ifdef VERSION_EU
+-    const uint64_t fps = 25;
+-#else
+-    const uint64_t fps = (uint64_t)rgds_sm64_fps();
+-#endif
++    const unsigned fps = banana_fast_forward ? 2u*banana_menu.normal_fps :
++        banana_menu.fps;
+     const uint64_t wait = rgds_present_wait(&present_clock,
+@@ -502,4 +505,4 @@
+         if (on_all_keys_up_callback)
+             on_all_keys_up_callback();
+-        rgds_sm64_audio_pause(open);
++        rgds_sm64_audio_pause(open || banana_fast_forward);
+         banana_timing_reset();
+--- a/super-mario-64/port/src/pc/pc_main.c
++++ b/super-mario-64/port/src/pc/pc_main.c
+@@ -82,5 +82,8 @@
+ #include "game/game_init.h" // for gGlobalTimer
+ #ifdef RGDS_BANANAOS
+ #include "game/area.h"
+ #include "gfx/rgds_perf.h"
++#include "game/level_update.h"
++#include "game/save_file.h"
++#include "gfx/rgds_sm64_status.h"
+ #endif
+@@ -132,5 +135,19 @@
+     rgds_tick_commands = NULL;
+     gfx_start_frame();
+     game_loop_one_iteration();
++#ifdef RGDS_BANANAOS
++    const bool playing = gCurrSaveFileNum>=1 && gCurrSaveFileNum<=4 &&
++        gCurrentArea && gHudDisplay.flags!=HUD_DISPLAY_NONE;
++    RgdsSm64Status status={.valid=playing};
++    if(playing){
++        status.course=gCurrCourseNum;status.level=gCurrLevelNum;
++        status.area=gCurrAreaIndex;status.act=gCurrActNum;
++        status.lives=gHudDisplay.lives;status.coins=gHudDisplay.coins;
++        status.stars=gHudDisplay.stars;status.power=gHudDisplay.wedges;
++        if(status.course>=1&&status.course<=15)
++            status.course_stars=save_file_get_star_flags(gCurrSaveFileNum-1,status.course-1)&0x7fu;
++    }
++    rgds_sm64_publish_status(&status);
++#endif
+ 
+     int samples_left = audio_api->buffered();

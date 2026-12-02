@@ -2,7 +2,8 @@
 #define RGDS_MENU_H
 #include <stdbool.h>
 #include <stdint.h>
-#include "rgds_video.h"
+enum { RGDS_FX_OFF, RGDS_FX_SCANLINES, RGDS_FX_CRT, RGDS_FX_COUNT };
+enum { RGDS_FX_STRENGTHS=3 };
 
 enum rgds_menu_button {
     RGDS_F=1u<<0, RGDS_START=1u<<1, RGDS_UP=1u<<2, RGDS_DOWN=1u<<3,

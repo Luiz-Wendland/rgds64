@@ -283,3 +283,15 @@ The native-retro-postfx fixture checks synthetic pixels and GL state.
 The menu regression checks persistence, wraparound and malformed mode 3.
 The rich SDL smoke exercises the new settings. Physical panel quality,
 GPU cost and all game scenes remain hardware validation gates.
+
+### Basic runtime controls candidate
+
+Fast-forward is a session-only option in General: target twice the original
+simulation rate, draw current poses only, mute/clear PCM until disabled,
+and reset the pacing clock on closing the menu. The normal 30/60 selection
+is preserved. The 2x target is not guaranteed on the physical device.
+Status panel (enabled by default, session toggle) uses the live HUD and
+read-only course star flags. A cached 320x240 card is updated only on value
+changes, blitted to the lower panel; the rich menu takes precedence. No
+minimap, altered missions or other gameplay changes. Hardware comparison
+and full build are pending.

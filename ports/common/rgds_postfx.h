@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <GLES3/gl3.h>
 #include "rgds_video.h"
+#include "rgds_menu.h"
 typedef struct {
     GLuint program, vao, sampler;
     GLint image, output_size, mode, strength;
