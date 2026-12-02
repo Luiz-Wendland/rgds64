@@ -26,6 +26,16 @@ int oot_gpu_finish(const char *ppm_path,oot_gpu_timing *timing);
  * into the shared guest mirror (big-endian, top-left). Depth is not
  * exported; bit 0 of flags reports that depth targets were used. */
 int oot_gpu_export_colors(uint32_t *addresses,unsigned capacity,uint32_t *count,uint32_t *flags);
+/* Live resident mode: keep address identity and contents across tasks.
+ * CPU accesses must use explicit sync/invalidate boundaries. */
+int oot_gpu_live_start(rg64 *renderer);
+int oot_gpu_live_begin_task(void);
+int oot_gpu_live_end_task(void);
+int oot_gpu_live_color(uint32_t address,uint32_t *id);
+int oot_gpu_live_sync(uint32_t address,uint32_t bytes,uint32_t *addresses,unsigned capacity,uint32_t *count);
+int oot_gpu_live_invalidate(uint32_t address,uint32_t bytes);
+int oot_gpu_live_depth(uint32_t address,int x,int y,uint32_t *word);
+int oot_gpu_live_default_target(void);
 /* Reset task bindings and logical image contents. When keep_resources is
  * nonzero, retain decoded-texture GPU copies and fixed-size target storage.
  * The next capture must call oot_gpu_start; first use reloads captured color

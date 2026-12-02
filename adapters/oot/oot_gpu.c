@@ -19,7 +19,7 @@ typedef struct {
     uint32_t geom,omH,omL,comb0,comb1;
     unsigned kind,depth_test,depth_write,blend,count;
 } ModeCount;
-typedef struct { uintptr_t addr; uint32_t id; int initialized; } Img;
+typedef struct { uintptr_t addr; uint32_t id; int initialized,dirty; } Img;
 typedef struct { uint64_t key,age; int w,h; uint32_t id; } Tex;
 /* Storage belongs to one renderer context. Logical N64 address mappings
  * belong to a task; storage slots have no persistent address identity. */
@@ -33,7 +33,7 @@ static struct {
     Img color[MAX_IMAGES],depth[MAX_IMAGES];
     unsigned nc,nd;
     uint32_t bound_c,bound_d;
-    int sc[4],failed,approx_blend,approx_depth,approx_fog,approx_alpha;
+    int sc[4],failed,live,approx_blend,approx_depth,approx_fog,approx_alpha;
     uint64_t triangles,rectangles,uploads;
     int probe_x,probe_y,probe_truncated;
     unsigned probe_events;
@@ -62,12 +62,20 @@ static void rgba16(uint16_t c,uint8_t p[4]){
     p[2]=(uint8_t)((b<<3)|(b>>2));p[3]=(c&1)?255:0;
 }
 static uint16_t be16(const uint8_t *p){return (uint16_t)((p[0]<<8)|p[1]);}
+static int load_color(Img *im){
+    if(im->initialized)return 1;
+    const uint8_t *src=(const uint8_t *)im->addr;
+    for(int y=0;y<H;++y)for(int x=0;x<W;++x)
+        rgba16(be16(src+2*(y*W+x)),a.pixels+4*((H-1-y)*W+x));
+    if(!rg64_color_upload(a.r,im->id,a.pixels,sizeof a.pixels))return fail("initial color upload");
+    im->initialized=1;im->dirty=0;return 1;
+}
 static Img *image(uintptr_t addr,int depth){
     Img *list=depth?a.depth:a.color;
     unsigned *n=depth?&a.nd:&a.nc;
     if(!valid_range(addr,W*H*2u)){fail("image outside captured RAM");return NULL;}
     for(unsigned i=0;i<*n;++i){
-        if(list[i].addr==addr)return &list[i];
+        if(list[i].addr==addr)return depth||load_color(&list[i])?&list[i]:NULL;
         if(overlaps(list[i].addr,addr)){fail("overlapping image aliases are not implemented");return NULL;}
     }
     /* Exact cross-kind alias is allowed for the N64 depth-clear command, not
@@ -84,16 +92,8 @@ static Img *image(uintptr_t addr,int depth){
         if(!id){fail("GPU image allocation");return NULL;}
         pool[*n]=id;
     }
-    Img *im=&list[(*n)++];*im=(Img){addr,id,0};
-    if(!depth){
-        const uint8_t *src=(const uint8_t *)addr;
-        for(int y=0;y<H;++y)for(int x=0;x<W;++x)
-            rgba16(be16(src+2*(y*W+x)),a.pixels+4*((H-1-y)*W+x));
-        if(!rg64_color_upload(a.r,id,a.pixels,sizeof a.pixels)){
-            fail("initial color upload");return NULL;
-        }
-        im->initialized=1;
-    }
+    Img *im=&list[(*n)++];*im=(Img){.addr=addr,.id=id};
+    if(!depth&&!load_color(im))return NULL;
     return im;
 }
 static int clampi(int v,int max){return v<0?0:v>max?max:v;}
@@ -146,7 +146,9 @@ static int target(int use_depth){
         d=image((uintptr_t)gx.zimgRaw,1);
         if(!d||!init_depth(d))return 0;
     }
-    return c&&bind(c->id,d?d->id:0)&&current_scissor();
+    if(!c||!bind(c->id,d?d->id:0)||!current_scissor())return 0;
+    if(a.live)c->dirty=1;
+    return 1;
 }
 static uint32_t texture(const GxTex *t){
     if(!t||!t->px)return 0;
@@ -441,9 +443,26 @@ void oot_gpu_rect(uint32_t w0,uint32_t w1,uint32_t h1,uint32_t h2,int flip){
     a.rectangles++;
 }
 void oot_gpu_bg(uint32_t w1,int copy){(void)w1;(void)copy;fail("S2DEX backgrounds not implemented");}
+static int export_color(Img *c){
+    if(!c->initialized||!valid_range(c->addr,W*H*2u))return fail("invalid color export");
+    uint32_t old_c=a.bound_c,old_d=a.bound_d;
+    int old_sc[4];memcpy(old_sc,a.sc,sizeof old_sc);
+    if(!bind(c->id,0)||!rg64_read_rgba(a.r,a.pixels,sizeof a.pixels))return fail("bridge RGBA16 readback");
+    uint8_t *dst=(uint8_t*)c->addr;
+    for(int y=0;y<H;y++)for(int x=0;x<W;x++){
+        const uint8_t *p=a.pixels+4*((H-1-y)*W+x);
+        uint16_t v=(uint16_t)(((p[0]>>3)<<11)|((p[1]>>3)<<6)|((p[2]>>3)<<1)|(p[3]>=128));
+        dst[2*(y*W+x)]=(uint8_t)(v>>8);dst[2*(y*W+x)+1]=(uint8_t)v;
+    }
+    c->dirty=0;
+    if(!bind(old_c,old_d))return 0;
+    if(old_c&&old_sc[0]>=0&&!scissor(old_sc[0],old_sc[1],old_sc[2],old_sc[3]))return 0;
+    return 1;
+}
 void oot_gpu_reading(const void *p){
     uintptr_t addr=(uintptr_t)p;
     for(unsigned i=0;i<a.nc;++i)if(addr>=a.color[i].addr&&addr-a.color[i].addr<W*H*2u){
+        if(a.live){if(a.color[i].dirty)export_color(&a.color[i]);return;}
         fail("framebuffer-to-TMEM read not implemented");return;
     }
     for(unsigned i=0;i<a.nd;++i)if(addr>=a.depth[i].addr&&addr-a.depth[i].addr<W*H*2u){
@@ -453,6 +472,61 @@ void oot_gpu_reading(const void *p){
 int oot_gpu_start(rg64 *r){
     if(!r||(a.r&&a.r!=r))return 0;
     memset(&a,0,sizeof a);a.r=r;a.sc[0]=-1;a.probe_x=-1;return 1;
+}
+int oot_gpu_live_start(rg64 *r){
+    if(!r||a.r||!rg64_enable_sampled_depth(r)||!oot_gpu_start(r))return 0;
+    a.live=1;return 1;
+}
+int oot_gpu_live_begin_task(void){
+    if(!a.live||a.failed)return 0;
+    a.triangles=a.rectangles=0;
+    return 1;
+}
+int oot_gpu_live_end_task(void){
+    return a.live&&!a.failed&&rg64_flush(a.r);
+}
+int oot_gpu_live_color(uint32_t address,uint32_t *id){
+    if(!a.live||a.failed||!id)return 0;
+    Img *im=image(address,0);
+    if(!im)return 0;
+    *id=im->id;return 1;
+}
+static int range_overlap(uintptr_t a0,size_t n,uintptr_t b0,size_t m){
+    return a0<=b0?b0-a0<n:a0-b0<m;
+}
+int oot_gpu_live_sync(uint32_t address,uint32_t bytes,uint32_t *addresses,unsigned capacity,uint32_t *count){
+    if(!a.live||a.failed||!addresses||!count||!bytes||!valid_range(address,bytes))return 0;
+    *count=0;
+    for(unsigned i=0;i<a.nc;++i){
+        Img *im=&a.color[i];
+        if(!im->initialized||!range_overlap(address,bytes,im->addr,W*H*2u))continue;
+        if(*count>=capacity|| (im->dirty&&!export_color(im)))return fail("live sync color");
+        addresses[(*count)++]=(uint32_t)im->addr;
+    }
+    return 1;
+}
+int oot_gpu_live_invalidate(uint32_t address,uint32_t bytes){
+    if(!a.live||a.failed||!bytes||!valid_range(address,bytes)||!rg64_flush(a.r))return 0;
+    /* Caller synchronized a partial CPU write first, or overwrites the
+       entire range. The next access uploads fresh CPU-owned color. */
+    for(unsigned i=0;i<a.nc;++i)if(range_overlap(address,bytes,a.color[i].addr,W*H*2u)){
+        a.color[i].initialized=0;a.color[i].dirty=0;
+    }
+    for(unsigned i=0;i<a.nd;++i)if(range_overlap(address,bytes,a.depth[i].addr,W*H*2u))
+        a.depth[i].initialized=0;
+    return 1;
+}
+int oot_gpu_live_depth(uint32_t address,int x,int y,uint32_t *word){
+    if(!a.live||a.failed||!word||x<0||y<0||x>=W||y>=H||!valid_range(address,W*H*2u))return 0;
+    for(unsigned i=0;i<a.nd;++i)if(a.depth[i].addr==address&&a.depth[i].initialized){
+        uint32_t z;
+        if(!rg64_read_depth18(a.r,a.depth[i].id,x,y,&z))return fail("live depth sample");
+        *word=gx_zcomp(z)<<2;return 1;
+    }
+    *word=be16((const uint8_t*)(uintptr_t)address+2*(y*W+x));return 1;
+}
+int oot_gpu_live_default_target(void){
+    return a.live&&!a.failed&&bind(0,0);
 }
 int oot_gpu_set_probe(int x,int y){
     if(!a.r||x<0||y<0||x>=W||y>=H)return 0;
@@ -464,7 +538,7 @@ int oot_gpu_diagnostics(int profile,int inspect,int experiment){
     return !profile||rg64_profile_begin(a.r);
 }
 int oot_gpu_release_frame(int keep_resources){
-    if(!a.r||a.failed||!rg64_bind_target(a.r,0,0))return fail("reset target");
+    if(!a.r||a.failed||a.live||!rg64_bind_target(a.r,0,0))return fail("reset target");
     if(!keep_resources){
         for(unsigned i=0;i<MAX_TEX;++i)
             if(resources.tex[i].id&&!rg64_texture_delete(a.r,resources.tex[i].id))

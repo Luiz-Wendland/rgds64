@@ -68,6 +68,11 @@ uint32_t rg64_color_create(rg64 *r, int width, int height);
 /* Replace an entire color image from tightly packed RGBA8, GL row order. */
 int rg64_color_upload(rg64 *r, uint32_t color, const void *rgba, size_t size);
 uint32_t rg64_depth_create(rg64 *r, int width, int height);
+/* Opt-in before creating any depth images. The default renderbuffer path
+ * stays unchanged. Sampleable depth supports exceptional CPU Z queries
+ * without a whole-frame color/depth readback. */
+int rg64_enable_sampled_depth(rg64 *r);
+int rg64_read_depth18(rg64 *r,uint32_t depth,int x,int y,uint32_t *value);
 int rg64_color_delete(rg64 *r, uint32_t color);
 int rg64_depth_delete(rg64 *r, uint32_t depth);
 int rg64_bind_target(rg64 *r, uint32_t color, uint32_t depth);
