@@ -145,7 +145,8 @@
     "per-shader GLES3 VAO layouts persist across shader switches; game depth discarded only after completed draw, next pose clears it",
     "normal Ports launch emits schema-2 summary with actual display settings and clocks; opt-in detailed capture preserves Panfrost profiling state on clean exit; mixed windows discarded",
     "capture identifies executable by SHA256; trace-only gfx_run duration is distinct from mixed host work and physical panel timing",
-    "Panfrost samples deduplicate DRM clients, aggregate distinct same-device clients, report explicit invalid reason and raw engine time delta"
+    "Panfrost samples deduplicate DRM clients, aggregate distinct same-device clients, report explicit invalid reason and raw engine time delta",
+    "normal packaged shutdown exports immutable per-session CSV JSON Markdown reports from raw log after runtime cleanup"
   ],
   "distribution": "source-and-patches-only",
   "stage": {
@@ -308,6 +309,8 @@
     }
   ],
   "stage_support": [
-    "rgds-panels.sh"
+    "rgds-panels.sh",
+    "rgds-perf-export.sh",
+    "rgds-perf-export.awk"
   ]
 }

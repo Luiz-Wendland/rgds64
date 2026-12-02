@@ -35,6 +35,7 @@ jobs:
           python3 tests/sm64-optimization-profiles.py
           python3 tests/banana-perf-report.py
           sh tests/banana-external-sample.sh
+          sh tests/banana-perf-export.sh
           python3 tools/miyoo64-port.py prepare sm64 donor/miyoo64 "$RUNNER_TEMP/sm64-shared"
           sh tools/test-banana-menu.sh "$RUNNER_TEMP/sm64-shared"
       - name: Package diagnostic binaries

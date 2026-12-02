@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 /* Use the device's volatile filesystem, not the SD card. All cooperating
@@ -73,6 +74,24 @@ static int redirect_package_log(void) {
     return -1;
 }
 
+/* Registered before main_func, so audio/renderer/profiling cleanup runs
+ * first. The game keeps its native process group and play-session lock.
+ * No shell interpolation of log contents or paths. */
+static void export_perf_report(void) {
+    if(access("../rgds-perf-export.sh",R_OK)!=0)return;
+    fflush(NULL);
+    pid_t child=fork();
+    if(child==0){
+        execl("/bin/sh","sh","../rgds-perf-export.sh","../run.log",".",(char *)NULL);
+        _exit(127);
+    }
+    if(child<0){perror("performance export fork");return;}
+    int status=0;pid_t done;
+    do { done=waitpid(child,&status,0); } while(done<0&&errno==EINTR);
+    if(done<0||!WIFEXITED(status)||WEXITSTATUS(status)!=0)
+        fputs("[rgds-perf] report_export_failed; raw log preserved\n",stderr);
+}
+
 /* The package owns its relative state path. Selecting the directory by
  * descriptor prevents redirecting save I/O through a substituted symlink. */
 int rgds_launch_enter_package(void) {
@@ -84,5 +103,7 @@ int rgds_launch_enter_package(void) {
     const int saved = errno;
     close(state);
     if (rc < 0) errno = saved;
+    else if(access("../rgds-perf-export.sh",R_OK)==0&&atexit(export_perf_report)!=0)
+        fputs("[rgds-perf] report_exit_hook_failed\n",stderr);
     return rc;
 }

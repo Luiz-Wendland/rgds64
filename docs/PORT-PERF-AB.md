@@ -150,3 +150,15 @@ estimated job durations can exceed wall time; report the raw values and
 rate_over_100, never clamp or misrepresent as whole-GPU utilization.
 Sources: https://docs.kernel.org/gpu/drm-usage-stats.html and
 https://docs.kernel.org/gpu/panfrost.html. Physical validation remains needed.
+
+### Automatic device reports
+
+After exiting through the normal menu, read state/performance.latest for the
+name of the new state/performance.XXXXXX directory. It contains
+performance.csv (all windows), performance.json and performance.md (longest
+gameplay epoch, explicit missing measurements, audio shutdown, GPU status
+counts and throughput result if present). Reports are diagnostic summaries;
+the candidate-segment marker is not A/B certification. The raw run.log is
+preserved. If the process was killed, regenerate on the device with
+sh rgds-perf-export.sh run.log state from the package directory. No Python
+on BananaOS and no shell wrapper around the running game are required.
