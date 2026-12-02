@@ -31,6 +31,8 @@ python3 tools/miyoo64-port.py prepare sm64 /path/to/miyoo64 /tmp/sm64-private
 sh /tmp/sm64-private/super-mario-64/tools/decomp_data.sh
 # Optional: check the platform/frontend units before providing a ROM.
 python3 tools/miyoo64-port.py preflight sm64 /tmp/sm64-private --sdk /path/to/banana-sdk
+# Optional: compile all available C units and link the platform, still without ROM.
+python3 tools/miyoo64-romfree.py sm64 /tmp/sm64-private /path/to/banana-sdk /tmp/sm64-romfree.json
 # Copy your own unmodified USA ROM to:
 # /tmp/sm64-private/super-mario-64/port/baserom.us.z64
 python3 tools/miyoo64-port.py build sm64 /tmp/sm64-private /path/to/banana-sdk
@@ -39,7 +41,9 @@ python3 tools/miyoo64-port.py stage sm64 /tmp/sm64-private /tmp/sm64-ports-priva
 
 For compile-only work, preflight also accepts `--compiler` and `--headers` instead\nof an SDK. It compiles six AArch64 objects; it never links or runs the game.\n\nThe SDK is the release-derived BananaOS SDK made by
 `tools/banana-sdk.sh DOWNLOAD_DIR SDK_DIR`, which requires the pinned
-firmware/toolchain downloads and extraction utilities. The driver checks
+firmware/toolchain downloads and extraction utilities. For linking and preflight,
+use `RG64_SDK_RUNTIME_ONLY=1 bash tools/banana-sdk.sh DOWNLOAD_DIR SDK_DIR`
+to extract just the matching library directories, without sudo. The driver checks
 the ROM revision locally, reads the SDK paths without evaluating CMake,
 keeps host asset tools separate from the cross compiler, and refuses a
 non-AArch64 or RPATH-bearing result. Staging requires the matching build
@@ -64,6 +68,15 @@ BananaOS 0.5.3.6's SDL2 and GLES libraries with no embedded library
 search path. The probe was not executed. This verifies the front-end
 compile and platform symbol link, not the complete game. The full build
 still gates on the user's local USA ROM, with no shared binary to stage.
+
+The broader ROM-free sweep generated non-ROM text/level headers, then
+compiled **223 of 291** C translation units into AArch64 objects.
+The remaining **68** stopped on missing generated asset includes; there
+were no other compiler failures in that sweep. A separate host run
+initialized the adapted GLES backend, compiled 12 representative
+SM64 startup shaders and swapped a frame via SDL offscreen with software
+Mesa. This does not exercise the real game's draw lists, audio, controls,
+BananaOS scanout or hardware performance.
 
 ## Recipe for another game
 
