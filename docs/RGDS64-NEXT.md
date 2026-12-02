@@ -44,6 +44,8 @@ into a staged package without regenerating its manifest. On an isolated
 installation/saves, execute the same path/camera from the same save, resolution
 320×240 and base 20 Hz. Compare default, old one-sided and resident options
 (in separate processes). Confirm `[zc-raster]` reports mode 5 for resident.
+On exit, `[oot-resident-decal]` counts submitted decal triangles and GPU
+snapshot blits. The counts show reuse, not GPU time.
 Compare a Hyrule dirt path (near/far and camera orbit), Link/tree shadows,
 Kakariko fog plus HUD/menu transition, and foreground occlusion. Reject
 regressions on either display and record frame times and build IDs. Host

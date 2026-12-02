@@ -130,6 +130,8 @@ int rg64_submit_material(rg64 *r, const rg64_state *state, const rg64_material *
  * active color target and sampled depth. Default submission is unchanged. */
 int rg64_submit_resident_decal(rg64 *r,const rg64_state *state,const rg64_material *material,
                                const rg64_vertex *vertices,size_t count);
+/* Successful snapshot refreshes over the lifetime of the context. */
+uint64_t rg64_decal_depth_blits(const rg64 *r);
 int rg64_flush(rg64 *r);
 int rg64_get_stats(const rg64 *r, rg64_stats *out);
 

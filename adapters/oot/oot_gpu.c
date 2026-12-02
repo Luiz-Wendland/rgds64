@@ -1272,6 +1272,9 @@ int oot_gpu_live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr){
     return ok?1:0;
 }
 void oot_gpu_stop(void){
+    if(a.experiment==OOT_DIAG_DECAL_RESIDENT)
+        fprintf(stderr,"[oot-resident-decal] submitted=%u depth_blits=%llu\n",
+            a.experiment_changes,(unsigned long long)rg64_decal_depth_blits(a.r));
     if(a.opaque_blender)fprintf(stderr,"[oot-opaque-blend] corrected_draws=%llu\n",
         (unsigned long long)a.opaque_blend_draws);
     if(a.restore_depth)fprintf(stderr,"[oot-depth-init] imports=%llu skipped_dirty_alias=%llu\n",

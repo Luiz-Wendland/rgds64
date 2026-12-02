@@ -64,6 +64,7 @@ struct rg64 {
     rg64_material batch_material;
     int batch_has_material,batch_resident_decal;
     uint32_t decal_scratch,decal_source;
+    uint64_t decal_depth_blits;
     rg64_stats stats;
     rg64_profile profile;
     int profiling, failed;
@@ -1008,10 +1009,12 @@ int rg64_submit_resident_decal(rg64 *r,const rg64_state *s,const rg64_material *
         if(!r->decal_scratch)r->decal_scratch=rg64_depth_create(r,r->width,r->height);
         if(!r->decal_scratch||!rg64_copy_depth(r,r->decal_scratch,r->active_depth))return 0;
         r->decal_source=r->active_depth;
+        r->decal_depth_blits++;
     }
     rg64_state candidate=*s;candidate.depth_test=0;
     return submit(r,&candidate,m,v,count,1);
 }
+uint64_t rg64_decal_depth_blits(const rg64 *r){return r?r->decal_depth_blits:0;}
 int rg64_draw(rg64 *r,const rg64_state *s,const rg64_vertex *v,size_t count){
     return valid_draw(r,s,NULL,v,count)&&rg64_flush(r)&&draw_now(r,s,NULL,v,count,0);
 }

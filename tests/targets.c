@@ -126,21 +126,33 @@ static int resident_decal_lifetime(void){
     /* Cleared Z is not a receiver. */
     triangle(v,0.f,red);
     CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
-    CHECK(pixel(r,4,4,1,1,blue));
+    CHECK(pixel(r,4,4,1,1,blue)&&rg64_decal_depth_blits(r)==1);
     /* New queued receiver invalidates the snapshot before the next decal,
        even across no target bind or explicit caller flush. */
     triangle(v,.25f,blue);CHECK(rg64_submit(r,&receiver,v,3));
     triangle(v,.25f,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
-    CHECK(pixel(r,4,4,1,1,red));
+    CHECK(pixel(r,4,4,1,1,red)&&rg64_decal_depth_blits(r)==2);
     triangle(v,-.25f,blue);CHECK(rg64_submit(r,&receiver,v,3));
     triangle(v,.25f,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
     CHECK(pixel(r,4,4,1,1,blue));
     triangle(v,-.25f,green);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
-    CHECK(pixel(r,4,4,1,1,green));
+    CHECK(pixel(r,4,4,1,1,green)&&rg64_decal_depth_blits(r)==3);
     /* A depth-only clear must invalidate even though color is untouched. */
     CHECK(rg64_clear(r,RG64_CLEAR_DEPTH,NULL,1.f));
     triangle(v,-.25f,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
-    CHECK(pixel(r,4,4,1,1,green));
+    CHECK(pixel(r,4,4,1,1,green)&&rg64_decal_depth_blits(r)==4);
+    /* CPU-owned depth upload and a GPU copy must also refresh the snapshot. */
+    uint32_t at_half[16];for(unsigned i=0;i<16;i++)at_half[i]=0x80000000u;
+    CHECK(rg64_depth_upload(r,z,at_half,16));
+    triangle(v,0.f,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
+    CHECK(pixel(r,4,4,1,1,red)&&rg64_decal_depth_blits(r)==5);
+    uint32_t other_z=rg64_depth_create(r,4,4);
+    for(unsigned i=0;i<16;i++)at_half[i]=0x40000000u;
+    CHECK(other_z&&rg64_depth_upload(r,other_z,at_half,16)&&rg64_copy_depth(r,z,other_z));
+    triangle(v,0.f,blue);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
+    CHECK(pixel(r,4,4,1,1,red)&&rg64_decal_depth_blits(r)==6);
+    triangle(v,-.5f,green);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
+    CHECK(pixel(r,4,4,1,1,green)&&rg64_decal_depth_blits(r)==6);
     rc=0;
 done:
     rg64_destroy(r);
