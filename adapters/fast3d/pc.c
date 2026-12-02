@@ -112,6 +112,7 @@ const char *rg64_f3d_reason(rg64_f3d_result result)
     case RG64_F3D_MULTIPLE_INPUTS: return "multiple vertex color inputs";
     case RG64_F3D_MUX: return "unsupported combiner selector";
     case RG64_F3D_BAD_VERTEX: return "non-finite or out-of-range vertex";
+    case RG64_F3D_RENDERER: return "renderer submission failed";
     default: return "unknown";
     }
 }

@@ -18,7 +18,8 @@ typedef enum {
     RG64_F3D_NOISE,
     RG64_F3D_MULTIPLE_INPUTS,
     RG64_F3D_MUX,
-    RG64_F3D_BAD_VERTEX
+    RG64_F3D_BAD_VERTEX,
+    RG64_F3D_RENDERER
 } rg64_f3d_result;
 
 typedef struct {
@@ -37,6 +38,16 @@ rg64_f3d_result rg64_f3d_probe(uint32_t shader_id, rg64_f3d_layout *out);
 rg64_f3d_result rg64_f3d_vertices(uint32_t shader_id, const float *input,
     size_t float_count, size_t triangles, rg64_vertex *out, size_t capacity);
 const char *rg64_f3d_reason(rg64_f3d_result result);
+
+/* Queue a supported translated batch into the current RGDS64 target.
+ * Textures must use normalized UV and the RGDS64 default point/clamp
+ * sampler. The caller gates out other sampling/decal/viewport behavior.
+ * texture is slot 0; tex1 is slot 1. No implicit readback or presentation.
+ * A failed status must leave backend selection with the caller; do not
+ * try to interleave a donor and RGDS64 within the same render target. */
+rg64_f3d_result rg64_f3d_queue(rg64 *r, uint32_t shader_id,
+    const rg64_state *state, uint32_t tex1, const float *input,
+    size_t float_count, size_t triangles, rg64_vertex *scratch, size_t capacity);
 
 #ifdef __cplusplus
 }
