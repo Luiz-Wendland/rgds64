@@ -1,5 +1,5 @@
 diff --git a/super-mario-64/port/Makefile b/super-mario-64/port/Makefile
-index 648ed34..1d97c14 100644
+index 648ed34..4031889 100644
 --- a/super-mario-64/port/Makefile
 +++ b/super-mario-64/port/Makefile
 @@ -22,6 +22,18 @@ TARGET_WEB ?= 0
@@ -35,7 +35,7 @@ index 648ed34..1d97c14 100644
  
    C_FILES := $(filter-out src/game/main.c,$(C_FILES))
 +  ifeq ($(BANANAOS),1)
-+    C_FILES := $(filter-out src/pc/gfx/gfx_glx.c src/pc/audio/audio_alsa.c src/pc/audio/audio_pulse.c src/pc/controller/controller_wup.c,$(C_FILES))
++    C_FILES := $(filter-out src/pc/gfx/gfx_glx.c src/pc/audio/audio_alsa.c src/pc/audio/audio_pulse.c src/pc/controller/controller_wup.c src/pc/controller/wup.c,$(C_FILES))
 +  endif
    ifneq ($(PLAT),miyoo)
      # the Miyoo Mini's platform files (kit/platform/miyoo_*.c): the Miyoo build's only
@@ -100,6 +100,18 @@ index 648ed34..1d97c14 100644
  
  ASFLAGS := -I include -I $(BUILD_DIR) $(foreach d,$(DEFINES),--defsym $(d))
  
+diff --git a/super-mario-64/port/src/game/sound_init.c b/super-mario-64/port/src/game/sound_init.c
+index 8a3c890..b84e8ce 100644
+--- a/super-mario-64/port/src/game/sound_init.c
++++ b/super-mario-64/port/src/game/sound_init.c
+@@ -309,6 +309,7 @@ static void set_background_music_inner(u16 a, u16 seqArgs, s16 fadeTimer) {
+ static void background_music_now(u16 a, u16 seqArgs, s16 fadeTimer, int force) {
+     if (gResetTimer == 0 && (force || seqArgs != sCurrentMusic)) {
+ #else
++void set_background_music(u16 a, u16 seqArgs, s16 fadeTimer) {
+     if (gResetTimer == 0 && seqArgs != sCurrentMusic) {
+ #endif
+         if (gCurrCreditsEntry != NULL) {
 diff --git a/super-mario-64/port/src/pc/audio/audio_alsa.h b/super-mario-64/port/src/pc/audio/audio_alsa.h
 index 199d9cf..030248f 100644
 --- a/super-mario-64/port/src/pc/audio/audio_alsa.h
