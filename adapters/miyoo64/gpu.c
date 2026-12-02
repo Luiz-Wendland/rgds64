@@ -1,4 +1,5 @@
 #include "rgds64_miyoo64.h"
+#include <stdlib.h>
 
 static uint8_t expand5(unsigned value)
 {
@@ -72,4 +73,73 @@ int rg64_hh_submit_packed(rg64 *r, const rg64_state *state,
     batch.affine_shade = 1;
     return material ? rg64_submit_material(r, &batch, material, scratch, triangles * 3)
                     : rg64_submit(r, &batch, scratch, triangles * 3);
+}
+
+typedef struct {
+    uint32_t image;
+    int width, height;
+} hh_image;
+
+struct rg64_hh_textures {
+    rg64 *renderer;
+    uint32_t capacity, used;
+    hh_image images[];
+};
+
+rg64_hh_textures *rg64_hh_textures_create(rg64 *r, uint32_t capacity)
+{
+    const size_t n = capacity;
+    if (!r || !n || n > (SIZE_MAX - sizeof(rg64_hh_textures)) / sizeof(hh_image))
+        return NULL;
+    rg64_hh_textures *bank = calloc(1, sizeof *bank + n * sizeof(hh_image));
+    if (!bank)
+        return NULL;
+    bank->renderer = r;
+    bank->capacity = capacity;
+    return bank;
+}
+
+void rg64_hh_textures_destroy(rg64_hh_textures *bank)
+{
+    if (!bank)
+        return;
+    for (uint32_t i = 0; i < bank->used; ++i)
+        if (bank->images[i].image)
+            rg64_texture_delete(bank->renderer, bank->images[i].image);
+    free(bank);
+}
+
+uint32_t rg64_hh_texture_slot(rg64_hh_textures *bank)
+{
+    if (!bank || bank->used == bank->capacity)
+        return 0;
+    return ++bank->used;
+}
+
+uint32_t rg64_hh_texture_resolve(const rg64_hh_textures *bank, uint32_t slot)
+{
+    return bank && slot && slot <= bank->used ? bank->images[slot - 1].image : 0;
+}
+
+int rg64_hh_texture_store(rg64_hh_textures *bank, uint32_t slot, unsigned format,
+    const void *source, size_t len, int width, int height,
+    uint8_t *scratch, size_t scratch_len)
+{
+    if (!bank || !slot || slot > bank->used)
+        return 0;
+    hh_image *entry = &bank->images[slot - 1];
+    if (entry->width == width && entry->height == height)
+        return rg64_hh_upload(bank->renderer, &entry->image, format, source,
+            len, width, height, scratch, scratch_len);
+
+    uint32_t replacement = 0;
+    if (!rg64_hh_upload(bank->renderer, &replacement, format, source,
+            len, width, height, scratch, scratch_len))
+        return 0;
+    if (entry->image && !rg64_texture_delete(bank->renderer, entry->image)) {
+        rg64_texture_delete(bank->renderer, replacement);
+        return 0;
+    }
+    *entry = (hh_image){replacement, width, height};
+    return 1;
 }
