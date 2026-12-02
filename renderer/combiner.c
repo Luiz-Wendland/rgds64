@@ -250,8 +250,8 @@ int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes
     Source s={out,n,1};
     unsigned mask=rg64_combiner_textures(c,cycles);
     emit(&s,"#version 300 es\nprecision highp float;precision highp int;\n"
-         "in vec2 t;in vec4 shade;uniform highp int affine_shade;\n");
-    emit(&s,resident_decal==RG64_DEPTH_RECEIVER_WRITE?"layout(location=0) out vec4 frag;\n":"out vec4 frag;\n");
+         "in vec2 t;in vec4 shade;uniform highp int affine_shade;");
+    emit(&s,resident_decal==RG64_DEPTH_RECEIVER_WRITE?"\nlayout(location=0) out vec4 frag;\n":"out vec4 frag;\n");
     emit(&s,"uniform highp sampler2D tex0;uniform highp sampler2D tex1;\n"
          "uniform vec4 transform0,transform1;uniform ivec4 cm0,cm1;uniform ivec2 clipwh0,clipwh1;\n"
          "uniform ivec4 prim,envc;uniform int lod,plod,alpha_ref,alpha_mode,coverage_alpha,target_height,fog_blend;uniform ivec4 fog_color;uniform int opaque_after_alpha_test;\n"
@@ -301,9 +301,9 @@ int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes
          "if(result.a<b[4*y+x]*16+8)discard;}\n"
          "if(fog_blend!=0)result.rgb=(fog_color.rgb*sh.a+result.rgb*(255-sh.a))/255;\n"
          "if(opaque_after_alpha_test!=0)result.a=255;\n"
-         "frag=vec4(result)/255.0;\n");
+         "frag=vec4(result)/255.0;");
     if(resident_decal==RG64_DEPTH_RECEIVER_WRITE)
-        emit(&s,"receiver_dz=vec4(float(dz_code)/16.0,0.0,0.0,1.0);\n");
+        emit(&s,"\nreceiver_dz=vec4(float(dz_code)/16.0,0.0,0.0,1.0);\n");
     emit(&s,"}\n");
     return s.ok;
 }
