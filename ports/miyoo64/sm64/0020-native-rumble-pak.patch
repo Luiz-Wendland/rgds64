@@ -180,9 +180,10 @@
              on_all_keys_up_callback();
 +        rgds_sm64_rumble_output(0);
          rgds_sm64_audio_pause(open || banana_fast_forward);
-@@ -537,5 +566,8 @@
+@@ -537,6 +566,9 @@
+         if (SDL_GameControllerGetAxis(menu_input.pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 30 * 256)
+             held |= RGDS_TAB_NEXT;
      }
- 
 -    if (disconnected)
 -        banana_menu_input(1, 0);
 +    if (disconnected) {
