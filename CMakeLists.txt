@@ -28,6 +28,17 @@ enable_testing()
 # Port-neutral menu logic and drawing, independent of SDL, GLES and game ROMs.
 add_library(rgds-native-platform STATIC ports/common/rgds_menu.c ports/common/rgds_menu_draw.c ports/common/rgds_present_clock.c)
 add_library(RGDS64::platform ALIAS rgds-native-platform)
+find_package(Threads REQUIRED)
+add_library(rgds-owner STATIC ports/common/rgds_owner.c)
+add_library(RGDS64::owner ALIAS rgds-owner)
+target_include_directories(rgds-owner PUBLIC ports/common)
+target_link_libraries(rgds-owner PUBLIC Threads::Threads)
+target_compile_options(rgds-owner PRIVATE -Wall -Wextra -Wpedantic)
+add_executable(rgds64-native-owner-test tests/native-owner.c)
+target_link_libraries(rgds64-native-owner-test PRIVATE rgds-owner)
+target_compile_options(rgds64-native-owner-test PRIVATE -UNDEBUG)
+add_test(NAME native-port-owner COMMAND rgds64-native-owner-test)
+set_tests_properties(native-port-owner PROPERTIES TIMEOUT 30)
 target_include_directories(rgds-native-platform PUBLIC ports/common)
 target_compile_options(rgds-native-platform PRIVATE -Wall -Wextra -Wpedantic)
 add_executable(rgds64-native-menu-test tests/banana-menu.c)
@@ -159,6 +170,53 @@ if(RG64_OOT_SOURCE)
     set_tests_properties(oot-native-direct PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1" TIMEOUT 60)
     set(oot_targets rgds64-oot-adapter rgds64-oot-replay rgds64-oot-bridge rgds64-oot-s2dex-test rgds64-oot-native)
     if(RG64_BUILD_SDL2)
+        add_library(rgds64-oot-local STATIC adapters/oot/local.c)
+        add_library(RGDS64::oot_local ALIAS rgds64-oot-local)
+        target_link_libraries(rgds64-oot-local PUBLIC rgds64-oot-native rgds-owner rgds-native-sdl rgds-native-platform)
+        target_compile_options(rgds64-oot-local PRIVATE -Wall -Wextra -Wpedantic)
+        # Game executables may contain their own gx_* globals/functions.
+        # A separate ELF DSO with a tiny exported ABI isolates those symbols
+        # and keeps large renderer globals outside fixed guest ELF addresses.
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+            set_target_properties(rgds64 rgds64-oot-adapter rgds64-oot-native rgds-owner rgds-native-sdl rgds-native-platform
+                PROPERTIES POSITION_INDEPENDENT_CODE ON)
+            add_library(rgds64-oot-local-shared SHARED adapters/oot/local.c)
+            add_library(RGDS64::oot_local_shared ALIAS rgds64-oot-local-shared)
+            set_target_properties(rgds64-oot-local-shared PROPERTIES
+                OUTPUT_NAME rgds64-oot-local VERSION 1.0.0 SOVERSION 1 SKIP_BUILD_RPATH TRUE)
+            target_include_directories(rgds64-oot-local-shared PUBLIC include)
+            target_link_libraries(rgds64-oot-local-shared PRIVATE rgds64-oot-native rgds-owner rgds-native-sdl rgds-native-platform)
+            target_link_options(rgds64-oot-local-shared PRIVATE
+                "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/adapters/oot/local.map" "-Wl,--no-undefined")
+            set_property(TARGET rgds64-oot-local-shared APPEND PROPERTY LINK_DEPENDS
+                "${CMAKE_CURRENT_SOURCE_DIR}/adapters/oot/local.map")
+            add_library(rgds64-oot-local-compat STATIC adapters/oot/zc_local_client.c)
+            target_include_directories(rgds64-oot-local-compat PUBLIC include)
+            target_link_libraries(rgds64-oot-local-compat PUBLIC rgds64-oot-local-shared)
+            add_executable(rgds64-oot-local-compat-test tests/zc-local-client.c)
+            target_link_libraries(rgds64-oot-local-compat-test PRIVATE rgds64-oot-local-compat)
+            add_test(NAME oot-local-v4-client COMMAND ${CMAKE_COMMAND} -E env
+                "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:rgds64-oot-local-shared>"
+                $<TARGET_FILE:rgds64-oot-local-compat-test>)
+            set_tests_properties(oot-local-v4-client PROPERTIES
+                ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1" TIMEOUT 60)
+            add_executable(rgds64-oot-local-dso-test tests/oot-local.c)
+            target_compile_definitions(rgds64-oot-local-dso-test PRIVATE TEST_DSO_ISOLATION)
+            target_link_options(rgds64-oot-local-dso-test PRIVATE -Wl,--export-dynamic)
+            target_link_libraries(rgds64-oot-local-dso-test PRIVATE rgds64-oot-local-shared Threads::Threads)
+            add_test(NAME oot-local-dso COMMAND ${CMAKE_COMMAND} -E env
+                "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:rgds64-oot-local-shared>"
+                $<TARGET_FILE:rgds64-oot-local-dso-test>)
+            set_tests_properties(oot-local-dso PROPERTIES
+                ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1" TIMEOUT 60)
+            add_test(NAME oot-local-abi COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/audit-native-library.py"
+                $<TARGET_FILE:rgds64-oot-local-shared>)
+        endif()
+        add_executable(rgds64-oot-local-test tests/oot-local.c)
+        target_link_libraries(rgds64-oot-local-test PRIVATE rgds64-oot-local)
+        add_test(NAME oot-local-threaded COMMAND rgds64-oot-local-test)
+        set_tests_properties(oot-local-threaded PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless;LIBGL_ALWAYS_SOFTWARE=1" TIMEOUT 60)
         add_library(rgds64-oot-zc-client STATIC adapters/oot/zc_client.c)
         target_include_directories(rgds64-oot-zc-client PUBLIC include)
         target_compile_options(rgds64-oot-zc-client PRIVATE -Wall -Wextra -Wpedantic)
@@ -210,6 +268,11 @@ if(RG64_OOT_SOURCE)
             set_tests_properties(oot-sdl-window PROPERTIES
                 ENVIRONMENT "SDL_VIDEODRIVER=x11;SDL_VIDEO_X11_FORCE_EGL=1;LIBGL_ALWAYS_SOFTWARE=1"
                 TIMEOUT 120)
+            add_test(NAME oot-local-sdl COMMAND "${XVFB_RUN}" -a
+                $<TARGET_FILE:rgds64-oot-local-test> --window)
+            set_tests_properties(oot-local-sdl PROPERTIES
+                ENVIRONMENT "SDL_VIDEODRIVER=x11;SDL_VIDEO_X11_FORCE_EGL=1;LIBGL_ALWAYS_SOFTWARE=1"
+                TIMEOUT 60)
             add_test(NAME oot-zc-sdl COMMAND "${XVFB_RUN}" -a
                 $<TARGET_FILE:rgds64-oot-zc-test> $<TARGET_FILE:rgds64-oot-zc> --window)
             set_tests_properties(oot-zc-sdl PROPERTIES

@@ -67,3 +67,36 @@ The direct adapter currently targets trusted 16 MiB guest addresses and one
 graphics-owner thread. It is not a general emulator core and does not
 replace game-specific asset handling. The CI is ROM-free; keep generated
 game binaries, ROMs, private data and saves out of published artifacts.
+
+## Local transport batch
+
+The new RGDS64::owner service serializes graphics operations in-process.
+RGDS64::oot_local_shared exports a small versioned ELF ABI in
+librgds64-oot-local.so.1; internal donor symbols are hidden. It owns the
+Linux SDL/GBM video thread or a headless EGL context, and uses the same
+SM64 menu drawing module. Only 20 FPS canonical rendering is offered.
+The local VI mailbox retains the latest notification sequence, retries a
+not-ready target, and does not present a changed generation without a new
+VI notification. Statistics distinguish submitted presents, actual SDL
+swaps, and menu redraws; none are physical panel flips.
+
+The optional librgds64-oot-local-compat.a replaces zc_client.c for a native
+OoT consumer and preserves its existing game-facing API. It uses a
+single allocation fd for the initial guest RAM map only, with no child,
+socket, graphics mirror, shared control pages or static scanning. Link
+against the local DSO with the **dynamic AArch64 game profile**, not the
+current static first-boot executable. Pass NULL instead of a worker
+path, force 20 FPS, disable RGDS_ZC_SHARE_STATICS and FI capture/replay,
+and keep CPU/Gfx ownership barriers. The DSO must stay loaded until all
+game/VI threads are quiescent. Do not dlopen a second libc/SDL stack into
+the existing statically linked executable. Keep the v4 worker build as
+the separate recovery profile. No native game binary is published.
+
+The single build batch tests the actual synthetic display lists with both
+the low-level and compatible v4 interfaces, the shared menu, multiple
+producer threads, the SDL window and intentionally conflicting gx_ symbols.
+The BananaOS package includes the native DSO, compatibility archive and
+headers with checksum and ELF ABI audit. The cross package check validates
+CPU fixtures and loader dependencies, not actual Mali gameplay. The
+game-side dynamic link/stage profile and physical boot are separate
+integration gates; do not report the local backend as playable before them.
