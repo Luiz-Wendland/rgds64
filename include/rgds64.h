@@ -147,6 +147,13 @@ int rg64_submit_resident_decal(rg64 *r,const rg64_state *state,const rg64_materi
                                const rg64_vertex *vertices,size_t count);
 /* Successful snapshot refreshes over the lifetime of the context. */
 uint64_t rg64_decal_depth_blits(const rg64 *r);
+/* Optional RGB555 quantization for non-blended material output. Dither
+ * patterns use top-left target pixels, then store expanded RGB555 and A1.
+ * Does not affect basic draws, clears, uploads, backgrounds, or blended
+ * materials. Changing policy flushes pending draws; default RGBA8. */
+enum { RG64_COLOR_RGBA8=0, RG64_COLOR_RGBA5551=1,
+       RG64_COLOR_DITHER_MAGIC=2, RG64_COLOR_DITHER_BAYER=3 };
+int rg64_set_material_quantization(rg64 *r,unsigned mode);
 int rg64_flush(rg64 *r);
 int rg64_get_stats(const rg64 *r, rg64_stats *out);
 

@@ -71,6 +71,7 @@ struct rg64 {
     rg64_profile profile;
     int profiling, failed;
     int shader_metrics, receiver_dz, decal_direct, texture_batch_safe, canonical_shaders, rdp9;
+    unsigned color_quantization;
     uint64_t vertex_compiles, fragment_compiles, program_links;
     uint64_t compile_failures, link_failures, vertex_ns, fragment_ns, link_ns;
     uint64_t material_evictions, depth_blits, depth_readbacks, depth_samples;
@@ -200,14 +201,14 @@ static GLuint link_program(rg64 *r,GLuint v,GLuint f,char *out,size_t n){
     return program;
 }
 static const char *vertex_source = "#version 300 es\nlayout(location=0) in vec4 p;layout(location=1) in vec2 uv;layout(location=2) in vec4 c;out vec2 t;out vec4 shade;uniform highp int affine_shade;void main(){gl_Position=p;t=uv;shade=affine_shade!=0?c*p.w:c;}\n";
-static MaterialProgram *material_program(rg64 *r,const rg64_material *m,int resident_decal){
+static MaterialProgram *material_program(rg64 *r,const rg64_material *m,int resident_decal,unsigned quantization){
     uint32_t w0=m->combine_w0&0xffffffu,w1=m->combine_w1;
     /* One-cycle shader generation never observes the first packed bank.
      * Keep both banks in two-cycle mode; do not canonicalize uniforms or
      * change draw order. This removes only proven dead selector bits. */
     if(r->canonical_shaders&&m->cycles==1){w0&=0x1ffu;w1&=0x0ffc01ffu;}
     unsigned tile_modes=m->tile[0].mode|((unsigned)m->tile[1].mode<<2);
-    unsigned modes=tile_modes|((unsigned)resident_decal<<4);
+    unsigned modes=tile_modes|((unsigned)resident_decal<<4)|(quantization<<6);
     MaterialProgram *slot=&r->shaders[0];
     for(unsigned i=0;i<PROGRAM_CACHE_SIZE;++i){
         MaterialProgram *p=&r->shaders[i];
@@ -221,7 +222,7 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m,int resi
     rg64_combiner c;
     char fragment[8192],log[1024]="shader compile failed";
     rg64_decode_combiner(&c,w0,w1);
-    if(!rg64_combiner_fragment_mode(&c,m->cycles,tile_modes,resident_decal,r->rdp9,fragment,sizeof fragment))return NULL;
+    if(!rg64_combiner_fragment_mode(&c,m->cycles,tile_modes,resident_decal,r->rdp9,quantization,fragment,sizeof fragment))return NULL;
     GLuint f=shader(r,GL_FRAGMENT_SHADER,fragment,log,sizeof log);
     if(!f){fprintf(stderr,"rgds64: %s\n",log);return NULL;}
     GLuint program=link_program(r,r->material_vertex_shader,f,log,sizeof log);
@@ -1099,7 +1100,7 @@ static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
         find_image(r->depths,r->active_depth):NULL;
     GLuint dz=receiver?receiver->receiver_dz:0;
     int variant=dz?RG64_DEPTH_RECEIVER_WRITE:resident_decal;
-    MaterialProgram *p=m?material_program(r,m,variant):NULL;
+    MaterialProgram *p=m?material_program(r,m,variant,s->blend?0:r->color_quantization):NULL;
     if(m&&!p)return 0;
     uint64_t started=profile_start(r);
     if(m){
@@ -1248,6 +1249,12 @@ static int flush_pending(rg64 *r,int reason){
     return 1;
 }
 int rg64_flush(rg64 *r){return flush_pending(r,FLUSH_BOUNDARY);}
+int rg64_set_material_quantization(rg64 *r,unsigned mode){
+    if(!r||r->failed||mode>RG64_COLOR_DITHER_BAYER)return 0;
+    if(r->color_quantization==mode)return 1;
+    if(!rg64_flush(r))return 0;
+    r->color_quantization=mode;return 1;
+}
 int rg64_get_stats(const rg64 *r,rg64_stats *out){
     if(!r||!out)return 0;
     *out=r->stats;return 1;

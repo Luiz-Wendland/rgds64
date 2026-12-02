@@ -257,8 +257,8 @@ static void sample_source(Source *s,unsigned mask,unsigned modes,unsigned i){
     emit(s,"ivec4 t%u=sample_tile(tex%u,transform%u,cm%u,clipwh%u,%s);\n",
          i,i,i,i,i,mode==2?"true":"false");
 }
-int rg64_combiner_fragment_mode(const rg64_combiner *c,unsigned cycles,unsigned modes,int resident_decal,int rdp9,char *out,size_t n){
-    if(!c||!out||!n||(cycles!=1&&cycles!=2)||resident_decal<0||resident_decal>RG64_DEPTH_RECEIVER_WRITE)return 0;
+int rg64_combiner_fragment_mode(const rg64_combiner *c,unsigned cycles,unsigned modes,int resident_decal,int rdp9,unsigned quantization,char *out,size_t n){
+    if(!c||!out||!n||(cycles!=1&&cycles!=2)||resident_decal<0||resident_decal>RG64_DEPTH_RECEIVER_WRITE||quantization>RG64_COLOR_DITHER_BAYER)return 0;
     Source s={out,n,1};
     unsigned mask=rg64_combiner_textures(c,cycles);
     emit(&s,"#version 300 es\nprecision highp float;precision highp int;\n"
@@ -319,8 +319,19 @@ int rg64_combiner_fragment_mode(const rg64_combiner *c,unsigned cycles,unsigned 
          "int x=int(gl_FragCoord.x)&3;int y=(target_height-1-int(gl_FragCoord.y))&3;\n"
          "if(result.a<b[4*y+x]*16+8)discard;}\n"
          "if(fog_blend!=0){int fa=fog_blend==2?fog_color.a:fog_blend==3?result.a:fog_blend==4?255:sh.a;result.rgb=(fog_color.rgb*fa+result.rgb*(255-fa))/255;}\n"
-         "if(opaque_after_alpha_test!=0)result.a=255;\n"
-         "frag=vec4(result)/255.0;");
+         "if(opaque_after_alpha_test!=0)result.a=255;\n");
+    /* Donor-compatible RGB555 write for non-memory blends only. Keep
+     * expanded bits for display and exact subsequent 16-bit export.
+     * Pattern is emitted only in the opted-in program variant. */
+    if(quantization>=RG64_COLOR_DITHER_MAGIC){
+        emit(&s,quantization==RG64_COLOR_DITHER_MAGIC?
+            "const int cd[16]=int[16](7,1,6,0,3,5,2,4,4,2,5,3,0,6,1,7);\n":
+            "const int cd[16]=int[16](7,3,6,2,1,5,0,4,4,0,5,1,2,6,3,7);\n");
+        emit(&s,"int cx=int(gl_FragCoord.x)&3;int cy=(target_height-1-int(gl_FragCoord.y))&3;\n"
+            "result.rgb=min(result.rgb+ivec3(cd[4*cy+cx]),ivec3(255));\n");
+    }
+    if(quantization)emit(&s,"ivec3 q=result.rgb>>3;result.rgb=(q<<3)|(q>>2);result.a=result.a>=128?255:0;\n");
+    emit(&s,"frag=vec4(result)/255.0;");
     if(resident_decal==RG64_DEPTH_RECEIVER_WRITE)
         emit(&s,"\nreceiver_dz=vec4(float(dz_code)/16.0,0.0,0.0,1.0);\n");
     emit(&s,"}\n");
@@ -328,5 +339,5 @@ int rg64_combiner_fragment_mode(const rg64_combiner *c,unsigned cycles,unsigned 
 }
 
 int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes,int resident_decal,char *out,size_t n){
-    return rg64_combiner_fragment_mode(c,cycles,modes,resident_decal,0,out,n);
+    return rg64_combiner_fragment_mode(c,cycles,modes,resident_decal,0,0,out,n);
 }
