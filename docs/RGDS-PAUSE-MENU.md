@@ -311,3 +311,15 @@ Off/Low/Medium/High setting. It is off by default and suppressed during
 pause and fast-forward. Actual RG DS vibration capability remains to be
 tested; an unsupported SDL controller stays silent.
 The compact fallback retains its read-only controls screen.
+
+### BananaOS sleep / termination contract
+
+BananaOS bananad stops the game's process group before sleep (SIGSTOP) and
+continues it after waking (SIGCONT). The native frontend registers signal
+flags only and services them between complete simulation ticks; no I/O or
+SDL calls in a signal handler. Resume clears stale PCM, resets timing,
+clears keyboard and overlay repeat state, and requires neutral physical
+input. The kernel owns sleep and panel power. SIGTERM exits cleanly at the
+owner boundary; ordinary EEPROM writes use an atomic replace. A real
+suspend-to-RAM/lid, audio route, GPU context and power-off recovery test
+remains required. This is not an automatic save state implementation.

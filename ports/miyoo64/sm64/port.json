@@ -26,7 +26,9 @@
     "0017-lightweight-crt-scanlines.patch",
     "0018-fast-forward-companion-status.patch",
     "0019-remappable-native-controls.patch",
-    "0020-native-rumble-pak.patch"
+    "0020-native-rumble-pak.patch",
+    "0021-bananaos-suspend-resume.patch",
+    "0022-atomic-native-eeprom.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -75,7 +77,9 @@
         "src/pc/rgds_launch_guard.c",
         "src/pc/gfx/rgds_postfx.c",
         "src/pc/controller/rgds_sm64_controls.c",
-        "src/game/rumble_init.c"
+        "src/game/rumble_init.c",
+        "src/pc/gfx/rgds_sm64_lifecycle.c",
+        "src/pc/ultra_reimplementation.c"
       ]
     },
     "audit_aarch64_runtime": true
@@ -105,7 +109,9 @@
     "all twelve remappable physical controls retain original defaults; START/F+START stay reserved",
     "held physical controls cannot leak remapped actions after closing the menu",
     "deadzone and remaps persist independently of saves",
-    "original game rumble events drive SDL haptics only on a supported controller; mute rumble on menu, fast-forward and exit"
+    "original game rumble events drive SDL haptics only on a supported controller; mute rumble on menu, fast-forward and exit",
+    "SIGCONT reanchors audio/pacing and blocks wake input; SIGTERM exits at a game tick boundary",
+    "native EEPROM writes survive partial writes without replacing the previous valid save"
   ],
   "distribution": "source-and-patches-only",
   "stage": {
@@ -225,6 +231,14 @@
     {
       "common": "rgds_sm64_controls.c",
       "target": "port/src/pc/controller/rgds_sm64_controls.c"
+    },
+    {
+      "common": "rgds_sm64_lifecycle.h",
+      "target": "port/src/pc/gfx/rgds_sm64_lifecycle.h"
+    },
+    {
+      "common": "rgds_sm64_lifecycle.c",
+      "target": "port/src/pc/gfx/rgds_sm64_lifecycle.c"
     }
   ],
   "stage_support": [

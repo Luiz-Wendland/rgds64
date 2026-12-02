@@ -41,7 +41,8 @@
       "src/pc/gfx/rgds_gles_panels.c",
       "src/pc/rgds_launch_guard.c",
       "src/pc/gfx/rgds_postfx.c",
-      "src/pc/controller/rgds_sm64_controls.c"
+      "src/pc/controller/rgds_sm64_controls.c",
+      "src/pc/gfx/rgds_sm64_lifecycle.c"
     ]
   }
 }

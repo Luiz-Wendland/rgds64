@@ -1,0 +1,83 @@
+--- a/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
++++ b/super-mario-64/port/src/pc/gfx/gfx_sdl2.c
+@@ -44,4 +44,5 @@
+ #include "rgds_gles_panels.h"
+ #include "rgds_sdl_menu_input.h"
+ #include "rgds_present_clock.h"
++#include "rgds_sm64_lifecycle.h"
+ #include "../audio/audio_sdl.h"
+@@ -73,5 +74,8 @@
+ SDL_GameController *rgds_sm64_game_pad(void) { return menu_input.pad; }
+ const RgdsSm64Controls *rgds_sm64_controls_get(void) { return &banana_controls; }
+-uint16_t rgds_sm64_game_blocked(void) { return rgds_menu_blocked(&banana_menu,1); }
++static bool resume_pad_latch;
++uint16_t rgds_sm64_game_blocked(void) {
++    return resume_pad_latch ? UINT16_MAX : rgds_menu_blocked(&banana_menu,1);
++}
+ 
+ static bool motor_active, motor_error_reported;
+@@ -563,7 +567,19 @@
+     if (disconnected) {
+         motor_active=false;
+         motor_error_reported=false;
+         banana_menu_input(1, 0);
+     }
++    if(resume_pad_latch){
++        /* Do not reopen the menu, jump or steer from the wake/lid buttons.
++         * Seed the physical menu latch; resume only after a neutral sample. */
++        banana_menu.held[1]=held;
++        banana_menu.release[1]=held;
++        int x=menu_input.pad?SDL_GameControllerGetAxis(menu_input.pad,SDL_CONTROLLER_AXIS_LEFTX):0;
++        int y=menu_input.pad?SDL_GameControllerGetAxis(menu_input.pad,SDL_CONTROLLER_AXIS_LEFTY):0;
++        unsigned dz=rgds_sm64_deadzone(&banana_controls);
++        if(!held&&(uint32_t)(x*x)+(uint32_t)(y*y)<=dz*dz)
++            resume_pad_latch=false;
++        return;
++    }
+     banana_menu_input(1, held);
+ }
+@@ -581,3 +597,26 @@
+ static void gfx_sdl_poll_events(void);
+ 
++#ifdef RGDS_BANANAOS
++static void banana_resume_boundary(void)
++{
++    rgds_sm64_rumble_output(0);
++    rgds_sm64_audio_pause(true);
++    rgds_sdl_menu_reset_keys(&menu_input);
++    SDL_FlushEvents(SDL_KEYDOWN,SDL_KEYUP);
++    if(on_all_keys_up_callback)on_all_keys_up_callback();
++    banana_menu.held[0]=banana_menu.release[0]=0;
++    resume_pad_latch=true;
++    memset(overlay_repeat_at,0,sizeof overlay_repeat_at);
++    banana_timing_reset();
++    banana_status_dirty=true;
++    overlay_cached=false;
++    if(banana_menu.page!=RGDS_CLOSED){
++        overlay.dirty=true;
++        overlay.armed=false;
++    }
++    rgds_sm64_audio_pause(banana_menu.page!=RGDS_CLOSED||banana_fast_forward);
++    fputs("[rgds-lifecycle] resumed: input, PCM and presentation reanchored\n",stderr);
++}
++#endif
++
+ static void gfx_sdl_main_loop(void (*run_one_game_iter)(void)) {
+@@ -586,3 +625,7 @@
+ static void gfx_sdl_main_loop(void (*run_one_game_iter)(void)) {
++#ifdef RGDS_BANANAOS
++    if(!rgds_sm64_lifecycle_install())banana_fail("install lifecycle signals");
++    (void)rgds_sm64_lifecycle_resumed();
++#endif
+     while (1) {
+ #ifdef RGDS_BANANAOS
+@@ -589,3 +632,9 @@
+     while (1) {
+ #ifdef RGDS_BANANAOS
++        if(rgds_sm64_lifecycle_terminating()){
++            rgds_sm64_rumble_output(0);
++            rgds_sm64_audio_pause(true);
++            exit(0);
++        }
++        if(rgds_sm64_lifecycle_resumed())banana_resume_boundary();
+         enum rgds_menu_page page = banana_menu.page;

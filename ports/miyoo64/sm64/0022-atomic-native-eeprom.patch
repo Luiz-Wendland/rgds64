@@ -1,0 +1,47 @@
+--- a/super-mario-64/port/src/pc/ultra_reimplementation.c
++++ b/super-mario-64/port/src/pc/ultra_reimplementation.c
+@@ -1,3 +1,8 @@
+ #include <stdio.h>
+ #include <string.h>
++#ifdef RGDS_BANANAOS
++#include <stdlib.h>
++#include <unistd.h>
++#include <fcntl.h>
++#endif
+ #include "lib/src/libultra_internal.h"
+@@ -125,3 +130,4 @@
+ s32 osEepromLongRead(UNUSED OSMesgQueue *mq, u8 address, u8 *buffer, int nbytes) {
+     u8 content[512];
++    if(nbytes<0||nbytes>512-(unsigned)address*8u||address>64||(!buffer&&nbytes))return -1;
+     s32 ret = -1;
+@@ -163,3 +169,4 @@
+ s32 osEepromLongWrite(UNUSED OSMesgQueue *mq, u8 address, u8 *buffer, int nbytes) {
+     u8 content[512] = {0};
++    if(nbytes<0||nbytes>512-(unsigned)address*8u||address>64||(!buffer&&nbytes))return -1;
+     if (address != 0 || nbytes != 512) {
+@@ -179,2 +186,19 @@
+ #else
++#ifdef RGDS_BANANAOS
++    /* Keep the last complete EEPROM file on interrupted/failed writes. */
++    char tmp[]="sm64_save_file.bin.XXXXXX";
++    int fd=mkstemp(tmp);
++    if(fd<0)return -1;
++    FILE *fp=fdopen(fd,"wb");
++    if(!fp){close(fd);unlink(tmp);return -1;}
++    int ok=fwrite(content,1,512,fp)==512&&fflush(fp)==0&&fsync(fd)==0;
++    if(fclose(fp)!=0)ok=0;
++    if(ok)ok=rename(tmp,"sm64_save_file.bin")==0;
++    if(!ok)unlink(tmp);
++    if(ok){
++        int dir=open(".",O_RDONLY|O_DIRECTORY|O_CLOEXEC);
++        if(dir>=0){if(fsync(dir)<0)perror("SM64 EEPROM directory fsync");close(dir);}
++    }
++    s32 ret=ok?0:-1;
++#else
+     FILE* fp = fopen("sm64_save_file.bin", "wb");
+@@ -185,4 +209,5 @@
+     s32 ret = fwrite(content, 1, 512, fp) == 512 ? 0 : -1;
+     fclose(fp);
++#endif
+ #endif
+     return ret;

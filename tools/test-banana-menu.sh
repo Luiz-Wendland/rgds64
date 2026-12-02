@@ -13,6 +13,8 @@ compiler=${CC:-cc}
 "$run/clock"
 sh "$repo/tests/banana-panels.sh"
 "$run/state"
+"$compiler" -std=c11 -Wall -Wextra -Werror -I"$common" "$repo/tests/banana-sm64-lifecycle.c" "$common/rgds_sm64_lifecycle.c" -o "$run/lifecycle"
+"$run/lifecycle"
 [ "$#" -gt 0 ] || exit 0
 p=$(CDPATH= cd -- "$1/super-mario-64/port" && pwd)
 c="$p/src/pc"
@@ -26,7 +28,7 @@ fi
 (
     # Prepared trees from before platform extraction keep these units in
     # gfx_sdl2.c. New trees compile the same adapter with separate modules.
-    for module in rgds_sdl_menu_input rgds_gles_panels rgds_postfx; do
+    for module in rgds_sdl_menu_input rgds_gles_panels rgds_postfx rgds_sm64_lifecycle; do
         if [ -f "$c/gfx/$module.c" ]; then
             set -- "$c/gfx/$module.c" "$@"
         fi
