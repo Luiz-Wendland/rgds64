@@ -1,18 +1,21 @@
 --- a/super-mario-64/port/include/config.h
 +++ b/super-mario-64/port/include/config.h
-@@ -1,4 +1,8 @@
+@@ -32,7 +32,11 @@
+ #define BUGFIX_BOWSER_FADING_OUT (0 || VERSION_US || VERSION_EU || VERSION_SH)
+ 
  // Support Rumble Pak
--#define ENABLE_RUMBLE (0 || VERSION_SH)
 +#ifdef RGDS_BANANAOS
 +#define ENABLE_RUMBLE 1
 +#else
-+#define ENABLE_RUMBLE (0 || VERSION_SH)
+ #define ENABLE_RUMBLE (0 || VERSION_SH)
 +#endif
  
  // Screen Size Defines
+ #define SCREEN_WIDTH 320
 --- a/super-mario-64/port/src/game/rumble_init.h
 +++ b/super-mario-64/port/src/game/rumble_init.h
-@@ -17,4 +17,8 @@
+@@ -21,6 +21,10 @@
+ void cancel_rumble(void);
  void create_thread_6(void);
  void rumble_thread_update_vi(void);
 +#ifdef RGDS_BANANAOS
@@ -21,9 +24,10 @@
 +#endif
  
  #endif // ENABLE_RUMBLE
+ 
 --- a/super-mario-64/port/src/game/rumble_init.c
 +++ b/super-mario-64/port/src/game/rumble_init.c
-@@ -26,4 +26,10 @@
+@@ -27,6 +27,12 @@
  s32 sRumblePakErrorCount = 0;
  s32 gRumblePakTimer = 0;
  
@@ -34,29 +38,40 @@
 +#endif
 +
  // These void* are OSPfs* but we don't have that header
-@@ -49,2 +55,5 @@
+ extern s32 osMotorStop(void *);
+ extern s32 osMotorStart(void *);
+@@ -47,6 +53,9 @@
+ }
+ 
  static void start_rumble(void) {
 +#ifdef RGDS_BANANAOS
 +    rgds_motor_requested = 1;
 +#else
      if (!sRumblePakActive) {
-@@ -62,4 +71,5 @@
+         return;
+     }
+@@ -60,9 +69,11 @@
+     }
+ 
      release_rumble_pak_control();
 +#endif
  }
  
  static void stop_rumble(void) {
-@@ -65,2 +75,3 @@
- static void stop_rumble(void) {
 +#ifndef RGDS_BANANAOS
      if (!sRumblePakActive) {
-@@ -78,4 +89,5 @@
+         return;
+     }
+@@ -76,6 +87,7 @@
+     }
+ 
      release_rumble_pak_control();
 +#endif
  }
  
  static void update_rumble_pak(void) {
-@@ -108,5 +120,10 @@
+@@ -111,7 +123,12 @@
+ 
          if (gCurrRumbleSettings.unk0A >= 5) {
              start_rumble();
 -        } else if ((gCurrRumbleSettings.unk0A >= 2) && (gNumVblanks % gCurrRumbleSettings.unk0C == 0)) {
@@ -68,28 +83,27 @@
 +#endif
              start_rumble();
          } else {
-@@ -247,8 +264,15 @@
+             stop_rumble();
+@@ -270,11 +287,18 @@
+ #endif
+ 
  void cancel_rumble(void) {
--    sRumblePakActive = osMotorInit(&gSIEventMesgQueue, &gRumblePakPfs, gPlayer1Controller->port) < 1;
--
--    if (sRumblePakActive) {
--        osMotorStop(&gRumblePakPfs);
--    }
 +#ifdef RGDS_BANANAOS
 +    rgds_motor_requested = 0;
 +    rgds_sm64_rumble_output(0);
 +    sRumblePakActive = TRUE;
 +    gCurrRumbleSettings.unk08 = 0;
 +#else
-+    sRumblePakActive = osMotorInit(&gSIEventMesgQueue, &gRumblePakPfs, gPlayer1Controller->port) < 1;
-+
-+    if (sRumblePakActive) {
-+        osMotorStop(&gRumblePakPfs);
-+    }
+     sRumblePakActive = osMotorInit(&gSIEventMesgQueue, &gRumblePakPfs, gPlayer1Controller->port) < 1;
+ 
+     if (sRumblePakActive) {
+         osMotorStop(&gRumblePakPfs);
+     }
 +#endif
  
      gRumbleDataQueue[0].unk00 = 0;
-@@ -280,4 +304,20 @@
+     gRumbleDataQueue[1].unk00 = 0;
+@@ -303,4 +327,20 @@
      osSendMesg(&gRumbleThreadVIMesgQueue, (OSMesg) 0x56525443, OS_MESG_NOBLOCK);
  }
  
@@ -107,9 +121,9 @@
 +    }
 +    rgds_sm64_rumble_output(rgds_motor_requested);
 +}
-+#endif
-+
  #endif
++
++#endif
 --- a/super-mario-64/port/src/pc/pc_main.c
 +++ b/super-mario-64/port/src/pc/pc_main.c
 @@ -83,4 +83,5 @@
