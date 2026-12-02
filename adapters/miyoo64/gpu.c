@@ -5,13 +5,13 @@ static uint8_t expand5(unsigned value)
     return (uint8_t)((value << 3) | (value >> 2));
 }
 
-int rg64_hh_mk64_upload(rg64 *r, uint32_t *texture, unsigned format,
+int rg64_hh_upload(rg64 *r, uint32_t *texture, unsigned format,
     const void *source, size_t len, int width, int height,
     uint8_t *scratch, size_t scratch_len)
 {
     if (!r || !texture || !source || width <= 0 || height <= 0)
         return 0;
-    if (format != RG64_MK64_PSM_5551 && format != RG64_MK64_PSM_8888)
+    if (format != RG64_HH_PSM_5551 && format != RG64_HH_PSM_8888)
         return 0;
     if ((size_t)width > SIZE_MAX / (size_t)height)
         return 0;
@@ -20,7 +20,7 @@ int rg64_hh_mk64_upload(rg64 *r, uint32_t *texture, unsigned format,
         return 0;
     const size_t rgba_len = count * 4;
     const uint8_t *rgba = source;
-    if (format == RG64_MK64_PSM_5551) {
+    if (format == RG64_HH_PSM_5551) {
         if (len != count * 2 || !scratch || scratch_len < rgba_len)
             return 0;
         const uint8_t *packed = source;
@@ -42,6 +42,14 @@ int rg64_hh_mk64_upload(rg64 *r, uint32_t *texture, unsigned format,
         return 0;
     *texture = created;
     return 1;
+}
+
+int rg64_hh_mk64_upload(rg64 *r, uint32_t *texture, unsigned format,
+    const void *source, size_t len, int width, int height,
+    uint8_t *scratch, size_t scratch_len)
+{
+    return rg64_hh_upload(r, texture, format, source, len, width, height,
+                          scratch, scratch_len);
 }
 
 int rg64_hh_submit_packed(rg64 *r, const rg64_state *state,
