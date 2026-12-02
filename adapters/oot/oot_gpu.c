@@ -1506,7 +1506,7 @@ int oot_gpu_complete_task(uint32_t *color_id,uint32_t *address){
        image for a task that ends with a depth operation. */
     Img *c=&a.color[a.nc-1];
     for(unsigned i=0;i<a.nc;++i)if(a.color[i].addr==(uintptr_t)gx.cimgRaw)c=&a.color[i];
-    if(!bind(c->id,0))return fail("output target");
+    if(!fi_materialize(c,0)||!bind(c->id,0))return fail("output target");
     *color_id=c->id;*address=(uint32_t)c->addr;
     return 1;
 }

@@ -235,6 +235,9 @@ static int prepare_menu(rg64_oot_local *s,uint32_t ui,const void **pixels){
         if(!s->hud_pixels)return 0;
         if(dirty){
             (void)rgds_telemetry_get(s->telemetry,&s->sensors);
+            uint64_t now=now_ns();
+            if(s->sensors.ns&&now>s->sensors.ns&&now-s->sensors.ns>3000000000ull)
+                rgds_telemetry_empty(&s->sensors);
             rgds_hud_draw(hud_rect,s->hud_pixels,&s->sensors,s->sample_valid?s->sample.swaps_per_second:-1,view_fps(ui));
             s->hud_dirty=0;s->hud_uploads++;*pixels=s->hud_pixels;
         }

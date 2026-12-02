@@ -32,6 +32,7 @@ unsigned rgds_cpu_read(FILE *f,RgdsCpuTicks out[RGDS_CPU_MAX]){
     unsigned cores=0,id;char line[512];
     while(fgets(line,sizeof line,f)){
         if(strncmp(line,"cpu",3))break;
+        if(line[3]<'0'||line[3]>'9')continue; /* aggregate row is not a core */
         unsigned long long u,n,s,idle,io,irq,soft,steal;
         if(sscanf(line,"cpu%u %llu %llu %llu %llu %llu %llu %llu %llu",
                   &id,&u,&n,&s,&idle,&io,&irq,&soft,&steal)!=9||id>=RGDS_CPU_MAX)continue;

@@ -11,10 +11,10 @@ static void rect(void *p,int x,int y,int w,int h,unsigned rgb){
     if(x<0||y<0||w<=0||h<=0||x+w>RGDS_HUD_W||y+h>RGDS_HUD_H)bad++;
 }
 int main(void){
-    char first[]="cpu  10 0 10 80 0 0 0 0\ncpu0 10 0 10 80 0 0 0 0 12 0\ncpu2 1 0 9 90 0 0 0 0\nintr 0\n";
+    char first[]="cpu  10 0 10 80 0 0 0 0 0 0\ncpu0 10 0 10 80 0 0 0 0 12 0\ncpu2 1 0 9 90 0 0 0 0\nintr 0\n";
     char second[]="cpu  40 0 20 140 0 0 0 0\ncpu0 40 0 20 140 0 0 0 0 99 0\ncpu2 1 0 9 190 0 0 0 0\n";
     RgdsCpuTicks a[RGDS_CPU_MAX],b[RGDS_CPU_MAX];
-    FILE *f=fmemopen(first,strlen(first),"r");CHECK(f);CHECK(rgds_cpu_read(f,a)==3);fclose(f);
+    FILE *f=fmemopen(first,strlen(first),"r");CHECK(f);CHECK(rgds_cpu_read(f,a)==3&&!a[10].valid);fclose(f);
     f=fmemopen(second,strlen(second),"r");CHECK(f);CHECK(rgds_cpu_read(f,b)==3);fclose(f);
     CHECK(rgds_cpu_delta(a[0],b[0])==40.0);
     CHECK(rgds_cpu_delta(a[1],b[1])<0);CHECK(rgds_cpu_delta(a[2],b[2])==0.0);CHECK(rgds_cpu_delta(b[0],a[0])<0);
