@@ -1,0 +1,67 @@
+#include "rgds64_miyoo64.h"
+
+static uint8_t expand5(unsigned value)
+{
+    return (uint8_t)((value << 3) | (value >> 2));
+}
+
+int rg64_hh_mk64_upload(rg64 *r, uint32_t *texture, unsigned format,
+    const void *source, size_t len, int width, int height,
+    uint8_t *scratch, size_t scratch_len)
+{
+    if (!r || !texture || !source || width <= 0 || height <= 0)
+        return 0;
+    if (format != RG64_MK64_PSM_5551 && format != RG64_MK64_PSM_8888)
+        return 0;
+    if ((size_t)width > SIZE_MAX / (size_t)height)
+        return 0;
+    const size_t count = (size_t)width * (size_t)height;
+    if (count > SIZE_MAX / 4)
+        return 0;
+    const size_t rgba_len = count * 4;
+    const uint8_t *rgba = source;
+    if (format == RG64_MK64_PSM_5551) {
+        if (len != count * 2 || !scratch || scratch_len < rgba_len)
+            return 0;
+        const uint8_t *packed = source;
+        for (size_t i = 0; i < count; ++i) {
+            const unsigned texel = packed[2 * i] | ((unsigned)packed[2 * i + 1] << 8);
+            scratch[4 * i] = expand5(texel & 31u);
+            scratch[4 * i + 1] = expand5((texel >> 5) & 31u);
+            scratch[4 * i + 2] = expand5((texel >> 10) & 31u);
+            scratch[4 * i + 3] = (texel & 0x8000u) ? 255 : 0;
+        }
+        rgba = scratch;
+    } else if (len != rgba_len) {
+        return 0;
+    }
+    if (*texture)
+        return rg64_texture_upload(r, *texture, width, height, rgba);
+    const uint32_t created = rg64_texture_create(r, width, height, rgba);
+    if (!created)
+        return 0;
+    *texture = created;
+    return 1;
+}
+
+int rg64_hh_submit_packed(rg64 *r, const rg64_state *state,
+    const rg64_material *material, const void *source, size_t len,
+    size_t triangles, int width, int height, rg64_vertex *scratch,
+    size_t scratch_capacity)
+{
+    if (!r || !state)
+        return 0;
+    if (material && (material->tile[0].mode != RG64_UV_NORMALIZED ||
+                     material->tile[1].mode != RG64_UV_NORMALIZED))
+        return 0;
+    const int textured = state->texture != 0 || (material && material->texture1 != 0);
+    if (rg64_hh_convert(source, len, triangles, width, height, textured,
+                        scratch, scratch_capacity) != RG64_HH_OK)
+        return 0;
+    if (!triangles)
+        return 1;
+    rg64_state batch = *state;
+    batch.affine_shade = 1;
+    return material ? rg64_submit_material(r, &batch, material, scratch, triangles * 3)
+                    : rg64_submit(r, &batch, scratch, triangles * 3);
+}
