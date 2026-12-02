@@ -8,6 +8,7 @@
 #include "rg64_oot_zc_wire.h"
 #include "rgds_owner.h"
 #include "rgds_menu_draw.h"
+#include "rgds_hud.h"
 #include "rgds_menu.h"
 #include "rg64_timing.h"
 #ifdef RG64_HAVE_DOBRA
@@ -44,7 +45,11 @@ struct rg64_oot_local {
     atomic_uint_least64_t touch_action; /* one complete tap, tagged with displayed UI */
     uint32_t vi_seen,pending_addr,last_addr,drawn_ui;
     int pending,last_valid,ui_valid;
-    unsigned char *menu_pixels;
+    unsigned char *menu_pixels,*hud_pixels;
+    RgdsTelemetry *telemetry;
+    RgdsTelemetrySample sensors;
+    uint64_t hud_uploads;
+    int telemetry_on,telemetry_tried;
     uint64_t swaps,depth_queries,color_syncs,menu_redraws,menu_swaps;
     RgdsPresentClock clock;
     RgdsSwapWindow swap_window;
@@ -101,6 +106,7 @@ static int error(rg64_oot_local *s,const char *msg){
 static int init(void *p){
     rg64_oot_local *s=p;rg64_oot_local_config *c=&s->config;
     s->width=(int)c->width;s->height=(int)c->height;
+    rgds_telemetry_empty(&s->sensors);
     const char *pace=getenv("RGDS_NATIVE_PACE");
     s->pace=c->window&&!c->swap_interval&&pace&&!strcmp(pace,"1");
     const char *trace=getenv("RGDS_NATIVE_VISUAL_TRACE");
@@ -178,11 +184,38 @@ static void menu_rect(void *p,int x,int y,int w,int h,unsigned rgb){
         out[2]=(unsigned char)rgb;out[3]=255;
     }
 }
+static void hud_rect(void *p,int x,int y,int w,int h,unsigned rgb){
+    unsigned char *pixels=p;
+    for(int j=y;j<y+h;j++)for(int i=x;i<x+w;i++){
+        unsigned char *out=pixels+4*((RGDS_HUD_H-1-j)*RGDS_HUD_W+i);
+        out[0]=(unsigned char)(rgb>>16);out[1]=(unsigned char)(rgb>>8);out[2]=(unsigned char)rgb;out[3]=255;
+    }
+}
+static void hud_enable(rg64_oot_local *s,int enabled){
+    if(enabled==s->telemetry_on)return;
+    s->telemetry_on=enabled;rgds_telemetry_empty(&s->sensors);s->hud_dirty=1;
+    if(enabled&&!s->telemetry&&!s->telemetry_tried){
+        s->telemetry_tried=1;
+        const char *p=getenv("RGDS_NATIVE_PANFROST_PROFILE"),*l=getenv("RGDS_NATIVE_HUD_LOG");
+        s->telemetry=rgds_telemetry_start(p&&!strcmp(p,"1"),l&&!strcmp(l,"1"));
+        if(!s->telemetry)fprintf(stderr,"[native-hud] sampler unavailable; sensors N/A\n");
+    }else rgds_telemetry_enable(s->telemetry,enabled);
+}
 static int prepare_menu(rg64_oot_local *s,uint32_t ui,const void **pixels){
     int open=menu_open(ui),hud=hud_on(ui);
     *pixels=NULL;
     if(!open&&!hud)return 1;
     int dirty=!s->ui_valid||ui!=s->drawn_ui||(!open&&s->hud_dirty);
+    if(!open){
+        if(!s->hud_pixels){s->hud_pixels=malloc(RGDS_HUD_W*RGDS_HUD_H*4u);dirty=1;}
+        if(!s->hud_pixels)return 0;
+        if(dirty){
+            (void)rgds_telemetry_get(s->telemetry,&s->sensors);
+            rgds_hud_draw(hud_rect,s->hud_pixels,&s->sensors,s->sample_valid?s->sample.swaps_per_second:-1,view_fps(ui));
+            s->hud_dirty=0;s->hud_uploads++;*pixels=s->hud_pixels;
+        }
+        return 1;
+    }
     if(!s->menu_pixels){s->menu_pixels=malloc(MENU_W*MENU_H*4u);dirty=1;}
     if(!s->menu_pixels)return 0;
     if(dirty){
@@ -203,18 +236,7 @@ static int prepare_menu(rg64_oot_local *s,uint32_t ui,const void **pixels){
         }else if(VIEW_PAGE(ui)==RGDS_CONTROLS){
             const char *rows[]={"F + START: MENU","D-PAD: SELECT","A: CONFIRM","B: BACK","20 HZ ORIGINAL GAME LOGIC"};
             rgds_menu_draw(menu_rect,s->menu_pixels,MENU_W,MENU_H,"CONTROLS",rows,5,-1,"B BACK");
-        }else{
-            char rate[64],worst[64];
-            if(s->sample_valid){
-                snprintf(rate,sizeof rate,"HOST SWAPS/S: %.1f",s->sample.swaps_per_second);
-                snprintf(worst,sizeof worst,"MAX INTERVAL: %.1f MS",s->sample.max_interval_ms);
-            }else{
-                snprintf(rate,sizeof rate,"HOST SWAPS/S: --");
-                snprintf(worst,sizeof worst,"MAX INTERVAL: --");
-            }
-            const char *rows[]={rate,worst,"ARM64 / LOCAL GLES"};
-            rgds_menu_draw(menu_rect,s->menu_pixels,MENU_W,MENU_H,"LIVE METRICS",rows,3,-1,"HOST SWAPS, NOT PANEL FPS");
-            s->hud_dirty=0;
+
         }
     }
     *pixels=dirty?s->menu_pixels:NULL;
@@ -229,14 +251,15 @@ static int draw_menu(rg64_oot_local *s,uint32_t ui,int rw,int rh){
     if(s->config.menu_bottom&&s->height>rh)region=(RgdsRect){0,rh,s->width,s->height-rh};
     else if(open)region=(RgdsRect){rw/10,rh/10,rw*4/5,rh*4/5};
     else region=(RgdsRect){0,0,rw/2,rh/2};
-    if(!rgds_layout_fit(region,MENU_W,MENU_H,&fit))return 0;
-    return rg64_oot_native_overlay(s->native,pixels,MENU_W,MENU_H,fit.x,fit.y,fit.w,fit.h);
+    int sw=open?MENU_W:RGDS_HUD_W,sh=open?MENU_H:RGDS_HUD_H;
+    if(!rgds_layout_fit(region,sw,sh,&fit))return 0;
+    return rg64_oot_native_overlay(s->native,pixels,sw,sh,fit.x,fit.y,fit.w,fit.h);
 }
 /* One synchronous compose/submit transaction on the owner. Dobra is
  * responsible for layout and ordering, not VI selection or the FI clock. */
 typedef struct {
     rg64_oot_local *s;
-    int rw,rh,menu;
+    int rw,rh,menu,overlay_w,overlay_h;
     const void *pixels;
     uint64_t compose_start,swap_start,done;
 } Compose;
@@ -258,13 +281,15 @@ static int dobra_draw(void *user,const DobraLayer *layer,DobraRect d,int clear){
     if(clear&&layer->image==1)
         return rg64_oot_native_draw_prepared(c->s->native,d.x,d.y,d.w,d.h);
     if(!clear&&layer->image==2)
-        return rg64_oot_native_overlay(c->s->native,c->pixels,MENU_W,MENU_H,d.x,d.y,d.w,d.h);
+        return rg64_oot_native_overlay(c->s->native,c->pixels,c->overlay_w,c->overlay_h,d.x,d.y,d.w,d.h);
     return 0;
 }
 static int dobra_compose(Compose *c,uint32_t ui){
     static const DobraBackend backend={dobra_draw,submit_composed};
-    const DobraLayer upper={1,4,3,0},lower={2,MENU_W,MENU_H,0};
-    int show=menu_open(ui)||hud_on(ui);
+    int open=menu_open(ui);
+    c->overlay_w=open?MENU_W:RGDS_HUD_W;c->overlay_h=open?MENU_H:RGDS_HUD_H;
+    const DobraLayer upper={1,4,3,0},lower={2,c->overlay_w,c->overlay_h,0};
+    int show=open||hud_on(ui);
     if(show&&!prepare_menu(c->s,ui,&c->pixels))return 0;
     DobraResult result=dobra_present(&c->s->dobra,c->s->width,c->s->height,c->rw,c->rh,
         &upper,show?&lower:NULL,&backend,c);
@@ -341,6 +366,7 @@ static int tick(void *p){
     int ui_changed=ui!=s->drawn_ui;
     int open=menu_open(ui);
     if(ui_changed){
+        hud_enable(s,!open&&hud_on(ui)&&s->display.window!=NULL);
 #ifdef RG64_HAVE_DOBRA
         s->pressed_action=0;
 #endif
@@ -498,9 +524,12 @@ static void close_owner(void *p){
         (unsigned long long)s->dobra.metrics.results[DOBRA_OUTPUT_BLOCKED],(unsigned long long)s->dobra.metrics.last_draw_ns,
         (unsigned long long)s->dobra.metrics.last_swap_ns);
 #endif
+    rgds_telemetry_stop(s->telemetry);s->telemetry=NULL;
+    if(s->hud_uploads)fprintf(stderr,"[native-hud] uploads=%llu bytes_per_upload=%u\n",(unsigned long long)s->hud_uploads,RGDS_HUD_W*RGDS_HUD_H*4u);
     if(s->native)rg64_oot_native_close(s->native);
     rgds_display_close(&s->display);
     free(s->menu_pixels);s->menu_pixels=NULL;
+    free(s->hud_pixels);s->hud_pixels=NULL;
     s->native=NULL;
 }
 rg64_oot_local *rg64_oot_local_start(const rg64_oot_local_config *c,char *e,size_t n){

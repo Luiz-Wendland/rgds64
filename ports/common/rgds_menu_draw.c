@@ -204,3 +204,9 @@ int rgds_menu_hit(int width,int height,int count,int selected,int px,int py){
     if(offset>=visible*pitch)return -2;
     return offset%pitch>=pitch-s?-1:first+offset/pitch;
 }
+
+void rgds_text_draw(RgdsMenuRect rect,void *ctx,int width,int height,int x,int y,int max_width,int scale,const char *text,unsigned rgb){
+    if(!rect||!text||width<1||height<1||x<0||y<0||x>=width||y>=height||scale<1||scale>8||max_width<1)return;
+    const struct Panel p={rect,ctx,width,height};
+    label(&p,x,y,min_i(max_width,width-x),scale,text,rgb);
+}

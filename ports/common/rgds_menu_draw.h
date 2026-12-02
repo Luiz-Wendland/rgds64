@@ -18,6 +18,9 @@ void rgds_menu_draw(RgdsMenuRect rect, void *ctx, int width, int height,
 /* Row index, -1 outside/gap, -2 footer (nonempty footer layout). */
 int rgds_menu_hit(int width,int height,int count,int selected,int x,int y);
 
+/* Draw clipped bitmap text without menu chrome. */
+void rgds_text_draw(RgdsMenuRect rect,void *ctx,int width,int height,int x,int y,int max_width,int scale,const char *text,unsigned rgb);
+
 /* Draw a label at the upper-left of the panel; NULL/empty labels draw nothing. */
 void rgds_menu_hud(RgdsMenuRect rect, void *ctx, int width, int height,
                    const char *label);

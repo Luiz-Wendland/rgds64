@@ -55,7 +55,7 @@ int rg64_oot_native_depth(rg64_oot_native *n,uintptr_t addr,const int xy[][2],
 int rg64_oot_native_present(rg64_oot_native *n,uintptr_t addr,
                             int x,int y,int width,int height,int force);
 /* Opaque cached RGBA8 layer, GL row order. Pass pixels only when dirty;
- * NULL reuses the existing texture. Fixed source extent per session. */
+ * NULL reuses the existing texture. Up to two fixed source extents per session. */
 /* Opt-in capture pair, VI trace and wait-idle diagnostic before host swap. */
 int rg64_oot_native_before_swap(rg64_oot_native *n,int width,int height,uint32_t vi_seq,
                                int menu,uint64_t now_ns);

@@ -4,6 +4,7 @@
 #include "rg64_oot_zc_wire.h"
 #include "rg64_timing.h"
 #include "panfrost_profile.h"
+#include "rgds_gpu_metrics.h"
 #include <sys/types.h>
 enum { ZC_HUD_W=512,ZC_HUD_H=384 };
 typedef struct {
@@ -19,12 +20,7 @@ typedef struct {
     int menu_valid;
     pid_t parent;
     ZcCpu cpu;
-    char gpu_dir[512];
-    uint64_t engine_ns[4],engine_sample_ns;
-    unsigned engine_valid,engine_clients;
-    uint64_t engine_ids[64];
-    double engine_pct[4];
-    int gpu_source;
+    RgdsGpuMetrics gpu;
     Rg64PanfrostProfile panfrost;
 } ZcOverlay;
 typedef struct {
