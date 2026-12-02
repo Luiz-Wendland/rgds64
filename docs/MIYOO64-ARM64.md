@@ -16,11 +16,10 @@ EGL_PLATFORM=surfaceless ./build-sm64-probe/rgds64-sm64-handheld-smoke
 A native build needs EGL/GLES headers and libraries. To build for BananaOS,
 use a separate build directory and pass the existing release-derived
 `-DCMAKE_TOOLCHAIN_FILE=/path/to/banana-sdk/toolchain.cmake`. Running the
-binary on the handheld also needs the matching system runtime. It draws two
+binary on the handheld also needs the matching system runtime. It draws three
 small surfaceless frames and checks one pixel plus a scissored pixel; no
-ROM, installed game, window, or launcher ownership changes. Its two
-texture uploads exercise both donor formats and replacement of an existing
-GPU texture. The readback is deliberately diagnostic only. This executable
+ROM, installed game, window, or launcher ownership changes. Its texture uploads exercise both donor formats, in-place updates and
+size-changing replacement behind the same game-side slot. The readback is deliberately diagnostic only. This executable
 has not been compiled or run as part of these commits.
 
 ## Donor boundary
@@ -34,7 +33,9 @@ and optional baked mirror:
 
 - `rg64_hh_upload` expands little-endian A1B5G5R5 and accepts RGBA bytes
   directly. Do not decode ROM indices or apply the baked mirror a second
-  time. Recreate GPU texture IDs when the size changes.
+  time. The texture bank maintains a stable game-side slot across in-place
+  updates and size-changing GPU image replacement. Resolve its GPU ID when
+  submitting a draw, not when the donor first allocates its slot.
 - `rg64_hh_frame_*` owns a resident color/depth pair and queues packed
   draws with affine shade and normalized UV. The platform owns EGL and
   presents the finished frame; this layer never performs a swap or
