@@ -31,7 +31,8 @@
     "0022-atomic-native-eeprom.patch",
     "0023-review-native-menu-input.patch",
     "0024-measured-performance-dashboard.patch",
-    "0025-remove-redundant-menu-paths.patch"
+    "0025-remove-redundant-menu-paths.patch",
+    "0026-remove-dead-fast3d-timing.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -117,7 +118,8 @@
     "native EEPROM writes survive partial writes without replacing the previous valid save",
     "HUD samples independent owner ticks, completed swaps, p95/max, CPU/RSS and valid GPU counters; cached card remains available without companion or on one panel",
     "fresh process restores persisted display preferences without rewriting configuration; EEPROM round-trip across processes and rename failure preserves existing file",
-    "SM64 rich overlay exposes only General, Controls and Graphics; no duplicate swap collector or legacy N64 button masking"
+    "SM64 rich overlay exposes only General, Controls and Graphics; no duplicate swap collector or legacy N64 button masking",
+    "Fast3D draw ordering, buffer contents, texture imports and render API calls unchanged; dead donor profiling timers removed"
   ],
   "distribution": "source-and-patches-only",
   "stage": {

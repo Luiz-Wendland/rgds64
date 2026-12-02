@@ -405,3 +405,14 @@ PCM service returns the queue size it already sampled, removing redundant
 queue queries from buffered() and play(). The post-submit observation,
 retry, stall detection and pause semantics stay intact. No measured device
 FPS or CPU improvement is claimed from the reduced call count alone.
+
+### Fast3D housekeeping
+
+Removed the donor's unused clock calls surrounding every nonempty triangle
+flush, every texture-cache miss, and every gfx_run. The only consumers were
+commented-out printf statements. The measured platform HUD remains the
+supported timing path. No vertex arithmetic, draw order, texture-cache
+keys, buffer streaming policy, interpolation or optimization flags changed.
+Exact saved work: two clock reads per nonempty flush, two per import miss,
+and two window timer calls per render. Actual CPU time saved needs hardware
+A/B measurements; do not infer a percentage from static inspection.
