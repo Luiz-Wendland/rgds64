@@ -3,6 +3,7 @@
  * Copyright (c) 2026 cacuracaptors. MIT; see third_party/oot-miyoo-LICENSE.txt.
  * GPU code generation and context-independent API are RGDS64 adaptations. */
 #include "combiner.h"
+#include "rdp_shader.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -257,13 +258,15 @@ static void sample_source(Source *s,unsigned mask,unsigned modes,unsigned i){
     emit(s,"ivec4 t%u=sample_tile(tex%u,transform%u,cm%u,clipwh%u,%s);\n",
          i,i,i,i,i,mode==2?"true":"false");
 }
-int rg64_combiner_fragment_mode(const rg64_combiner *c,unsigned cycles,unsigned modes,int resident_decal,int rdp9,unsigned quantization,int memory_blend,int strict_decal,char *out,size_t n){
-    if(!c||!out||!n||(cycles!=1&&cycles!=2)||resident_decal<0||resident_decal>RG64_DEPTH_RECEIVER_WRITE||quantization>RG64_COLOR_DITHER_BAYER||(memory_blend&&!quantization))return 0;
+int rg64_combiner_fragment_mode(const rg64_combiner *c,unsigned cycles,unsigned modes,int resident_decal,int rdp9,unsigned quantization,int memory_blend,int strict_decal,int coverage_variant,char *out,size_t n){
+    if(!c||!out||!n||(cycles!=1&&cycles!=2)||resident_decal<0||resident_decal>RG64_DEPTH_RECEIVER_WRITE||quantization>RG64_COLOR_DITHER_BAYER||(memory_blend&&!quantization)||coverage_variant<0||coverage_variant>2)return 0;
     Source s={out,n,1};
     unsigned mask=rg64_combiner_textures(c,cycles);
-    emit(&s,"#version 300 es\nprecision highp float;precision highp int;\n"
+    emit(&s,"#version 300 es\nprecision highp float;precision highp int;\n");
+    emit(&s,coverage_variant==2?"vec2 t;uniform highp int affine_shade;":
          "in vec2 t;in vec4 shade;uniform highp int affine_shade;");
-    emit(&s,resident_decal==RG64_DEPTH_RECEIVER_WRITE?"\nlayout(location=0) out vec4 frag;\n":"out vec4 frag;\n");
+    emit(&s,(resident_decal==RG64_DEPTH_RECEIVER_WRITE||coverage_variant)?"\nlayout(location=0) out vec4 frag;\n":"out vec4 frag;\n");
+    if(coverage_variant)emit(&s,"layout(location=2) out vec4 coverage_out;\n");
     emit(&s,"uniform highp sampler2D tex0;uniform highp sampler2D tex1;\n"
          "uniform vec4 transform0,transform1;uniform ivec4 cm0,cm1;uniform ivec2 clipwh0,clipwh1;\n"
          "uniform ivec4 prim,envc;uniform int lod,plod,alpha_ref,alpha_mode,coverage_alpha,target_height,fog_blend;uniform ivec4 fog_color;uniform int opaque_after_alpha_test;\n"
@@ -274,15 +277,21 @@ int rg64_combiner_fragment_mode(const rg64_combiner *c,unsigned cycles,unsigned 
          "int cc(int a,int b,int c,int d){return ((((special9(a)-special9(b))*signed9(c)+128)>>8)+special9(d))&511;}\n"
          "int output8(int x){return clamp(special9(x),0,255);}\n");
     else emit(&s,"int cc(int a,int b,int c,int d){return clamp((((a-b)*c+128)>>8)+d,0,255);}\n");
-    if(resident_decal==RG64_DEPTH_RESIDENT||resident_decal==RG64_DEPTH_RECEIVER_DECAL)
-        emit(&s,"uniform highp sampler2D resident_z;\n");
-    if(resident_decal==RG64_DEPTH_RECEIVER_DECAL)
-        emit(&s,"uniform highp sampler2D resident_dz;\n" RG64_RECEIVER_DZ_GLSL);
-    if(resident_decal==RG64_DEPTH_RECEIVER_WRITE)
-        emit(&s,"layout(location=1) out vec4 receiver_dz;\n" RG64_RECEIVER_DZ_GLSL);
-    if(memory_blend)emit(&s,"uniform highp sampler2D memory_color;\n");
+    if(coverage_variant==2){
+        emit(&s,"%s",rg64_rdp_declarations);
+        if(resident_decal==RG64_DEPTH_RECEIVER_WRITE)emit(&s,"layout(location=1) out vec4 receiver_dz;\n");
+    }else{
+        if(resident_decal==RG64_DEPTH_RESIDENT||resident_decal==RG64_DEPTH_RECEIVER_DECAL)
+            emit(&s,"uniform highp sampler2D resident_z;\n");
+        if(resident_decal==RG64_DEPTH_RECEIVER_DECAL)
+            emit(&s,"uniform highp sampler2D resident_dz;\n" RG64_RECEIVER_DZ_GLSL);
+        if(resident_decal==RG64_DEPTH_RECEIVER_WRITE)
+            emit(&s,"layout(location=1) out vec4 receiver_dz;\n" RG64_RECEIVER_DZ_GLSL);
+        if(memory_blend)emit(&s,"uniform highp sampler2D memory_color;\n");
+    }
     if(modes)tile_source(&s);
-    emit(&s,"void main(){ivec4 comb=ivec4(0);ivec4 sh=ivec4(floor(clamp(affine_shade!=0?shade*gl_FragCoord.w:shade,0.0,1.0)*255.0+0.5));\n");
+    if(coverage_variant==2)emit(&s,"void main(){%s",rg64_rdp_begin);
+    else emit(&s,"void main(){ivec4 comb=ivec4(0);ivec4 sh=ivec4(floor(clamp(affine_shade!=0?shade*gl_FragCoord.w:shade,0.0,1.0)*255.0+0.5));\n");
     /* Read Z from a distinct immutable depth snapshot, never the active FBO.
        Compute derivatives before discard. Bounded approximation: no N64 DZ
        or hidden coverage; reject far-clear pixels that have no receiver. */
@@ -320,13 +329,26 @@ int rg64_combiner_fragment_mode(const rg64_combiner *c,unsigned cycles,unsigned 
                 "tol=float(min(1023,8*max(rd,1<<(incoming-1))));}\n"
                 "if(abs(z-rz)>tol)discard;\n");
     }
-    if(resident_decal==RG64_DEPTH_RECEIVER_WRITE)
+    if(resident_decal==RG64_DEPTH_RECEIVER_WRITE&&coverage_variant!=2)
         emit(&s,"int dz_code=receiver_code(gl_FragCoord.z*262143.0);\n");
     sample_source(&s,mask,modes,0);
     sample_source(&s,mask,modes,1);
     if(cycles==2)cycle(&s,&c->cy[0],0,"comb",rdp9);
     cycle(&s,&c->cy[1],cycles==2,"ivec4 result",rdp9);
     if(rdp9)emit(&s,"result=ivec4(output8(result.r),output8(result.g),output8(result.b),output8(result.a));\n");
+    if(coverage_variant==2){
+        /* Two-cycle alpha compare observes the first cycle; coverage
+         * multiplication and final alpha use the second cycle. */
+        emit(&s,"int alpha_test_value=alpha_cvg(%s,cv,alpha_dith);\n",
+             cycles==2?"output8(comb.a)":"result.a");
+        emit(&s,"if((rdp_lo&3u)==1u&&alpha_test_value<alpha_ref)discard;\n%s",rg64_rdp_finish);
+        if(cycles==2)emit(&s,"result.rgb=blend_cycle(result,mem,min(255,sh.a+alpha_dith),0,false,blend,wrap,shift);\n");
+        emit(&s,"result.rgb=blend_cycle(result,mem,min(255,sh.a+alpha_dith),%u,true,blend,wrap,shift);\n",cycles-1);
+        emit(&s,"%s",rg64_rdp_write);
+        if(resident_decal==RG64_DEPTH_RECEIVER_WRITE)
+            emit(&s,"receiver_dz=vec4(float(rdp_control.w+1)/16.0,0.0,0.0,1.0);\n");
+        emit(&s,"}\n");return s.ok;
+    }
     emit(&s,"if((alpha_mode==1&&result.a<alpha_ref)||(coverage_alpha!=0&&result.a<32))discard;\n"
          "if(alpha_mode==3){const int b[16]=int[16](0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5);\n"
          "int x=int(gl_FragCoord.x)&3;int y=(target_height-1-int(gl_FragCoord.y))&3;\n"
@@ -353,6 +375,7 @@ int rg64_combiner_fragment_mode(const rg64_combiner *c,unsigned cycles,unsigned 
     }
     if(quantization)emit(&s,"ivec3 q=result.rgb>>3;result.rgb=(q<<3)|(q>>2);result.a=result.a>=128?255:0;\n");
     emit(&s,"frag=vec4(result)/255.0;");
+    if(coverage_variant==1)emit(&s,"coverage_out=vec4(0.0,0.0,0.0,1.0);");
     if(resident_decal==RG64_DEPTH_RECEIVER_WRITE)
         emit(&s,"\nreceiver_dz=vec4(float(dz_code)/16.0,0.0,0.0,1.0);\n");
     emit(&s,"}\n");
@@ -360,5 +383,5 @@ int rg64_combiner_fragment_mode(const rg64_combiner *c,unsigned cycles,unsigned 
 }
 
 int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes,int resident_decal,char *out,size_t n){
-    return rg64_combiner_fragment_mode(c,cycles,modes,resident_decal,0,0,0,0,out,n);
+    return rg64_combiner_fragment_mode(c,cycles,modes,resident_decal,0,0,0,0,0,out,n);
 }

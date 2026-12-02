@@ -169,6 +169,18 @@ int rg64_set_material_quantization(rg64 *r,unsigned mode);
  * No CPU readback; expensive on tile GPUs, never enabled by default.
  * Other blend selectors and RDP hidden coverage are not represented. */
 int rg64_set_material_memory_blend(rg64 *r,int enabled);
+/* Opt-in projected RDP diagnostic (RG64_RDP_COVERAGE=1 at creation).
+ * One ordered positive-W triangle, RGBA16 color target, raw RDP other
+ * modes H/L, blend color. Uses an 8-sample mask, persistent hidden
+ * coverage and integer Z/blender arithmetic; projected GBI setup is
+ * approximate. Rejects stochastic alpha/dither modes. Sampled depth
+ * required for Z operations. This API does not change existing structs. */
+int rg64_draw_rdp_triangle(rg64 *r,const rg64_state *s,const rg64_material *m,
+                           const rg64_vertex v[3],uint32_t other_h,uint32_t other_l,
+                           const uint8_t blend_color[4]);
+/* Diagnostic CPU readback only: stored coverage 0..7, UINT32_MAX unknown.
+ * Coordinates top-left. No readback is required to render coverage. */
+int rg64_read_coverage(rg64 *r,uint32_t color,int x,int y,uint32_t *value);
 int rg64_flush(rg64 *r);
 int rg64_get_stats(const rg64 *r, rg64_stats *out);
 

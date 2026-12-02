@@ -33,7 +33,7 @@ int rg64_combiner_fragment(const rg64_combiner *comb, unsigned cycles, unsigned 
 /* Candidate RDP signed-9 arithmetic. Selector decoding, texture sampling,
  * alpha coverage and blending remain the existing supported subset. */
 int rg64_combiner_fragment_mode(const rg64_combiner *comb,unsigned cycles,unsigned tile_modes,
-    int resident_decal,int rdp9,unsigned quantization,int memory_blend,int strict_decal,char *out,size_t n);
+    int resident_decal,int rdp9,unsigned quantization,int memory_blend,int strict_decal,int coverage_variant,char *out,size_t n);
 int rg64_combiner_eval(const rg64_material *m, const uint8_t t0[4],
                        const uint8_t t1[4], const uint8_t shade[4], uint8_t out[4]);
 #endif
