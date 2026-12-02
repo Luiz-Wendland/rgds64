@@ -71,6 +71,10 @@ void oot_gpu_reset_cpu_texture_memo(void);
 const uint8_t *oot_gpu_frame(size_t *size,uint32_t *target);
 int oot_gpu_write_ppm(const char *path);
 void oot_gpu_stop(void);
+void oot_gpu_tri_run_begin(void);
+void oot_gpu_tri_run_end(void);
+/* Canonical preparations/hits, isolated FI preparations/hits. */
+void oot_gpu_tri_run_stats(uint64_t out[4]);
 void oot_gpu_tri(const GxVtx *a,const GxVtx *b,const GxVtx *c);
 void oot_gpu_fill(uint32_t w0,uint32_t w1);
 void oot_gpu_rect(uint32_t w0,uint32_t w1,uint32_t h1,uint32_t h2,int flip);

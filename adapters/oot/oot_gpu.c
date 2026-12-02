@@ -81,7 +81,7 @@ typedef struct {
     int depth_tile_cache,depth_region_cache,depth_verify,fog_trace,texture_reuse,texture_mask_enabled;
     unsigned depth_region_min;
     uint64_t depth_region_sparse;
-    int texture_index;
+    int texture_index,material_runs;
     uint64_t depth_region_reads,depth_region_hits,depth_region_samples,depth_verify_calls,depth_probe_ns;
     unsigned depth_region_next;
     struct {uint32_t address;unsigned tx,ty;uint64_t generation;uint16_t words[256];} depth_regions[16];
@@ -113,6 +113,22 @@ typedef struct {
     ModeCount modes[STATE_LIMIT];
 } AdapterState;
 static AdapterState a,fi_saved;
+/* No resource ownership in this cache. A run is bounded by the donor's
+ * contiguous triangle opcodes; no texture/TMEM/target writes between them. */
+static struct {int active,valid;rg64_state state;rg64_material material;
+    int depth,blend,fog;uint64_t opaque,selector_ok,selector_fallback,unused;
+} tri_run;
+static uint64_t tri_run_prepares[2],tri_run_hits[2];
+void oot_gpu_tri_run_begin(void){
+    tri_run.active=a.live&&a.material_runs&&!a.failed&&!a.profile&&!a.inspect&&a.probe_x<0&&
+        !a.preview.phase&&!a.rdp_raster&&!a.memory_blend&&!a.color_quantize&&!gx_fast&&!gx_ge_scanning()&&
+        (a.experiment==OOT_DIAG_NORMAL||a.experiment==OOT_DIAG_DECAL_RESIDENT);
+    tri_run.valid=0;
+}
+void oot_gpu_tri_run_end(void){tri_run.active=tri_run.valid=0;}
+void oot_gpu_tri_run_stats(uint64_t out[4]){
+    out[0]=tri_run_prepares[0];out[1]=tri_run_hits[0];out[2]=tri_run_prepares[1];out[3]=tri_run_hits[1];
+}
 /* Temporary transfer storage is not renderer state. Keep separate buffers
  * so no 300 KiB scratch copy occurs on either side of every FI replay. */
 static uint8_t canonical_pixels[W*H*4],fi_pixels[W*H*4];
@@ -700,6 +716,28 @@ static int material(rg64_state *s,rg64_material *m,int kind,int copy){
     tile(&m->tile[1],&gx.tile[(gx.texTile+1)&7],gx.rtex[1],filter);
     return !a.failed;
 }
+/* Keep per-primitive diagnostics meaningful even when material preparation
+ * is shared. Texture-cache lookups count actual work rather than skipped calls. */
+static int triangle_material(rg64_state *s,rg64_material *m){
+    if(!tri_run.active)return material(s,m,0,0);
+    if(a.failed)return 0;
+    unsigned pose=!!a.fi_read_only;
+    if(tri_run.valid){
+        *s=tri_run.state;*m=tri_run.material;tri_run_hits[pose]++;
+        a.approx_depth+=tri_run.depth;a.approx_blend+=tri_run.blend;a.approx_fog+=tri_run.fog;
+        a.opaque_blend_draws+=tri_run.opaque;a.selector_supported+=tri_run.selector_ok;
+        a.selector_unsupported+=tri_run.selector_fallback;a.texture_slots_skipped+=tri_run.unused;
+        return 1;
+    }
+    int depth=a.approx_depth,blend=a.approx_blend,fog=a.approx_fog;
+    uint64_t opaque=a.opaque_blend_draws,ok=a.selector_supported,fallback=a.selector_unsupported,unused=a.texture_slots_skipped;
+    if(!material(s,m,0,0))return 0;
+    tri_run.state=*s;tri_run.material=*m;tri_run.valid=1;tri_run_prepares[pose]++;
+    tri_run.depth=a.approx_depth-depth;tri_run.blend=a.approx_blend-blend;tri_run.fog=a.approx_fog-fog;
+    tri_run.opaque=a.opaque_blend_draws-opaque;tri_run.selector_ok=a.selector_supported-ok;
+    tri_run.selector_fallback=a.selector_unsupported-fallback;tri_run.unused=a.texture_slots_skipped-unused;
+    return 1;
+}
 static uint8_t byte(float f){return (uint8_t)(f<=0?0:f>=255?255:f+0.5f);}
 /* Count only fog-relevant draws: geometry fog or a fog color/alpha
  * selector in an active blender cycle. A configured selector does not
@@ -780,7 +818,7 @@ static float decal_tolerance(const GxVtx *p,const GxVtx *q,const GxVtx *r){
 void oot_gpu_tri(const GxVtx *p,const GxVtx *q,const GxVtx *r){
     if(a.failed)return;
     rg64_state s;rg64_material m;
-    if(!material(&s,&m,0,0))return;
+    if(!triangle_material(&s,&m))return;
     const GxVtx *in[3]={p,q,r};rg64_vertex v[3];
     for(int i=0;i<3;++i){
         const GxVtx *x=in[i];
@@ -1209,6 +1247,8 @@ int oot_gpu_start(rg64 *r){
         fprintf(stderr,"[oot-color-quantize] requires RG64_OOT_BLEND_SELECTORS=1 for supported draws\n");
     const char *idx=getenv("RG64_OOT_TEXTURE_INDEX");
     a.texture_index=!idx||strcmp(idx,"0");
+    const char *runs=getenv("RG64_OOT_MATERIAL_RUNS");
+    a.material_runs=runs&&!strcmp(runs,"1");oot_gpu_tri_run_end();
     const char *mask=getenv("RG64_OOT_TEXTURE_MASK");
     a.texture_mask_enabled=mask&&!strcmp(mask,"1");
     return 1;
@@ -1805,6 +1845,10 @@ static int live_intermediate(uint32_t dl,uint32_t *out_id,uint32_t *out_addr,int
 int oot_gpu_live_intermediate(uint32_t dl,uint32_t *id,uint32_t *addr){return live_intermediate(dl,id,addr,0);}
 int oot_gpu_live_intermediate_readonly(uint32_t dl,uint32_t *id,uint32_t *addr){return live_intermediate(dl,id,addr,1);}
 void oot_gpu_stop(void){
+    if(a.material_runs)fprintf(stderr,"[oot-material-runs] canonical_prepares=%llu canonical_hits=%llu fi_prepares=%llu fi_hits=%llu\n",
+        (unsigned long long)tri_run_prepares[0],(unsigned long long)tri_run_hits[0],
+        (unsigned long long)tri_run_prepares[1],(unsigned long long)tri_run_hits[1]);
+    oot_gpu_tri_run_end();memset(tri_run_prepares,0,sizeof tri_run_prepares);memset(tri_run_hits,0,sizeof tri_run_hits);
     if(fi_metrics.passes){
         fprintf(stderr,"[native-fi-copy] passes=%llu color_copies=%llu depth_copies=%llu color_avoided=%llu depth_avoided=%llu full_color=%llu full_depth=%llu texture_hits=%llu texture_misses=%llu texture_upload_bytes=%llu\n",
             (unsigned long long)fi_metrics.passes,(unsigned long long)fi_metrics.color_copies,(unsigned long long)fi_metrics.depth_copies,

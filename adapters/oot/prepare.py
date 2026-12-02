@@ -133,4 +133,22 @@ rsp_replace("clip_poly(pb, pa, m, pl);", "clip_poly(pb, pa, m, pl, stored_fog);"
 rsp_replace("            project(&pa[k]);", "            project(&pa[k], stored_fog);")
 rsp_replace("        gx_batch_flush(); /* a fila do caminho rapido termina junto com a tarefa */",
             "        if (!oot_gpu_readonly_intermediate()) gx_batch_flush();")
+# Keep resolved material/target state for contiguous triangle commands only.
+# Every other opcode (including nested DL calls/returns) is a barrier.
+# The wrapper resets the run on every exit, including deadline aborts.
+rsp_replace("int gx_run_dl(uint32_t addr, volatile int *yield) {",
+            "static int rgds_run_dl_impl(uint32_t addr, volatile int *yield) {\\n    int rgds_tri_run = 0;")
+rsp_replace("        op = w0 >> 24;\\n",
+            "        op = w0 >> 24;\\n"
+            "        if (op == GX_TRI1 || op == GX_TRI2 || op == GX_QUAD) {\\n"
+            "            if (!rgds_tri_run) { oot_gpu_tri_run_begin(); rgds_tri_run = 1; }\\n"
+            "        } else if (rgds_tri_run) { oot_gpu_tri_run_end(); rgds_tri_run = 0; }\\n")
+code += """
+int gx_run_dl(uint32_t addr, volatile int *yield) {
+    oot_gpu_tri_run_end();
+    int rc = rgds_run_dl_impl(addr, yield);
+    oot_gpu_tri_run_end();
+    return rc;
+}
+"""
 (out / "gfx_rsp.c").write_text(code, encoding="utf-8")
