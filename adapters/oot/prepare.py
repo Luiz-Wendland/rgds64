@@ -14,7 +14,6 @@ hooks = {
         ("void gx_fillrect(uint32_t w0, uint32_t w1) {", "oot_gpu_fill(w0,w1); return;"),
         ("void gx_texrect(uint32_t w0, uint32_t w1, uint32_t h1, uint32_t h2, int flip) {",
          "oot_gpu_rect(w0,w1,h1,h2,flip); return;"),
-        ("void gx_bg_rect(uint32_t w1, int copy) {", "oot_gpu_bg(w1,copy); return;"),
     ],
     "gfx_hires.c": [
         ("void gx_hr_reading(const void *p) {", "oot_gpu_reading(p); return;"),
@@ -31,6 +30,11 @@ for name, replacements in hooks.items():
             raise SystemExit(f"unsupported donor revision: {name}: {anchor}")
         code = code.replace(anchor, anchor + "\n    " + body)
     if name == "gfx_rdp.c":
+        anchor = "void gx_bg_rect(uint32_t w1, int copy) {"
+        if code.count(anchor) != 1:
+            raise SystemExit("unsupported donor background")
+        code = code.replace(anchor, "void gx_bg_rect_reference(uint32_t w1, int copy) {")
+        code += "\nvoid gx_bg_rect(uint32_t w1, int copy) { oot_gpu_bg(w1,copy); }\n"
         # A restored tmemGen can equal a prior task's generation even when
         # its TMEM content differs. Drop only the fast per-tile memo, not
         # the donor's content-keyed cache or its valid hash hints.

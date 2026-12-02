@@ -40,6 +40,8 @@ struct rg64 {
     GLuint present_program,present_sampler[2],present_vao;
     int present_mode,sampled_depth;
     GLuint depth_probe_program,depth_probe_fbo,depth_probe_color;
+    GLuint bg_program;
+    GLint bg_frame,bg_source,bg_flags,bg_height;
     GLint depth_probe_coord;
     uint64_t shader_age;
     MaterialProgram shaders[PROGRAM_CACHE_SIZE];
@@ -354,6 +356,7 @@ void rg64_destroy(rg64 *r) {
             glUseProgram(0);
             glDeleteProgram(r->present_program);
             glDeleteProgram(r->depth_probe_program);
+            glDeleteProgram(r->bg_program);
             glDeleteFramebuffers(1,&r->depth_probe_fbo);
             glDeleteTextures(1,&r->depth_probe_color);
             glDeleteSamplers(2,r->present_sampler);
@@ -433,6 +436,18 @@ uint32_t rg64_texture_create(rg64 *r,int w,int h,const void *rgba){
 static Image *find_image(Image *p,uint32_t id){
     for(;p;p=p->next)if(p->id==id)return p;
     return NULL;
+}
+int rg64_texture_upload(rg64 *r,uint32_t id,int w,int h,const void *rgba){
+    Image *im=r?find_image(r->textures,id):NULL;
+    if(!im||!rgba||im->width!=w||im->height!=h||!rg64_flush(r))return 0;
+    uint64_t started=profile_start(r);
+    bind_texture(r,0,id);
+    glTexSubImage2D(GL_TEXTURE_2D,0,0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
+    if(r->profiling){
+        r->profile.texture_bytes+=(uint64_t)w*h*4u;
+        r->profile.texture_create_ns+=profile_elapsed(started);
+    }
+    return gl_ok("texture update");
 }
 int rg64_texture_delete(rg64 *r,uint32_t t){
     if(!r||!t||t==r->white||t==r->black||!rg64_flush(r))return 0;
@@ -584,6 +599,61 @@ static int init_present(rg64 *r){
         glSamplerParameteri(r->present_sampler[i],GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     }
     return r->present_vao&&r->present_sampler[0]&&r->present_sampler[1]&&gl_ok("initialize present shader");
+}
+static int init_background(rg64 *r){
+    if(r->bg_program)return 1;
+    if(!init_present(r))return 0;
+    const char *vs="#version 300 es\n"
+        "void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));"
+        "gl_Position=vec4(p*2.0-1.0,0.0,1.0);}\n";
+    const char *fs="#version 300 es\nprecision highp float;precision highp int;"
+        "uniform highp sampler2D image;uniform ivec4 frame;uniform uvec4 src;"
+        "uniform ivec4 flags;uniform int target_height;out vec4 frag;"
+        "void main(){ivec2 p=ivec2(int(gl_FragCoord.x),target_height-1-int(gl_FragCoord.y))-frame.xy;"
+        "if(any(lessThan(p,ivec2(0)))||any(greaterThanEqual(p,frame.zw)))discard;"
+        "ivec2 wh=textureSize(image,0);"
+        "ivec2 q=ivec2(((src.xy+uvec2(p)*src.zw)>>10u)%uvec2(wh));"
+        "if(flags.x!=0)q.x=wh.x-1-q.x;if(flags.y!=0)q.y=wh.y-1-q.y;"
+        "vec4 c=texelFetch(image,q,0);if(flags.z!=0&&c.a<0.5)discard;"
+        "frag=vec4(c.rgb,flags.w!=0?1.0:c.a);}\n";
+    char error[1024]={0};
+    GLuint v=shader(GL_VERTEX_SHADER,vs,error,sizeof error);
+    GLuint f=v?shader(GL_FRAGMENT_SHADER,fs,error,sizeof error):0,program=0;
+    if(v&&f){
+        program=glCreateProgram();glAttachShader(program,v);glAttachShader(program,f);glLinkProgram(program);
+        GLint linked=0;glGetProgramiv(program,GL_LINK_STATUS,&linked);
+        if(!linked){glGetProgramInfoLog(program,sizeof error,NULL,error);glDeleteProgram(program);program=0;}
+    }
+    if(v)glDeleteShader(v);
+    if(f)glDeleteShader(f);
+    if(!program){fprintf(stderr,"RGDS64 background shader: %s\n",error);return 0;}
+    r->bg_program=program;use_program(r,program);
+    uniform1(r,glGetUniformLocation(program,"image"),0);
+    r->bg_frame=glGetUniformLocation(program,"frame");
+    r->bg_source=glGetUniformLocation(program,"src");
+    r->bg_flags=glGetUniformLocation(program,"flags");
+    r->bg_height=glGetUniformLocation(program,"target_height");
+    return gl_ok("initialize background");
+}
+int rg64_draw_background(rg64 *r,uint32_t source,const rg64_background *b){
+    if(!r||!b||!source||source==r->active_color||
+       (!find_image(r->textures,source)&&!find_image(r->colors,source))||
+       b->width<=0||b->height<=0||b->width>16384||b->height>16384||
+       b->x<-16384||b->x>16384||b->y<-16384||b->y>16384||
+       !b->step_s||!b->step_t||!rg64_flush(r)||!init_background(r))return 0;
+    /* Shader uses unsigned arithmetic matching S2DEX's fixed-point step.
+       Limit it before submission to avoid wrapped source calculations. */
+    if((uint64_t)b->origin_s+(uint64_t)(b->width-1)*b->step_s>UINT32_MAX||
+       (uint64_t)b->origin_t+(uint64_t)(b->height-1)*b->step_t>UINT32_MAX)return 0;
+    const rg64_state state={0};apply_draw_state(r,&state);
+    use_program(r,r->bg_program);sample_texture(r,0,source);
+    glUniform4i(r->bg_frame,b->x,b->y,b->width,b->height);
+    glUniform4ui(r->bg_source,b->origin_s,b->origin_t,b->step_s,b->step_t);
+    glUniform4i(r->bg_flags,!!b->flip_x,!!b->bottom_up,!!b->alpha_test,!!b->force_opaque);
+    uniform1(r,r->bg_height,r->height);
+    glBindVertexArray(r->present_vao);glDrawArrays(GL_TRIANGLES,0,3);glBindVertexArray(r->vao);
+    if(!gl_ok("draw background"))return 0;
+    r->stats.draw_calls++;r->stats.triangles++;return 1;
 }
 int rg64_enable_sampled_depth(rg64 *r){
     if(!r||r->depths||r->failed||!rg64_flush(r))return 0;

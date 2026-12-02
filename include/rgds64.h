@@ -129,6 +129,20 @@ int rg64_scissor(rg64 *r, int x, int y, int width, int height);
 /* Returns zero on failure. Textures are owned by the renderer. Use color_delete for render targets. */
 uint32_t rg64_texture_create(rg64 *r, int width, int height, const void *rgba);
 int rg64_texture_delete(rg64 *r, uint32_t texture);
+/* Replace an existing texture of identical dimensions. Flush queued users
+ * first; useful for CPU-produced video/background images. */
+int rg64_texture_upload(rg64 *r,uint32_t texture,int width,int height,const void *rgba);
+/* Exact integer point-sampled background rectangle. Coordinates are
+ * top-left, origin/step are unsigned 10-fraction-bit texel units.
+ * Source texture rows are top-down unless bottom_up is set (GPU color).
+ * Preserves target/scissor; no CPU framebuffer raster or readback.
+ * source must not alias the active render target. */
+typedef struct {
+    int x,y,width,height;
+    uint32_t origin_s,origin_t,step_s,step_t;
+    int flip_x,bottom_up,alpha_test,force_opaque;
+} rg64_background;
+int rg64_draw_background(rg64 *r,uint32_t source,const rg64_background *bg);
 int rg64_draw(rg64 *r, const rg64_state *state, const rg64_vertex *vertices, size_t count);
 int rg64_draw_material(rg64 *r, const rg64_state *state, const rg64_material *material,
                        const rg64_vertex *vertices, size_t count);

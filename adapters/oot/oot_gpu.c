@@ -14,19 +14,30 @@ double oot_gpu_now_ms(void){
 
 /* Initial native-resolution replay, not a full RDP emulator. The interpreter
  * keeps its original TMEM and CPU geometry. Only the pixel path is replaced. */
-enum { W=320,H=240,MAX_IMAGES=16,MAX_TEX=128,PROBE_LIMIT=512,STATE_LIMIT=256 };
+enum { W=320,H=240,MAX_IMAGES=16,MAX_TEX=128,MAX_BG=4,PROBE_LIMIT=512,STATE_LIMIT=256 };
 typedef struct {
     uint32_t geom,omH,omL,comb0,comb1;
     unsigned kind,depth_test,depth_write,blend,count;
 } ModeCount;
 typedef struct { uintptr_t addr; uint32_t id; int initialized,dirty; } Img;
 typedef struct { uint64_t key,age; int w,h; uint32_t id; } Tex;
+/* Backgrounds are much larger than TMEM textures. Keep a small independent
+ * cache with exact source-byte equality, including the effective TLUT. */
+typedef struct {
+    uint64_t age;
+    uint32_t id;
+    unsigned w,h,fmt,siz,pal;
+    size_t bytes;
+    uint8_t *raw;
+    uint8_t tlut[512];
+} BgTex;
 /* Storage belongs to one renderer context. Logical N64 address mappings
  * belong to a task; storage slots have no persistent address identity. */
 static struct {
     Tex tex[MAX_TEX];
     uint64_t age;
-    uint32_t color[MAX_IMAGES],depth[MAX_IMAGES],scratch;
+    uint32_t color[MAX_IMAGES],depth[MAX_IMAGES],scratch,bg_scratch;
+    BgTex bg[MAX_BG];
 } resources;
 static struct {
     rg64 *r;
@@ -34,7 +45,7 @@ static struct {
     unsigned nc,nd;
     uint32_t bound_c,bound_d;
     int sc[4],failed,live,approx_blend,approx_depth,approx_fog,approx_alpha;
-    uint64_t triangles,rectangles,uploads;
+    uint64_t triangles,rectangles,uploads,bg_draws,bg_uploads,bg_hits,bg_resident;
     int probe_x,probe_y,probe_truncated;
     unsigned probe_events;
     uint32_t output_addr;
@@ -448,7 +459,121 @@ void oot_gpu_rect(uint32_t w0,uint32_t w1,uint32_t h1,uint32_t h2,int flip){
     }
     a.rectangles++;
 }
-void oot_gpu_bg(uint32_t w1,int copy){(void)w1;(void)copy;fail("S2DEX backgrounds not implemented");}
+/* Layout of uObjBg/uObjScaleBg after the port's native-endian conversion.
+ * Keep it fixed-width; never use a host pointer in the guest structure. */
+typedef struct {
+    uint16_t imageX,imageW;int16_t frameX;uint16_t frameW;
+    uint16_t imageY,imageH;int16_t frameY;uint16_t frameH;
+    uint32_t imagePtr;
+    uint16_t imageLoad;uint8_t imageFmt,imageSiz;
+    uint16_t imagePal,imageFlip,scaleW,scaleH;
+    int32_t imageYorig;
+} OotBg;
+_Static_assert(sizeof(OotBg)==36,"S2DEX background wire size");
+_Static_assert(offsetof(OotBg,imagePtr)==16,"S2DEX image pointer offset");
+_Static_assert(offsetof(OotBg,scaleW)==28,"S2DEX scale offset");
+static void bg_palette(uint8_t out[512]){
+    for(unsigned i=0;i<256;i++){
+        unsigned j=0x800u+i*8u;out[2*i]=gx.tmem[j];out[2*i+1]=gx.tmem[j+1];
+    }
+}
+static uint32_t bg_texture(const OotBg *bg,const uint8_t *src,unsigned w,unsigned h,size_t bytes){
+    uint8_t pal[512]={0};
+    if(bg->imageFmt==2)bg_palette(pal);
+    BgTex *slot=&resources.bg[0];
+    for(unsigned i=0;i<MAX_BG;i++){
+        BgTex *e=&resources.bg[i];
+        if(e->id&&e->w==w&&e->h==h&&e->fmt==bg->imageFmt&&e->siz==bg->imageSiz&&
+           e->pal==(bg->imagePal&15u)&&e->bytes==bytes&&!memcmp(e->tlut,pal,sizeof pal)&&
+           !memcmp(e->raw,src,bytes)){
+            e->age=++resources.age;a.bg_hits++;return e->id;
+        }
+        if(!e->id||(slot->id&&e->age<slot->age))slot=e;
+    }
+    size_t count=(size_t)w*h;
+    uint8_t *rgba=malloc(count*4),*raw=malloc(bytes);
+    if(!rgba||!raw){free(rgba);free(raw);fail("S2DEX background cache allocation");return 0;}
+    memcpy(raw,src,bytes);
+    for(size_t i=0;i<count;i++){
+        unsigned c;
+        if(bg->imageFmt==2){
+            unsigned idx=bg->imageSiz==0?((i%w)&1?raw[i>>1]&15u:raw[i>>1]>>4):raw[i];
+            if(bg->imageSiz==0)idx+=(bg->imagePal&15u)*16u;
+            c=be16(pal+idx*2);
+        }else if(bg->imageSiz==2)c=be16(raw+2*i);
+        else {unsigned v=raw[i]>>3;c=(v<<11)|(v<<6)|(v<<1)|1u;}
+        rgba16((uint16_t)c,rgba+4*i);
+    }
+    uint32_t id=slot->id;
+    if(id&&slot->w==w&&slot->h==h){
+        if(!rg64_texture_upload(a.r,id,w,h,rgba)){free(raw);free(rgba);fail("S2DEX background update");return 0;}
+    }else{
+        if(id&&!rg64_texture_delete(a.r,id)){free(raw);free(rgba);fail("S2DEX background eviction");return 0;}
+        slot->id=0;
+        id=rg64_texture_create(a.r,w,h,rgba);
+        if(!id){free(raw);free(rgba);fail("S2DEX background upload");return 0;}
+    }
+    free(rgba);free(slot->raw);
+    *slot=(BgTex){.age=++resources.age,.id=id,.w=w,.h=h,.fmt=bg->imageFmt,
+        .siz=bg->imageSiz,.pal=bg->imagePal&15u,.bytes=bytes,.raw=raw};
+    memcpy(slot->tlut,pal,sizeof pal);a.bg_uploads++;a.uploads++;return id;
+}
+void oot_gpu_bg(uint32_t w1,int copy){
+    if(a.failed)return;
+    const void *ptr=gx_resolve(w1);
+    OotBg bg;
+    if(!valid_range((uintptr_t)ptr,sizeof bg)){fail("S2DEX background descriptor bounds");return;}
+    memcpy(&bg,ptr,sizeof bg);
+    const uint8_t *src=gx_resolve(bg.imagePtr);
+    unsigned w=bg.imageW>>2,h=bg.imageH>>2;
+    if(!w||!h||w>1024||h>1024||
+       !((bg.imageFmt==0&&bg.imageSiz==2)||(bg.imageFmt==2&&bg.imageSiz<=1)||
+         ((bg.imageFmt==3||bg.imageFmt==4)&&bg.imageSiz==1))||
+       (bg.imageSiz==0&&(w&1))||(bg.imageFlip&~1u)){
+        fail("unsupported S2DEX background format/dimensions");return;
+    }
+    size_t count=(size_t)w*h,bytes=bg.imageSiz==0?count/2:bg.imageSiz==2?count*2:count;
+    if(!valid_range((uintptr_t)src,bytes)){fail("S2DEX background image bounds");return;}
+    rg64_background draw={.x=bg.frameX>>2,.y=bg.frameY>>2,.width=bg.frameW>>2,.height=bg.frameH>>2,
+        .origin_s=(uint32_t)(bg.imageX>>5)<<10,.origin_t=(uint32_t)(bg.imageY>>5)<<10,
+        .step_s=!copy&&bg.scaleW&&bg.scaleH?bg.scaleW:1024,
+        .step_t=!copy&&bg.scaleW&&bg.scaleH?bg.scaleH:1024,
+        .flip_x=!!(bg.imageFlip&1),.alpha_test=copy&&!!(gx.omL&3),.force_opaque=!copy};
+    if(!draw.width||!draw.height)return;
+    if(!target(0))return;
+    uint32_t id=0;
+    /* Framebuffer-as-background: sample the resident image in GL row order.
+       Self-copy needs one GPU-only blit, not a CPU readback. Reject partial
+       or differently formatted aliases rather than sample stale guest RAM. */
+    for(unsigned i=0;i<a.nc;i++){
+        Img *im=&a.color[i];
+        uintptr_t q=(uintptr_t)src,b=im->addr;
+        if(q<=b?b-q>=bytes:q-b>=W*H*2u)continue;
+        if(q!=b||w!=W||h!=H||bg.imageFmt!=0||bg.imageSiz!=2){
+            fail("unsupported S2DEX framebuffer alias");return;
+        }
+        if(!load_color(im))return;
+        id=im->id;draw.bottom_up=1;
+        if(id==a.bound_c){
+            if(!resources.bg_scratch)resources.bg_scratch=rg64_color_create(a.r,W,H);
+            if(!resources.bg_scratch||!rg64_copy_color(a.r,resources.bg_scratch,id)){
+                fail("S2DEX self-copy");return;
+            }
+            id=resources.bg_scratch;
+        }
+        a.bg_resident++;break;
+    }
+    for(unsigned i=0;i<a.nd;i++){
+        uintptr_t q=(uintptr_t)src,b=a.depth[i].addr;
+        if(q<=b?b-q<bytes:q-b<W*H*2u){fail("S2DEX depth source not implemented");return;}
+    }
+    if(!id)id=bg_texture(&bg,src,w,h,bytes);
+    if(!id||!rg64_draw_background(a.r,id,&draw)){fail("S2DEX background draw");return;}
+    mark_color_write();gx.nRect++;a.rectangles++;a.bg_draws++;
+}
+void oot_gpu_background_stats(uint64_t out[4]){
+    out[0]=a.bg_draws;out[1]=a.bg_uploads;out[2]=a.bg_hits;out[3]=a.bg_resident;
+}
 static int export_color(Img *c){
     if(!c->initialized||!valid_range(c->addr,W*H*2u))return fail("invalid color export");
     uint32_t old_c=a.bound_c,old_d=a.bound_d;
@@ -554,6 +679,11 @@ int oot_gpu_release_frame(int keep_resources){
             if(resources.depth[i]&&!rg64_depth_delete(a.r,resources.depth[i]))return fail("reset depth");
         }
         if(resources.scratch&&!rg64_color_delete(a.r,resources.scratch))return fail("reset scratch");
+        if(resources.bg_scratch&&!rg64_color_delete(a.r,resources.bg_scratch))return fail("reset background scratch");
+        for(unsigned i=0;i<MAX_BG;++i){
+            if(resources.bg[i].id&&!rg64_texture_delete(a.r,resources.bg[i].id))return fail("reset background texture");
+            free(resources.bg[i].raw);resources.bg[i].raw=NULL;
+        }
         memset(&resources,0,sizeof resources);
     }
     /* Retained color/depth storage is not retained framebuffer content. */
@@ -663,6 +793,7 @@ int oot_gpu_finish(const char *path,oot_gpu_timing *timing){
 }
 void oot_gpu_stop(void){
     if(a.r)rg64_destroy(a.r);
+    for(unsigned i=0;i<MAX_BG;++i)free(resources.bg[i].raw);
     memset(&resources,0,sizeof resources);
     memset(&a,0,sizeof a);
 }

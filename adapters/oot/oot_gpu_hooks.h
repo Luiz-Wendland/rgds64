@@ -52,5 +52,9 @@ void oot_gpu_tri(const GxVtx *a,const GxVtx *b,const GxVtx *c);
 void oot_gpu_fill(uint32_t w0,uint32_t w1);
 void oot_gpu_rect(uint32_t w0,uint32_t w1,uint32_t h1,uint32_t h2,int flip);
 void oot_gpu_bg(uint32_t w1,int copy);
+/* Draws, CPU uploads, cache hits, resident GPU-source draws. */
+void oot_gpu_background_stats(uint64_t out[4]);
+/* Generated unmodified donor background pixel loop, test reference only. */
+void gx_bg_rect_reference(uint32_t w1,int copy);
 void oot_gpu_reading(const void *p);
 #endif
