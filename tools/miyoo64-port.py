@@ -31,6 +31,17 @@ def output(*args, cwd=None):
     return subprocess.check_output([str(a) for a in args], cwd=cwd, text=True).strip()
 
 
+def overlay_paths(cfg):
+    for item in cfg.get("overlays", []):
+        name = item["common"]
+        dst = Path(item["target"])
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or name in (".", ".."):
+            raise ValueError("overlay source must be a common filename")
+        if dst.is_absolute() or not dst.parts or ".." in dst.parts:
+            raise ValueError("overlay destination must stay inside donor source")
+        yield PORTS / "common" / name, dst
+
+
 def manifest(game):
     if not re.fullmatch(r"[a-z0-9-]+", game):
         raise ValueError("invalid game ID")
@@ -44,6 +55,8 @@ def manifest(game):
         if Path(name).name != name:
             raise ValueError("patch path must be a recipe-local filename")
         identity.update((path.parent / name).read_bytes())
+    for src, _ in overlay_paths(cfg):
+        identity.update(src.read_bytes())
     if "stage" in cfg:
         launcher = cfg["stage"]["launcher"]
         if Path(launcher).name != launcher:
@@ -71,6 +84,13 @@ def prepare(recipe, cfg, identity, donor, work):
         for name in cfg["patches"]:
             run("git", "apply", "--check", recipe / name, cwd=work)
             run("git", "apply", recipe / name, cwd=work)
+        for src, name in overlay_paths(cfg):
+            root = (work / subtree).resolve()
+            dst = root / name
+            if not dst.resolve().is_relative_to(root) or dst.exists() or dst.is_symlink():
+                raise ValueError("overlay destination would escape or replace donor source")
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
     finally:
         tarfile.unlink(missing_ok=True)
     (work / ".rgds64-port.json").write_text(json.dumps(

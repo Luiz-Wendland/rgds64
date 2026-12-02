@@ -8,7 +8,8 @@
   },
   "patches": [
     "0001-bananaos-gles.patch",
-    "0002-sdl-gbm-platform.patch"
+    "0002-sdl-gbm-platform.patch",
+    "0003-bananaos-pcm.patch"
   ],
   "build": {
     "kind": "make-bananaos",
@@ -45,7 +46,8 @@
         "src/pc/controller/controller_entry_point.c",
         "src/pc/pc_main.c",
         "src/pc/audio/audio_sdl.c",
-        "src/pc/gfx/gfx_pc.c"
+        "src/pc/gfx/gfx_pc.c",
+        "src/pc/audio/rgds_pcm.c"
       ]
     }
   },
@@ -66,5 +68,15 @@
     "launcher": "SM64-GLES-exp.sh",
     "directory": "sm64-gles-exp",
     "binary_name": "sm64"
-  }
+  },
+  "overlays": [
+    {
+      "common": "rgds_pcm.c",
+      "target": "port/src/pc/audio/rgds_pcm.c"
+    },
+    {
+      "common": "rgds_pcm.h",
+      "target": "port/src/pc/audio/rgds_pcm.h"
+    }
+  ]
 }
