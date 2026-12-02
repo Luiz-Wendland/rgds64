@@ -138,4 +138,37 @@ with tempfile.TemporaryDirectory() as directory:
     assert subprocess.run([sys.argv[1], "--experiment", "unknown", str(cap), str(skipped)],
                           capture_output=True).returncode == 2
     subprocess.run([sys.argv[1], "--selftest-decal"], check=True)
+    # Both arms use a sampled depth attachment; only the seed changes.
+    cap_z = Path(directory) / "depth.cap"
+    subprocess.run([sys.argv[1], "--fixture-depth", str(cap_z)], check=True)
+    depth_ppm = {}
+    for mode in ("keep", "far"):
+        target = Path(directory) / (mode + ".ppm")
+        proc = subprocess.run([sys.argv[1], "--captured-depth", mode, str(cap_z), str(target)],
+                              check=True, capture_output=True, text=True)
+        imports = 1 if mode == "keep" else 0
+        assert f"[oot-replay-depth] mode={mode} initial=80040000 imports={imports}" in proc.stderr, proc.stderr
+        depth_ppm[mode] = target.read_bytes()
+    def depth_pixel(mode, x, y):
+        i = len(header) + (y * 320 + x) * 3
+        return tuple(depth_ppm[mode][i:i+3])
+    assert depth_pixel("keep", 160, 100) == (255, 0, 0), depth_pixel("keep", 160, 100)
+    assert depth_pixel("keep", 160, 140) == (0, 255, 0), depth_pixel("keep", 160, 140)
+    assert depth_pixel("far", 160, 100) == (0, 255, 0), depth_pixel("far", 160, 100)
+    assert depth_pixel("far", 160, 140) == (0, 255, 0), depth_pixel("far", 160, 140)
+    default_z = Path(directory) / "default-depth.ppm"
+    subprocess.run([sys.argv[1], str(cap_z), str(default_z)], check=True)
+    assert default_z.read_bytes() == depth_ppm["far"], "default replay depth changed"
+
+    # A legal sparse capture with one missing depth page is still replayable
+    # in legacy mode but must not be imported as real depth.
+    content = bytearray(cap_z.read_bytes())
+    num_pages = struct.unpack_from("<I", content, 20)[0]
+    struct.pack_into("<I", content, 20, num_pages - 1)
+    incomplete = Path(directory) / "incomplete-depth.cap"
+    incomplete.write_bytes(content[:-4100])
+    rejected = Path(directory) / "rejected.ppm"
+    proc = subprocess.run([sys.argv[1], "--captured-depth", "keep", str(incomplete), str(rejected)],
+                          capture_output=True, text=True)
+    assert proc.returncode == 1 and "missing pages" in proc.stderr and not rejected.exists(), proc
     print("synthetic OOTCAP1 replay, profiling, inspection and controlled experiments passed")

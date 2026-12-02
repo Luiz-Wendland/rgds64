@@ -19,15 +19,18 @@ static void write32(FILE *f,uint32_t n){
     uint8_t b[4]={(uint8_t)n,(uint8_t)(n>>8),(uint8_t)(n>>16),(uint8_t)(n>>24)};
     fwrite(b,1,4,f);
 }
-static int fixture(const char *path){
+static int fixture(const char *path,int depth){
     /* A synthetic native F3DZEX2 capture. One full red fill and one green
        triangle with identity matrices. No ROM or extracted assets. */
     GxCapState st={0};
     st.cimgAddr=BASE+0x10000;st.cimgWidth=320;st.cimgFmt=0;st.cimgSiz=2;
+    const uint32_t zaddr=BASE+0x40000u;
+    const unsigned zpages=(320u*240u*2u+OOT_CAPTURE_PAGE-1u)/OOT_CAPTURE_PAGE;
+    if(depth)st.zimgAddr=zaddr;
     st.scissorX1=320;st.scissorY1=240;
     st.texScaleS=st.texScaleT=1.f;
     st.omH=GX_CYC_FILL<<GX_CYC_SHIFT;
-    const uint32_t dl[]={
+    uint32_t dl[16]={
         ((uint32_t)GX_SETFILLCOLOR<<24),0xf801f801u,
         ((uint32_t)GX_FILLRECT<<24)|(319u*4u<<12)|(239u*4u),0,
         ((uint32_t)GX_RDPSETOTHERMODE<<24),0,
@@ -37,10 +40,14 @@ static int fixture(const char *path){
         ((uint32_t)GX_TRI1<<24)|(0u<<16)|(2u<<8)|4u,0,
         ((uint32_t)GX_ENDDL<<24),0
     };
-    uint8_t page[4096]={0};FILE *f=fopen(path,"wb");
+    if(depth){
+        memmove(dl+8,dl+6,8*sizeof(*dl));
+        dl[5]=GX_RM_Z_CMP;dl[6]=(uint32_t)GX_GEOMETRYMODE<<24;dl[7]=GX_G_ZBUFFER;
+    }
+    uint8_t page[OOT_CAPTURE_PAGE]={0};FILE *f=fopen(path,"wb");
     if(!f)return 0;
     fwrite("OOTCAP1",1,8,f);write32(f,BASE);write32(f,BASE+SPAN);
-    write32(f,sizeof st);write32(f,2);
+    write32(f,sizeof st);write32(f,2+(depth?zpages:0));
     fwrite(&st,1,sizeof st,f);
     memcpy(page,dl,sizeof dl);write32(f,BASE);fwrite(page,1,sizeof page,f);
     memset(page,0,sizeof page);
@@ -49,7 +56,32 @@ static int fixture(const char *path){
         memcpy(page+i*16,pos[i],6);page[i*16+13]=255;page[i*16+15]=255;
     }
     write32(f,BASE+0x1000);fwrite(page,1,sizeof page,f);
+    if(depth){
+        const uint16_t near=(uint16_t)(gx_zcomp(65536u)<<2);
+        const uint16_t far=(uint16_t)(gx_zcomp(196608u)<<2);
+        for(unsigned i=0;i<zpages;++i){
+            for(unsigned j=0;j<sizeof page;j+=2){
+                const unsigned pixel=(i*OOT_CAPTURE_PAGE+j)/2;
+                const uint16_t z=pixel/320u<120u?near:far;
+                page[j]=(uint8_t)(z>>8);page[j+1]=(uint8_t)z;
+            }
+            write32(f,zaddr+i*OOT_CAPTURE_PAGE);fwrite(page,1,sizeof page,f);
+        }
+    }
     return fclose(f)==0;
+}
+/* Restored pages are sparse: bytes outside them are zero by construction,
+ * not valid guest depth. Only the capture's initial 320x240 Z image is
+ * eligible; state/contents for other targets are not inferred from it. */
+static int captured_depth_present(const oot_capture *capture){
+    const uint32_t addr=capture->state.zimgAddr,bytes=320u*240u*2u;
+    if(addr<BASE||addr>=capture->end||bytes>capture->end-addr)return 0;
+    uint8_t seen[SPAN/OOT_CAPTURE_PAGE]={0};
+    for(uint32_t i=0;i<capture->count;++i)
+        seen[(capture->pages[i].address-BASE)/OOT_CAPTURE_PAGE]=1;
+    for(uint32_t i=(addr-BASE)/OOT_CAPTURE_PAGE;i<=(addr-BASE+bytes-1u)/OOT_CAPTURE_PAGE;++i)
+        if(!seen[i])return 0;
+    return 1;
 }
 static int parse_probe(const char *s,int *x,int *y){
     char *end;long px=strtol(s,&end,10);
@@ -132,8 +164,9 @@ int oot_gpu_decal_selftest(void);
 int main(int argc,char **argv){
     if(argc>1&&!strcmp(argv[1],"--sequence"))return oot_sequence_cli(argc,argv);
     if(argc==2&&!strcmp(argv[1],"--selftest-decal"))return oot_gpu_decal_selftest()?0:1;
-    if(argc==3&&!strcmp(argv[1],"--fixture"))return fixture(argv[2])?0:1;
-    int arg=1,px=-1,py=-1,timing=0;
+    if(argc==3&&!strcmp(argv[1],"--fixture"))return fixture(argv[2],0)?0:1;
+    if(argc==3&&!strcmp(argv[1],"--fixture-depth"))return fixture(argv[2],1)?0:1;
+    int arg=1,px=-1,py=-1,timing=0,captured_depth=0;
     const char *fi_path=NULL;
     unsigned repeat=0;
     int profile=0,resident=0,inspect=0,experiment=OOT_DIAG_NORMAL;
@@ -143,6 +176,11 @@ int main(int argc,char **argv){
     }else if(argc>1&&!strcmp(argv[1],"--probe")){
         if(argc!=5||!parse_probe(argv[2],&px,&py)){fprintf(stderr,"invalid probe: expected X,Y within 320x240\n");return 2;}
         arg=3;
+    }else if(argc>1&&!strcmp(argv[1],"--captured-depth")){
+        if(argc!=5||(strcmp(argv[2],"keep")&&strcmp(argv[2],"far"))){
+            fprintf(stderr,"--captured-depth expects keep or far, capture and output\n");return 2;
+        }
+        arg=3;captured_depth=!strcmp(argv[2],"keep")?1:2;
     }else if(argc>1&&!strcmp(argv[1],"--timing")){arg=2;timing=1;}
     else if(argc>1&&(!strcmp(argv[1],"--repeat")||!strcmp(argv[1],"--profile")||
                      !strcmp(argv[1],"--resident")||!strcmp(argv[1],"--resident-profile"))){
@@ -161,11 +199,15 @@ int main(int argc,char **argv){
         arg=3;
     }
     if(argc-arg!=2||argv[arg][0]=='-'){
-        fprintf(stderr,"usage: %s [--interpolation FILE | --probe X,Y | --timing | --repeat N | --profile N | --resident N | --resident-profile N | --inspect | --experiment NAME] trusted-local.cap output.ppm\n",argv[0]);return 2;
+        fprintf(stderr,"usage: %s [--interpolation FILE | --probe X,Y | --captured-depth keep|far | --timing | --repeat N | --profile N | --resident N | --resident-profile N | --inspect | --experiment NAME] trusted-local.cap output.ppm\n",argv[0]);return 2;
     }
     double t=timing?oot_gpu_now_ms():0,load_ms=0,egl_ms=0,setup_ms=0,submit_ms=0;
     oot_capture capture;
     if(!oot_capture_read(argv[arg],&capture))return 1;
+    if(captured_depth&&!captured_depth_present(&capture)){
+        fprintf(stderr,"initial capture depth is absent, truncated or missing pages\n");
+        oot_capture_free(&capture);return 1;
+    }
     void *mem=oot_capture_map();
     if(!mem||!oot_capture_restore(mem,&capture)){
         oot_capture_unmap(mem);oot_capture_free(&capture);return 1;
@@ -191,6 +233,10 @@ int main(int argc,char **argv){
     }
     gx_rdp_init();gx_cap_load(&st);gx_hr_pass_begin();
     oot_gpu_start(r);
+    if(captured_depth&&!oot_gpu_replay_depth(st.zimgAddr,captured_depth==1)){
+        fprintf(stderr,"cannot configure captured depth comparison\n");
+        oot_gpu_stop();oot_capture_unmap(mem);return 1;
+    }
     if(!oot_gpu_diagnostics(0,inspect,experiment)||(px>=0&&!oot_gpu_set_probe(px,py))){
         oot_gpu_stop();oot_capture_unmap(mem);return 2;
     }

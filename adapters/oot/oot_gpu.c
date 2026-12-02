@@ -49,6 +49,8 @@ typedef struct {
     unsigned trace_binds;int trace,legacy_raster,legacy_blender,restore_depth,opaque_blender;
     uint64_t opaque_blend_draws;
     uint64_t depth_imports,depth_import_skipped;
+    uint32_t captured_depth_addr;
+    int captured_depth_keep;
     struct {uint32_t color_addr,depth_addr,color,depth,scratch;int phase,color_clear,depth_clear,valid;uint64_t draws,exports;} preview;
     int sc[4],failed,live,fi_pass,approx_blend,approx_depth,approx_fog,approx_alpha;
     uint64_t triangles,rectangles,uploads,bg_draws,bg_uploads,bg_hits,bg_resident,generation;
@@ -186,7 +188,11 @@ static int init_depth(Img *d){
         all_far=0;break;
     }
     int imported=0;
-    if(!all_far&&a.restore_depth&&a.live&&!a.fi_pass){
+    /* Replay opts in only for the fully captured initial Z target. Live
+     * import still follows its existing ownership/exclusion rules. */
+    const int replay_import=!a.live&&a.captured_depth_keep&&
+        d->addr==a.captured_depth_addr;
+    if(!all_far&&!a.fi_pass&&((a.restore_depth&&a.live)||replay_import)){
         if(depth_ram_available(d)){
             uint32_t *z=malloc((size_t)W*H*sizeof(*z));
             if(!z)return fail("depth import allocation");
@@ -817,6 +823,11 @@ int oot_gpu_start(rg64 *r){
     if(!r||(a.r&&a.r!=r))return 0;
     memset(&a,0,sizeof a);a.r=r;a.sc[0]=-1;a.probe_x=-1;a.bound_w=W;a.bound_h=H;return 1;
 }
+int oot_gpu_replay_depth(uint32_t address,int keep){
+    if(!a.r||a.live||a.fi_pass||a.nd||!valid_range(address,W*H*2u)||
+       !rg64_enable_sampled_depth(a.r))return 0;
+    a.captured_depth_addr=address;a.captured_depth_keep=!!keep;return 1;
+}
 int oot_gpu_live_start(rg64 *r){
     if(!r||a.r||!rg64_enable_sampled_depth(r)||!oot_gpu_start(r))return 0;
     a.live=1;const char *trace=getenv("RG64_ZC_TRACE");a.trace=trace&&strcmp(trace,"0");
@@ -1238,6 +1249,8 @@ void oot_gpu_stop(void){
         (unsigned long long)a.opaque_blend_draws);
     if(a.restore_depth)fprintf(stderr,"[oot-depth-init] imports=%llu skipped_dirty_alias=%llu\n",
         (unsigned long long)a.depth_imports,(unsigned long long)a.depth_import_skipped);
+    if(a.captured_depth_addr)fprintf(stderr,"[oot-replay-depth] mode=%s initial=%08x imports=%llu\n",
+        a.captured_depth_keep?"keep":"far",a.captured_depth_addr,(unsigned long long)a.depth_imports);
     if(a.r)rg64_destroy(a.r);
     for(unsigned i=0;i<MAX_BG;++i){free(resources.bg[i].raw);free(fi_resources.bg[i].raw);}
     memset(&resources,0,sizeof resources);memset(&fi_resources,0,sizeof fi_resources);
