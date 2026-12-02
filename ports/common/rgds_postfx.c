@@ -121,15 +121,32 @@ bool rgds_postfx_draw(RgdsPostfx *fx,GLuint texture,RgdsViewport v,
     glViewport(v.x,v.y,v.w,v.h);
     glUseProgram(fx->program); glBindVertexArray(fx->vao);
     glBindTexture(GL_TEXTURE_2D,texture);
-    const GLint filter=linear?GL_LINEAR:GL_NEAREST;
-    glSamplerParameteri(fx->sampler,GL_TEXTURE_MIN_FILTER,filter);
-    glSamplerParameteri(fx->sampler,GL_TEXTURE_MAG_FILTER,filter);
+    /* Program and sampler belong exclusively to this pass. Their values
+     * survive restoring the game's bindings, so unchanged settings require
+     * no driver parameter/uniform updates on subsequent frames. */
+    const bool first=!fx->settings_valid;
+    if(first||fx->linear!=linear){
+        const GLint filter=linear?GL_LINEAR:GL_NEAREST;
+        glSamplerParameteri(fx->sampler,GL_TEXTURE_MIN_FILTER,filter);
+        glSamplerParameteri(fx->sampler,GL_TEXTURE_MAG_FILTER,filter);
+        fx->linear=linear;
+    }
     glBindSampler(0,fx->sampler);
-    const GLfloat amounts[]={0.22f,0.40f,0.58f};
-    glUniform1i(fx->image,0);
-    glUniform2f(fx->output_size,(GLfloat)v.w,(GLfloat)v.h);
-    glUniform1i(fx->mode,(GLint)mode);
-    glUniform1f(fx->strength,amounts[strength]);
+    if(first)glUniform1i(fx->image,0);
+    if(first||fx->last_width!=v.w||fx->last_height!=v.h){
+        glUniform2f(fx->output_size,(GLfloat)v.w,(GLfloat)v.h);
+        fx->last_width=v.w;fx->last_height=v.h;
+    }
+    if(first||fx->last_mode!=mode){
+        glUniform1i(fx->mode,(GLint)mode);
+        fx->last_mode=mode;
+    }
+    if(first||fx->last_strength!=strength){
+        const GLfloat amounts[]={0.22f,0.40f,0.58f};
+        glUniform1f(fx->strength,amounts[strength]);
+        fx->last_strength=strength;
+    }
+    fx->settings_valid=true;
     glDrawArrays(GL_TRIANGLES,0,3);
     glBindSampler(0,(GLuint)sampler);
     glBindTexture(GL_TEXTURE_2D,(GLuint)bound);

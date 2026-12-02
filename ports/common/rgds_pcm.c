@@ -19,16 +19,16 @@ static void later(rgds_pcm *p, Uint32 now, const char *where, const char *detail
     p->retry_pending = 1;
 }
 
-static void service(rgds_pcm *p)
+static Uint32 service(rgds_pcm *p)
 {
     if (p->paused)
-        return;
+        return 0;
     const Uint32 now = SDL_GetTicks();
     if (p->id) {
         const Uint32 queued = SDL_GetQueuedAudioSize(p->id);
         if (SDL_GetAudioDeviceStatus(p->id) == SDL_AUDIO_STOPPED) {
             later(p, now, "device stopped", "SDL output disconnected");
-            return;
+            return 0;
         }
         if (queued < p->observed_queue && !p->drain_seen) {
             p->drain_seen=1;
@@ -39,13 +39,13 @@ static void service(rgds_pcm *p)
         else if (now - p->progress >= STALL_MS) {
             ++p->stalls;
             later(p, now, "queue stalled", "no PCM drained for 1500 ms");
-            return;
+            return 0;
         }
         p->observed_queue = queued;
-        return;
+        return queued;
     }
     if (p->retry_pending && !SDL_TICKS_PASSED(now, p->retry))
-        return;
+        return 0;
 
     if (!SDL_GetCurrentAudioDriver()) {
         const char *driver = SDL_getenv("SDL_AUDIODRIVER");
@@ -53,7 +53,7 @@ static void service(rgds_pcm *p)
          * override is useful for local testing without actual speakers. */
         if (SDL_AudioInit(driver && *driver ? driver : "alsa") != 0) {
             later(p, now, "SDL audio init", SDL_GetError());
-            return;
+            return 0;
         }
     }
 
@@ -68,7 +68,7 @@ static void service(rgds_pcm *p)
     p->id = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
     if (!p->id) {
         later(p, now, "SDL PCM open", SDL_GetError());
-        return;
+        return 0;
     }
     p->retry_pending = 0;
     p->progress = now;
@@ -79,6 +79,7 @@ static void service(rgds_pcm *p)
     const char *device = SDL_getenv("AUDIODEV");
     fprintf(stderr, "[rgds-audio] open #%u driver=%s route=%s mixer=%dHz s16le stereo\n",
             p->opens, SDL_GetCurrentAudioDriver(), device && *device ? device : "default", have.freq);
+    return 0;
 }
 
 void rgds_pcm_start(rgds_pcm *p, int rate)
@@ -127,15 +128,14 @@ void rgds_pcm_close(rgds_pcm *p)
 
 unsigned rgds_pcm_buffered(rgds_pcm *p)
 {
-    service(p);
-    return p->id ? SDL_GetQueuedAudioSize(p->id) / BYTES_PER_FRAME : 0;
+    return service(p) / BYTES_PER_FRAME;
 }
 
 void rgds_pcm_play(rgds_pcm *p, const uint8_t *data, size_t bytes)
 {
     if (p->paused || !data || !bytes || bytes % BYTES_PER_FRAME || bytes > INT_MAX)
         return;
-    service(p);
+    const Uint32 queued=service(p);
     const unsigned frames = (unsigned)bytes / BYTES_PER_FRAME;
     const Uint32 now = SDL_GetTicks();
     if (p->trace) {
@@ -146,7 +146,7 @@ void rgds_pcm_play(rgds_pcm *p, const uint8_t *data, size_t bytes)
                 p->peak = magnitude;
         }
     }
-    if (!p->id || SDL_GetQueuedAudioSize(p->id) / BYTES_PER_FRAME >= (unsigned)p->rate / 6) {
+    if (!p->id || queued / BYTES_PER_FRAME >= (unsigned)p->rate / 6) {
         p->dropped += frames;
         p->total_dropped += frames;
     } else if (SDL_QueueAudio(p->id, data, (Uint32)bytes) != 0) {

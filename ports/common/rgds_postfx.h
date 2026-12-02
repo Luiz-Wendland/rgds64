@@ -7,7 +7,9 @@
 typedef struct {
     GLuint program, vao, sampler;
     GLint image, output_size, mode, strength;
-    bool attempted;
+    bool attempted, settings_valid, linear;
+    unsigned last_mode,last_strength;
+    int last_width,last_height;
 } RgdsPostfx;
 bool rgds_postfx_draw(RgdsPostfx *fx, GLuint texture, RgdsViewport viewport,
                       unsigned mode, unsigned strength, bool linear);

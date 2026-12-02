@@ -393,3 +393,15 @@ the old per-swap HUD window and superseded N64-button mask are removed
 from its adapter only. Shared clock helpers remain for other ports and
 their regression tests. The SDL smoke now asserts a new measurement serial
 on resume using the actual collector. It navigates only working tabs.
+
+### Low-risk hot-path cleanup
+
+The optional postprocess owns its program and sampler. Cache uniform and
+sampler values across draws; on an unchanged viewport, mode, strength and
+filter, skip four uniform and two sampler parameter calls per filtered
+present. Do not skip the actual GL-state save/restore or change shader
+output. The EGL fixture verifies repeated output and settings transitions.
+PCM service returns the queue size it already sampled, removing redundant
+queue queries from buffered() and play(). The post-submit observation,
+retry, stall detection and pause semantics stay intact. No measured device
+FPS or CPU improvement is claimed from the reduced call count alone.

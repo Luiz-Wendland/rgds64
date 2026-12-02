@@ -58,7 +58,25 @@ int main(void)
         assert(a[0]<b[0]&&a[1]<b[1]);
         if (mode==RGDS_FX_CRT) { pixel(300,301,c); assert(c[0]>c[1]&&b[1]>b[0]); }
     }
-    rgds_postfx_destroy(&fx); assert(!fx.attempted&&!fx.program);
+    /* Repeated draws, mode, strength, viewport and sampler changes must
+     * not reuse stale settings or modify the game's texture parameters. */
+    unsigned char before[4],after[4];
+    pixel(301,300,before);
+    assert(rgds_postfx_draw(&fx,tex,v,RGDS_FX_CRT,2,false));
+    pixel(301,300,after);
+    for(unsigned i=0;i<4;i++)assert(before[i]==after[i]);
+    assert(fx.settings_valid&&fx.last_width==960&&fx.last_height==720);
+    assert(rgds_postfx_draw(&fx,tex,v,RGDS_FX_CRT,0,true));
+    pixel(301,300,after);
+    assert(after[0]>before[0]&&fx.linear&&fx.last_strength==0);
+    assert(rgds_postfx_draw(&fx,tex,(RgdsViewport){0,0,320,240},RGDS_FX_SCANLINES,2,false));
+    pixel(100,100,after);
+    assert(after[0]==255&&after[1]==255&&after[2]==255);
+    assert(fx.last_width==320&&fx.last_height==240&&!fx.linear);
+    assert(rgds_postfx_draw(&fx,tex,v,RGDS_FX_CRT,2,false));
+    pixel(301,300,after);
+    for(unsigned i=0;i<4;i++)assert(before[i]==after[i]);
+    rgds_postfx_destroy(&fx); assert(!fx.attempted&&!fx.program&&!fx.settings_valid);
     glDeleteTextures(1,&tex); glDeleteTextures(1,&sentinel);
     glDeleteVertexArrays(1,&vao); glDeleteSamplers(1,&sampler);
     assert(eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT));
