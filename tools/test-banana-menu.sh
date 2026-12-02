@@ -60,3 +60,6 @@ for panel in bottom top; do
     mkdir "$run/rich-$panel"
     (cd "$run/rich-$panel"; RGDS_SM64_OVERLAY=miyoo RGDS_TEST_RICH=1 RGDS_MENU_PANEL="$panel" timeout 12 "$run/stack")
 done
+
+mkdir "$run/basics"
+(cd "$run/basics"; RGDS_SM64_OVERLAY=miyoo RGDS_TEST_BASICS=1 RGDS_MENU_PANEL=bottom timeout 12 "$run/stack")

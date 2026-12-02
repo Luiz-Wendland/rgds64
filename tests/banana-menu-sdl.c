@@ -12,13 +12,15 @@
 #include "audio_sdl.h"
 #include "controller_api.h"
 #include "rgds_present_clock.h"
+#include "rgds_sm64_status.h"
 
 extern struct GfxWindowManagerAPI gfx_sdl;
 extern int rgds_sm64_fps(void);
 extern struct ControllerAPI controller_sdl;
 extern void __real_SDL_GL_SwapWindow(SDL_Window *window);
 static SDL_atomic_t phase, ticks, timer_checks, menu_visible, hud_visible, integer_border;
-static bool keyboard_start, expect_top, virtual_test, rich_test;
+static bool keyboard_start, expect_top, virtual_test, rich_test, basic_test;
+static SDL_atomic_t status_seen, cleared_status, fast_seen, normal_seen;
 static SDL_Joystick *joystick;
 static int virtual_device = -1;
 static SDL_AudioDeviceID audio_device;
@@ -63,6 +65,10 @@ void __wrap_rgds_sm64_audio_pause(bool paused)
 uint64_t __wrap_rgds_present_wait(RgdsPresentClock *clock, uint64_t now,
     uint64_t frequency, unsigned rate)
 {
+    if (basic_test && SDL_AtomicGet(&phase)==1) {
+        assert(rate==60);
+        SDL_AtomicSet(&fast_seen,1);
+    }
     if (virtual_test) {
         if (SDL_AtomicGet(&phase) < PAD_HELD) {
             assert(rate == 60);
@@ -118,6 +124,15 @@ void __wrap_SDL_GL_SwapWindow(SDL_Window *window)
     glReadPixels(24, expect_top ? 1515 : 747, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, hud);
     glReadPixels(2, 1152, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, border);
     assert(glGetError() == GL_NO_ERROR);
+    if (basic_test) {
+        assert(top[1]==255 && top[0]==0);
+        if (SDL_AtomicGet(&phase)==0 && (bottom[0]||bottom[1]||bottom[2]))
+            SDL_AtomicSet(&status_seen,1);
+        if (SDL_AtomicGet(&phase)==2 && !(bottom[0]||bottom[1]||bottom[2]))
+            SDL_AtomicSet(&cleared_status,1);
+        __real_SDL_GL_SwapWindow(window);
+        return;
+    }
     if (top[1] == 255 && !border[0] && !border[1] && !border[2])
         SDL_AtomicSet(&integer_border, 1);
     bool upper_game = top[1] == 255 && top[0] == 0;
@@ -263,6 +278,46 @@ static Uint32 drive_rich(Uint32 interval, void *unused)
     return interval;
 }
 
+/* Synthetic game ticks exercise the actual overlay and timing paths. */
+static Uint32 drive_basics(Uint32 interval,void *unused)
+{
+    (void)unused;
+    static int stage,frozen;
+    int n=SDL_AtomicGet(&ticks);
+    switch(stage){
+    case 0:
+        if(n<4||!SDL_AtomicGet(&status_seen))return interval;
+        tap(SDL_SCANCODE_ESCAPE);
+        break;
+    case 1:
+        frozen=n;
+        tap(SDL_SCANCODE_PAGEDOWN); /* Save -> Load */
+        tap(SDL_SCANCODE_PAGEDOWN); /* Load -> General */
+        tap(SDL_SCANCODE_DOWN); /* Fast-forward */
+        tap(SDL_SCANCODE_SPACE);
+        SDL_AtomicSet(&phase,1);
+        tap(SDL_SCANCODE_BACKSPACE);
+        break;
+    case 2:
+        if(n<frozen+4||!SDL_AtomicGet(&fast_seen))return interval;
+        tap(SDL_SCANCODE_ESCAPE);
+        break;
+    case 3:
+        tap(SDL_SCANCODE_SPACE); /* Fast-forward off */
+        SDL_AtomicSet(&phase,2);
+        tap(SDL_SCANCODE_BACKSPACE);
+        break;
+    default:
+        if(!SDL_AtomicGet(&normal_seen)||!SDL_AtomicGet(&cleared_status))return interval;
+        SDL_Event quit={.type=SDL_QUIT};
+        SDL_AtomicSet(&phase,3);
+        assert(SDL_PushEvent(&quit)==1);
+        return 0;
+    }
+    ++stage;
+    return interval;
+}
+
 static void pad_button(SDL_GameControllerButton id, bool held)
 {
     assert(!SDL_JoystickSetVirtualButton(joystick, id, held ? 1 : 0));
@@ -400,7 +455,20 @@ static void tick(void)
             }
         }
     }
-    if (SDL_AtomicGet(&phase) == 1) {
+    if (basic_test) {
+        int p=SDL_AtomicGet(&phase);
+        RgdsSm64Status s={.valid=p<2,.course=1,.level=9,.area=1,.act=2,
+            .lives=4,.coins=17,.stars=9,.power=6,.course_stars=3};
+        rgds_sm64_publish_status(&s);
+        if(p==1){
+            assert(rgds_sm64_fps()==30);
+            assert(SDL_GetAudioDeviceStatus(audio_device)==SDL_AUDIO_PAUSED);
+        }else if(p==2){
+            assert(rgds_sm64_fps()==60);
+            assert(SDL_GetAudioDeviceStatus(audio_device)==SDL_AUDIO_PLAYING);
+            SDL_AtomicSet(&normal_seen,1);
+        }
+    }else if (SDL_AtomicGet(&phase) == 1) {
         assert(rgds_sm64_fps() == 30);
         assert(!keyboard_start);
     }
@@ -425,6 +493,12 @@ static Uint32 finish(Uint32 interval, void *unused)
 
 static void check_at_exit(void)
 {
+    if(basic_test){
+        assert(SDL_AtomicGet(&phase)==3&&SDL_AtomicGet(&status_seen)&&
+            SDL_AtomicGet(&cleared_status)&&SDL_AtomicGet(&fast_seen)&&SDL_AtomicGet(&normal_seen));
+        puts("SM64 basics: cached companion, 2x target/current poses, muted PCM and normal resume passed");
+        return;
+    }
     assert(SDL_AtomicGet(&phase) == (virtual_test ? PAD_DONE : 2));
     assert(SDL_AtomicGet(&hud_visible) && SDL_AtomicGet(&menu_visible));
     FILE *f = fopen("rgds-menu.cfg", "r");
@@ -456,6 +530,7 @@ static void check_at_exit(void)
 int main(void)
 {
     rich_test = getenv("RGDS_TEST_RICH") != NULL;
+    basic_test = getenv("RGDS_TEST_BASICS") != NULL;
     assert(!SDL_setenv("SDL_VIDEODRIVER", "offscreen", 1));
     assert(!SDL_setenv("SDL_AUDIODRIVER", "dummy", 1));
     assert(!SDL_setenv("SM64_RGDS_STACK", "1", 1));
@@ -482,7 +557,9 @@ int main(void)
     }
     gfx_sdl.set_keyboard_callbacks(key_down, key_up, reset_keys);
     assert(atexit(check_at_exit) == 0);
-    if (virtual_test) {
+    if (basic_test) {
+        assert(SDL_AddTimer(150,drive_basics,NULL));
+    } else if (virtual_test) {
         assert(SDL_AddTimer(100, drive_pad, NULL));
     } else {
         assert(SDL_AddTimer(100, rich_test ? drive_rich : drive, NULL));
