@@ -7,6 +7,7 @@
 #include <defines.h>
 #include <course.h>
 #include "objects.h"
+#include <macros.h>
 #include "update_objects.h"
 #define gRaceState_AS_U16
 #include "main.h"

@@ -3,6 +3,7 @@
 #include <math.h>
 #include <string.h>
 #include "objects.h"
+#include <macros.h>
 #include "update_objects.h"
 #include <ultra64.h>
 #include <common_structs.h>
