@@ -245,7 +245,7 @@ static void sample_source(Source *s,unsigned mask,unsigned modes,unsigned i){
     emit(s,"ivec4 t%u=sample_tile(tex%u,transform%u,cm%u,clipwh%u,%s);\n",
          i,i,i,i,i,mode==2?"true":"false");
 }
-int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes,char *out,size_t n){
+int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes,int resident_decal,char *out,size_t n){
     if(!c||!out||!n||(cycles!=1&&cycles!=2))return 0;
     Source s={out,n,1};
     unsigned mask=rg64_combiner_textures(c,cycles);
@@ -255,8 +255,17 @@ int rg64_combiner_fragment(const rg64_combiner *c,unsigned cycles,unsigned modes
          "uniform vec4 transform0,transform1;uniform ivec4 cm0,cm1;uniform ivec2 clipwh0,clipwh1;\n"
          "uniform ivec4 prim,envc;uniform int lod,plod,alpha_ref,alpha_mode,coverage_alpha,target_height,fog_blend;uniform ivec4 fog_color;uniform int opaque_after_alpha_test;\n"
          "int cc(int a,int b,int c,int d){return clamp((((a-b)*c+128)>>8)+d,0,255);}\n");
+    if(resident_decal)emit(&s,"uniform highp sampler2D resident_z;\n");
     if(modes)tile_source(&s);
     emit(&s,"void main(){ivec4 comb=ivec4(0);ivec4 sh=ivec4(floor(clamp(affine_shade!=0?shade*gl_FragCoord.w:shade,0.0,1.0)*255.0+0.5));\n");
+    /* Read Z from a distinct immutable depth snapshot, never the active FBO.
+       Compute derivatives before discard. Bounded approximation: no N64 DZ
+       or hidden coverage; reject far-clear pixels that have no receiver. */
+    if(resident_decal)emit(&s,
+         "float z=gl_FragCoord.z*262143.0;\n"
+         "float tol=min(1023.0,16.0+2.0*(abs(dFdx(z))+abs(dFdy(z))));\n"
+         "float rz=texelFetch(resident_z,ivec2(gl_FragCoord.xy),0).r*262143.0;\n"
+         "if(rz>=262142.5||abs(z-rz)>tol)discard;\n");
     sample_source(&s,mask,modes,0);
     sample_source(&s,mask,modes,1);
     if(cycles==2)cycle(&s,&c->cy[0],0,"comb");

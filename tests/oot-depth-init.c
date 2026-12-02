@@ -70,9 +70,10 @@ static void set_test_material(uint32_t shadow_mode,int textured){
 }
 int main(int argc,char **argv){
     int legacy=argc==2&&!strcmp(argv[1],"--legacy"),rc=1,started=0;
-    const int textured=argc==2&&!strcmp(argv[1],"--resident-path");
+    const int next=argc==2&&(!strcmp(argv[1],"--next-shadow")||!strcmp(argv[1],"--next-path"));
+    const int textured=argc==2&&(!strcmp(argv[1],"--resident-path")||!strcmp(argv[1],"--next-path"));
     const int sloped=textured||(argc==2&&!strcmp(argv[1],"--resident-slope"));
-    const int resident=sloped||(argc==2&&!strcmp(argv[1],"--resident-shadow"));
+    const int resident=next||sloped||(argc==2&&!strcmp(argv[1],"--resident-shadow"));
     rg64 *r=NULL;
     void *mem=mmap((void*)(uintptr_t)BASE,SPAN,PROT_READ|PROT_WRITE,
                    MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0);
@@ -170,12 +171,12 @@ int main(int argc,char **argv){
         const int slope=sloped?16:0;
         /* 96 exceeds slope allowance; 40 is inside the allowance but
          * crosses a packed Z14 step for the ordinary-depth control. */
-        const int offsets[]={sloped?-24:-8,sloped?24:8,96,40};
-        const unsigned cases=sloped?4:2;
-        for(int bias=0;bias<=1;bias++)for(unsigned n=0;n<cases;n++){
+        const int offsets[]={sloped?-24:-8,sloped?24:8,96,next&&!sloped?80:40,-96};
+        const unsigned cases=next?5:sloped?4:2;
+        for(int bias=next?2:0;bias<=(next?2:1);bias++)for(unsigned n=0;n<cases;n++){
             const int delta=offsets[n],ordinary=n==3;
             const uint32_t mode=ordinary?(shadow_mode&~GX_RM_ZMODE_MASK):shadow_mode;
-            CHECK(oot_gpu_diagnostics(0,0,bias?OOT_DIAG_DECAL_TOLERANCE:OOT_DIAG_NORMAL));
+            CHECK(oot_gpu_diagnostics(0,0,next?OOT_DIAG_DECAL_RESIDENT:bias?OOT_DIAG_DECAL_TOLERANCE:OOT_DIAG_NORMAL));
             CHECK(oot_gpu_live_invalidate(FB,320*240*2));
             CHECK(oot_gpu_live_invalidate(Z,320*240*2));
             for(int y=0;y<240;y++)for(int x=0;x<320;x++){
@@ -202,8 +203,12 @@ int main(int argc,char **argv){
             }
             set_test_material(mode,textured);
             select_fb(FB);CHECK(oot_gpu_live_begin_task());
+            rg64_stats before_decal,after_decal;
+            CHECK(rg64_get_stats(r,&before_decal));
             draw_quad(v);
             CHECK(oot_gpu_live_end_task());
+            CHECK(rg64_get_stats(r,&after_decal)&&after_decal.readbacks==before_decal.readbacks);
+            if(next)CHECK(after_decal.draw_calls==before_decal.draw_calls+1);
             uint32_t addresses[16];unsigned count=0;
             CHECK(oot_gpu_live_sync(FB,320*240*2,addresses,16,&count)&&count==1);
             uint32_t depths[4];CHECK(oot_gpu_live_depth_many(Z,xy,4,depths));
@@ -212,8 +217,9 @@ int main(int argc,char **argv){
                 const unsigned p=pixel(xy[i][0],xy[i][1]);
                 const uint16_t want=get16(ref+p)&0xfffeu,got=get16(fb+p)&0xfffeu;
                 const uint16_t visible=textured?(xy[i][1]<120?0xa208u:0x4518u):0x101eu;
-                CHECK(want==(occluded||n>=2?0x003eu:visible));
-                CHECK(got==(!bias&&delta>0?0x003eu:want));
+                if(next)fprintf(stderr,"next case=%u delta=%d xy=%d,%d donor=%04x GLES=%04x\n",n,delta,xy[i][0],xy[i][1],want,got);
+                CHECK(want==(occluded||n==2||n==3?0x003eu:visible));
+                CHECK(got==((next&&n==4)||(!bias&&delta>0)?0x003eu:want));
                 const uint32_t expected_depth=resident?
                     gx_zcomp(zbase+slope*xy[i][0]+slope/2-(occluded?512:0))<<2:get16(z+p);
                 CHECK(depths[i]==expected_depth); /* Read-only decal. */

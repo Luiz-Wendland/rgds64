@@ -545,7 +545,13 @@ void oot_gpu_tri(const GxVtx *p,const GxVtx *q,const GxVtx *r){
         zmin=fminf(p->sz,fminf(q->sz,r->sz));zmax=fmaxf(p->sz,fmaxf(q->sz,r->sz));
         if(!probe_begin(&probe,x0,y0,x1,y1))return;
     }
-    if(!rg64_submit_material(a.r,&s,&m,v,3)){fail("triangle submission");return;}
+    const int resident_decal=a.experiment==OOT_DIAG_DECAL_RESIDENT&&s.depth_test&&!s.depth_write&&
+                             (gx.omL&GX_RM_ZMODE_MASK)==GX_RM_ZMODE_DEC;
+    if(!(resident_decal?rg64_submit_resident_decal(a.r,&s,&m,v,3):
+                         rg64_submit_material(a.r,&s,&m,v,3))){
+        fail(resident_decal?"resident decal submission":"triangle submission");return;
+    }
+    if(resident_decal)a.experiment_changes++;
     mark_color_write();if(s.depth_write)depth_triangle(p,q,r);
     if(!probe_end(&probe,"triangle",&s,zmin,zmax))return;
     a.triangles++;
@@ -856,8 +862,9 @@ int oot_gpu_live_start(rg64 *r){
     fprintf(stderr,"[zc-blend] donor_fog_and_dither=%d\n",!a.legacy_blender);
     const char *decal=getenv("RG64_ZC_DECAL_TOLERANCE");
     if(decal&&!strcmp(decal,"1"))a.experiment=OOT_DIAG_DECAL_TOLERANCE;
+    if(decal&&!strcmp(decal,"resident"))a.experiment=OOT_DIAG_DECAL_RESIDENT;
     fprintf(stderr,"[zc-raster] affine_shade=%d quarter_pixel=%d decal_experiment=%d\n",
-        !a.legacy_raster,!a.legacy_raster,a.experiment==OOT_DIAG_DECAL_TOLERANCE);
+        !a.legacy_raster,!a.legacy_raster,a.experiment);
     return 1;
 }
 int oot_gpu_live_begin_task(void){
@@ -1086,7 +1093,7 @@ void oot_gpu_clear_live_probe(uint32_t task){
     a.probe_x=-1;
 }
 int oot_gpu_diagnostics(int profile,int inspect,int experiment){
-    if(!a.r||experiment<OOT_DIAG_NORMAL||experiment>OOT_DIAG_DECAL_TOLERANCE)return 0;
+    if(!a.r||experiment<OOT_DIAG_NORMAL||experiment>OOT_DIAG_DECAL_RESIDENT)return 0;
     a.profile=!!profile;a.inspect=!!inspect;a.experiment=experiment;
     return !profile||rg64_profile_begin(a.r);
 }

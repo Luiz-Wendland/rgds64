@@ -50,7 +50,7 @@ struct rg64 {
     size_t capacity, stream_used;
     /* This context is exclusively owned by RGDS64. All mutations of these
      * GL states must go through the helpers below. */
-    GLuint current_program, bound_textures[2];
+    GLuint current_program, bound_textures[3];
     unsigned active_unit;
     int depth_enabled, depth_write, depth_func, blend_enabled, blend_func_set;
     int basic_affine;
@@ -62,7 +62,8 @@ struct rg64 {
     size_t batch_count;
     rg64_state batch_state;
     rg64_material batch_material;
-    int batch_has_material;
+    int batch_has_material,batch_resident_decal;
+    uint32_t decal_scratch,decal_source;
     rg64_stats stats;
     rg64_profile profile;
     int profiling, failed;
@@ -94,7 +95,7 @@ static void sample_texture(rg64 *r,unsigned unit,GLuint id){
 }
 static void delete_texture(rg64 *r,GLuint id){
     glDeleteTextures(1,&id);
-    for(unsigned i=0;i<2;++i)if(r->bound_textures[i]==id)r->bound_textures[i]=0;
+    for(unsigned i=0;i<3;++i)if(r->bound_textures[i]==id)r->bound_textures[i]=0;
 }
 static void depth_mask(rg64 *r,int enabled){
     if(r->depth_write!=enabled){glDepthMask(enabled?GL_TRUE:GL_FALSE);r->depth_write=enabled;}
@@ -159,9 +160,10 @@ static GLuint shader(GLenum type, const char *source, char *out, size_t n) {
     return s;
 }
 static const char *vertex_source = "#version 300 es\nlayout(location=0) in vec4 p;layout(location=1) in vec2 uv;layout(location=2) in vec4 c;out vec2 t;out vec4 shade;uniform highp int affine_shade;void main(){gl_Position=p;t=uv;shade=affine_shade!=0?c*p.w:c;}\n";
-static MaterialProgram *material_program(rg64 *r,const rg64_material *m){
+static MaterialProgram *material_program(rg64 *r,const rg64_material *m,int resident_decal){
     uint32_t w0=m->combine_w0&0xffffffu;
-    unsigned modes=m->tile[0].mode|((unsigned)m->tile[1].mode<<2);
+    unsigned tile_modes=m->tile[0].mode|((unsigned)m->tile[1].mode<<2);
+    unsigned modes=tile_modes|(resident_decal?16u:0u);
     MaterialProgram *slot=&r->shaders[0];
     for(unsigned i=0;i<PROGRAM_CACHE_SIZE;++i){
         MaterialProgram *p=&r->shaders[i];
@@ -176,7 +178,7 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m){
     rg64_combiner c;
     char fragment[8192],log[1024]="shader compile failed";
     rg64_decode_combiner(&c,w0,m->combine_w1);
-    if(!rg64_combiner_fragment(&c,m->cycles,modes,fragment,sizeof fragment))return NULL;
+    if(!rg64_combiner_fragment(&c,m->cycles,tile_modes,resident_decal,fragment,sizeof fragment))return NULL;
     GLuint v=shader(GL_VERTEX_SHADER,vertex_source,log,sizeof log);
     if(!v){fprintf(stderr,"rgds64: %s\n",log);return NULL;}
     GLuint f=shader(GL_FRAGMENT_SHADER,fragment,log,sizeof log);
@@ -200,6 +202,7 @@ static MaterialProgram *material_program(rg64 *r,const rg64_material *m){
     slot->clipwh[0]=glGetUniformLocation(program,"clipwh0");
     slot->clipwh[1]=glGetUniformLocation(program,"clipwh1");
     use_program(r,program);uniform1(r,slot->tex0,0);uniform1(r,slot->tex1,1);
+    if(resident_decal)uniform1(r,glGetUniformLocation(program,"resident_z"),2);
     if(r->profiling){r->profile.shader_builds++;r->profile.shader_build_ns+=profile_elapsed(started);}
     return slot;
 }
@@ -386,6 +389,7 @@ int rg64_clear(rg64 *r,unsigned mask,const float rgba[4],float depth){
         glClearColor(rgba[0],rgba[1],rgba[2],rgba[3]);bits|=GL_COLOR_BUFFER_BIT;
     }
     if(mask&RG64_CLEAR_DEPTH){
+        if(r->active_depth==r->decal_source)r->decal_source=0;
         depth_mask(r,1);glClearDepthf(depth);bits|=GL_DEPTH_BUFFER_BIT;
     }
     glClear(bits);int ok=glGetError()==GL_NO_ERROR;
@@ -508,6 +512,7 @@ int rg64_depth_upload(rg64 *r,uint32_t id,const uint32_t *samples,size_t count){
     bind_texture(r,0,id);
     glTexSubImage2D(GL_TEXTURE_2D,0,0,0,p->width,p->height,
                     GL_DEPTH_COMPONENT,GL_UNSIGNED_INT,samples);
+    if(id==r->decal_source)r->decal_source=0;
     if(!gl_ok("sampled depth upload"))return 0;
     r->stats.upload_bytes+=(uint64_t)count*sizeof(*samples);
     return 1;
@@ -546,6 +551,7 @@ int rg64_bind_target(rg64 *r,uint32_t color,uint32_t depth){
 }
 static int delete_image(rg64 *r,uint32_t id,int depth){
     if(!r||!id||id==(depth?r->active_depth:r->active_color)||!rg64_flush(r))return 0;
+    if(depth&&id==r->decal_source)r->decal_source=0;
     Image **p=depth?&r->depths:&r->colors;
     while(*p&&(*p)->id!=id)p=&(*p)->next;
     if(!*p)return 0;
@@ -599,6 +605,7 @@ int rg64_copy_depth(rg64 *r,uint32_t dst,uint32_t src){
     glDrawBuffers(1,&color);
     glBindFramebuffer(GL_FRAMEBUFFER,r->active_color?r->target_fbo:0);
     if(r->scissor_enabled)glEnable(GL_SCISSOR_TEST);
+    if(dst==r->decal_source||dst==r->decal_scratch)r->decal_source=0;
     return ok&&gl_ok("scratch depth copy");
 }
 static int init_present(rg64 *r){
@@ -860,10 +867,10 @@ static int valid_draw(const rg64 *r,const rg64_state *s,const rg64_material *m,c
     }
     return !m||((m->cycles==1||m->cycles==2)&&valid_tile(&m->tile[0])&&valid_tile(&m->tile[1]));
 }
-static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count){
+static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count,int resident_decal){
     if(!valid_draw(r,s,m,v,count))return 0;
     size_t bytes=count*sizeof *v;
-    MaterialProgram *p=m?material_program(r,m):NULL;
+    MaterialProgram *p=m?material_program(r,m,resident_decal):NULL;
     if(m&&!p)return 0;
     uint64_t started=profile_start(r);
     if(m){
@@ -892,6 +899,7 @@ static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
         p->last=*m;p->last_affine=affine;p->uniforms_valid=1;
         if(p->textures&1)sample_texture(r,0,s->texture?s->texture:r->black);
         if(p->textures&2)sample_texture(r,1,m->texture1?m->texture1:r->black);
+        if(resident_decal)sample_texture(r,2,r->decal_scratch);
     }else{
         use_program(r,r->program);
         int affine=!!s->affine_shade;
@@ -914,6 +922,7 @@ static int draw_now(rg64 *r,const rg64_state *s,const rg64_material *m,const rg6
     glBufferSubData(GL_ARRAY_BUFFER,(GLintptr)r->stream_used,(GLsizeiptr)bytes,v);
     apply_draw_state(r,s);
     glDrawArrays(GL_TRIANGLES,(GLint)(r->stream_used/sizeof *v),(GLsizei)count);
+    if(s->depth_write&&r->active_depth==r->decal_source)r->decal_source=0;
     r->stream_used+=bytes;
     if(!gl_ok("draw triangles"))return 0;
     r->stats.draw_calls++;r->stats.triangles+=count/3;r->stats.upload_bytes+=bytes;
@@ -949,7 +958,7 @@ static int flush_pending(rg64 *r,int reason){
     if(reason==FLUSH_STATE)r->stats.flush_state++;
     else if(reason==FLUSH_CAPACITY)r->stats.flush_capacity++;
     else r->stats.flush_boundary++;
-    if(!draw_now(r,&r->batch_state,r->batch_has_material?&r->batch_material:NULL,r->batch,n)){
+    if(!draw_now(r,&r->batch_state,r->batch_has_material?&r->batch_material:NULL,r->batch,n,r->batch_resident_decal)){
         r->failed=1;return 0;
     }
     return 1;
@@ -959,15 +968,15 @@ int rg64_get_stats(const rg64 *r,rg64_stats *out){
     if(!r||!out)return 0;
     *out=r->stats;return 1;
 }
-static int submit(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count){
+static int submit(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count,int resident_decal){
     if(!valid_draw(r,s,m,v,count))return 0;
-    if(r->batch_count&&(!state_equal(s,&r->batch_state)||!!m!=r->batch_has_material||
+    if(r->batch_count&&(resident_decal!=r->batch_resident_decal||!state_equal(s,&r->batch_state)||!!m!=r->batch_has_material||
        (m&&!material_equal(m,&r->batch_material)))){
         if(!flush_pending(r,FLUSH_STATE))return 0;
     }
     while(count){
         if(!r->batch_count){
-            r->batch_state=*s;r->batch_has_material=!!m;
+            r->batch_state=*s;r->batch_has_material=!!m;r->batch_resident_decal=resident_decal;
             if(m)r->batch_material=*m;
         }
         size_t space=BATCH_VERTICES-r->batch_count,n=count<space?count:space;
@@ -978,16 +987,36 @@ static int submit(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_
     return 1;
 }
 int rg64_submit(rg64 *r,const rg64_state *s,const rg64_vertex *v,size_t count){
-    return submit(r,s,NULL,v,count);
+    return submit(r,s,NULL,v,count,0);
 }
 int rg64_submit_material(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count){
-    return m&&submit(r,s,m,v,count);
+    return m&&submit(r,s,m,v,count,0);
+}
+int rg64_submit_resident_decal(rg64 *r,const rg64_state *s,const rg64_material *m,
+                               const rg64_vertex *v,size_t count){
+    if(!m||!valid_draw(r,s,m,v,count)||!r->sampled_depth||!r->active_depth||
+       !s->depth_test||s->depth_write)return 0;
+    /* A queued depth-writing batch may not have invalidated the snapshot
+       yet. Flush it before testing the cached source; preserve decal runs. */
+    if(r->batch_count&&r->batch_state.depth_write&&!rg64_flush(r))return 0;
+    if(r->decal_source!=r->active_depth){
+        Image *scratch=find_image(r->depths,r->decal_scratch);
+        if(scratch&&(scratch->width!=r->width||scratch->height!=r->height)){
+            if(!rg64_depth_delete(r,r->decal_scratch))return 0;
+            r->decal_scratch=0;
+        }
+        if(!r->decal_scratch)r->decal_scratch=rg64_depth_create(r,r->width,r->height);
+        if(!r->decal_scratch||!rg64_copy_depth(r,r->decal_scratch,r->active_depth))return 0;
+        r->decal_source=r->active_depth;
+    }
+    rg64_state candidate=*s;candidate.depth_test=0;
+    return submit(r,&candidate,m,v,count,1);
 }
 int rg64_draw(rg64 *r,const rg64_state *s,const rg64_vertex *v,size_t count){
-    return valid_draw(r,s,NULL,v,count)&&rg64_flush(r)&&draw_now(r,s,NULL,v,count);
+    return valid_draw(r,s,NULL,v,count)&&rg64_flush(r)&&draw_now(r,s,NULL,v,count,0);
 }
 int rg64_draw_material(rg64 *r,const rg64_state *s,const rg64_material *m,const rg64_vertex *v,size_t count){
-    return m&&valid_draw(r,s,m,v,count)&&rg64_flush(r)&&draw_now(r,s,m,v,count);
+    return m&&valid_draw(r,s,m,v,count)&&rg64_flush(r)&&draw_now(r,s,m,v,count,0);
 }
 int rg64_present_layer(rg64 *r,uint32_t src,int x,int y,int w,int h,int linear){
     if(!r||!find_image(r->colors,src)||x<0||y<0||w<=0||h<=0||

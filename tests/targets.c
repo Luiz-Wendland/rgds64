@@ -109,6 +109,43 @@ done:
     eglTerminate(display);
     return rc==0;
 }
+static int resident_decal_lifetime(void){
+    char err[512];
+    rg64 *r=rg64_create(4,4,err,sizeof err);
+    if(!r){fprintf(stderr,"%s\n",err);return 0;}
+    int rc=1;
+    const uint8_t red[4]={255,0,0,255},green[4]={0,255,0,255},blue[4]={0,0,255,255};
+    const float blue_bg[4]={0,0,1,1};
+    const rg64_state receiver={.depth_test=1,.depth_write=1},decal={.depth_test=1};
+    const rg64_material shade={.cycles=1,.combine_w0=(15u<<5)|31u,
+        .combine_w1=(15u<<24)|(7u<<21)|(7u<<18)|(4u<<6)|(7u<<3)|4u};
+    rg64_vertex v[3];
+    CHECK(rg64_enable_sampled_depth(r));
+    uint32_t c=rg64_color_create(r,4,4),z=rg64_depth_create(r,4,4);
+    CHECK(c&&z&&rg64_bind_target(r,c,z)&&rg64_begin(r,blue_bg));
+    /* Cleared Z is not a receiver. */
+    triangle(v,0.f,red);
+    CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
+    CHECK(pixel(r,4,4,1,1,blue));
+    /* New queued receiver invalidates the snapshot before the next decal,
+       even across no target bind or explicit caller flush. */
+    triangle(v,.25f,blue);CHECK(rg64_submit(r,&receiver,v,3));
+    triangle(v,.25f,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
+    CHECK(pixel(r,4,4,1,1,red));
+    triangle(v,-.25f,blue);CHECK(rg64_submit(r,&receiver,v,3));
+    triangle(v,.25f,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
+    CHECK(pixel(r,4,4,1,1,blue));
+    triangle(v,-.25f,green);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
+    CHECK(pixel(r,4,4,1,1,green));
+    /* A depth-only clear must invalidate even though color is untouched. */
+    CHECK(rg64_clear(r,RG64_CLEAR_DEPTH,NULL,1.f));
+    triangle(v,-.25f,red);CHECK(rg64_submit_resident_decal(r,&decal,&shade,v,3));
+    CHECK(pixel(r,4,4,1,1,green));
+    rc=0;
+done:
+    rg64_destroy(r);
+    return rc==0;
+}
 int main(void){
     char err[1024];
     rg64 *r=rg64_create(4,4,err,sizeof err);
@@ -156,6 +193,7 @@ int main(void){
     rc=0;puts("shared depth, ordered batching, resident blits, scissor and feedback guards passed");
 done:
     rg64_destroy(r);
+    if(!rc&&!resident_decal_lifetime())rc=1;
     if(!rc&&!borrowed_context())rc=1;
     if(!rc)puts("borrowed EGL context and GPU presentation passed");
     return rc;

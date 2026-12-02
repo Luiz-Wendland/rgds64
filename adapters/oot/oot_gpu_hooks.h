@@ -17,7 +17,7 @@ void oot_gpu_clear_live_probe(uint32_t task);
 int oot_gpu_replay_depth(uint32_t address,int keep);
 /* A/B experiments intentionally change output, never normal gameplay. */
 enum { OOT_DIAG_NORMAL, OOT_DIAG_DECAL_NO_DEPTH, OOT_DIAG_DECAL_NO_ALPHA,
-       OOT_DIAG_SKIP_BLENDED_FILL, OOT_DIAG_DECAL_TOLERANCE };
+       OOT_DIAG_SKIP_BLENDED_FILL, OOT_DIAG_DECAL_TOLERANCE, OOT_DIAG_DECAL_RESIDENT };
 int oot_gpu_diagnostics(int profile,int inspect,int experiment);
 /* Finish the display list, expose its GPU-resident color image, and do
  * not wait/read pixels. The ID is valid until task reset/destruction;
