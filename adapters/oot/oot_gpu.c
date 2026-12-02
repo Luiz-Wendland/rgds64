@@ -1676,16 +1676,16 @@ int oot_gpu_live_intermediate(uint32_t dl,uint32_t *id,uint32_t *addr){return li
 int oot_gpu_live_intermediate_readonly(uint32_t dl,uint32_t *id,uint32_t *addr){return live_intermediate(dl,id,addr,1);}
 void oot_gpu_stop(void){
     if(fi_metrics.passes){
-        fprintf(stderr,"[native-fi-copy] passes=%llu color_copies=%llu depth_copies=%llu color_avoided=%llu depth_avoided=%llu full_color=%llu full_depth=%llu texture_hits=%llu texture_misses=%llu texture_upload_bytes=%llu\\n",
+        fprintf(stderr,"[native-fi-copy] passes=%llu color_copies=%llu depth_copies=%llu color_avoided=%llu depth_avoided=%llu full_color=%llu full_depth=%llu texture_hits=%llu texture_misses=%llu texture_upload_bytes=%llu\n",
             (unsigned long long)fi_metrics.passes,(unsigned long long)fi_metrics.color_copies,(unsigned long long)fi_metrics.depth_copies,
             (unsigned long long)fi_metrics.color_avoided,(unsigned long long)fi_metrics.depth_avoided,
             (unsigned long long)fi_metrics.full_color,(unsigned long long)fi_metrics.full_depth,
             (unsigned long long)fi_metrics.texture_hits,(unsigned long long)fi_metrics.texture_misses,
             (unsigned long long)fi_metrics.texture_upload_bytes);
     }
-    for(unsigned i=0;i<fi_reason_count;i++)fprintf(stderr,"[native-fi-reject] reason=%s count=%llu first_cmd=%08x\\n",
+    for(unsigned i=0;i<fi_reason_count;i++)fprintf(stderr,"[native-fi-reject] reason=%s count=%llu first_cmd=%08x\n",
         fi_reasons[i].name,(unsigned long long)fi_reasons[i].count,fi_reasons[i].cmd);
-    if(fi_reason_overflow)fprintf(stderr,"[native-fi-reject] reason=other count=%llu\\n",(unsigned long long)fi_reason_overflow);
+    if(fi_reason_overflow)fprintf(stderr,"[native-fi-reject] reason=other count=%llu\n",(unsigned long long)fi_reason_overflow);
     memset(&fi_metrics,0,sizeof fi_metrics);fi_reason_count=0;fi_reason_overflow=0;fi_last_reason=NULL;
     if(a.depth_tmem)fprintf(stderr,"[oot-depth-tmem] exports=%llu far_exports=%llu hits=%llu\n",
         (unsigned long long)a.tmem_depth_exports,(unsigned long long)a.tmem_depth_far_exports,(unsigned long long)a.tmem_depth_hits);

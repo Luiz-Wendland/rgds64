@@ -8,4 +8,11 @@ static inline int rgds_fi_due(unsigned mask,uint64_t age){
     for(int i=2;i>=0;i--)if((mask&(1u<<i))&&age>=(uint64_t)i*16666667u)return i;
     return -1;
 }
+/* Once the VI has admitted an immutable group, prefer a late canonical
+ * frame over replaying expired intermediate poses. Never return an old
+ * intermediate after the 50 ms group deadline. */
+static inline int rgds_fi_due_delivery(unsigned mask,uint64_t age){
+    if(age>=50000000u)return (mask&4u)?2:-2;
+    return rgds_fi_due(mask,age);
+}
 #endif

@@ -23,6 +23,11 @@
 
 enum { TASK,SYNC,INVALIDATE,DEPTH,STATS,PRESENT };
 typedef struct {
+    uint64_t tasks,canonical,intermediate,drop_canonical,drop_intermediate,groups,late_canonical,superseded,no_batch;
+    uint64_t intervals,interval_ns,max_ns;
+} FrameMode;
+static unsigned mode_index(unsigned fps){return fps==60?2u:fps==30?1u:0u;}
+typedef struct {
     int op;
     uintptr_t addr;
     uint32_t bytes,*commands,*words;
@@ -64,6 +69,10 @@ struct rg64_oot_local {
     uint64_t task_serial,fi_start,fi_dropped,fi_swaps,fi_draws;
     uint64_t fi_cancel_generation,fi_late,fi_no_batch;
     unsigned fi_slot,fi_active;
+    int delivery;
+    FrameMode frame_mode[3];
+    uint64_t mode_last_swap,window_canonical,window_intermediate,window_drop;
+    unsigned window_target;
 #ifdef RG64_HAVE_DOBRA
     DobraOutput dobra;
     int dobra_enabled;
@@ -107,6 +116,8 @@ static int init(void *p){
     rg64_oot_local *s=p;rg64_oot_local_config *c=&s->config;
     s->width=(int)c->width;s->height=(int)c->height;
     rgds_telemetry_empty(&s->sensors);
+    const char *delivery=getenv("RGDS_NATIVE_FI_DELIVERY");
+    s->delivery=!delivery||strcmp(delivery,"0");
     const char *pace=getenv("RGDS_NATIVE_PACE");
     s->pace=c->window&&!c->swap_interval&&pace&&!strcmp(pace,"1");
     const char *trace=getenv("RGDS_NATIVE_VISUAL_TRACE");
@@ -131,9 +142,17 @@ static int init(void *p){
     return 1;
 }
 static int tick(void *p);
+static FrameMode *active_mode(rg64_oot_local *s){return &s->frame_mode[mode_index(s->fi[s->fi_slot].mode)];}
+static void drop_fi(rg64_oot_local *s,unsigned mask){
+    FrameMode *m=active_mode(s);
+    for(unsigned i=0;i<3;i++)if(mask&(1u<<i)){
+        s->fi_dropped++;
+        if(i==2)m->drop_canonical++;else m->drop_intermediate++;
+    }
+}
 static void cancel_fi(rg64_oot_local *s){
-    for(unsigned i=0;i<3;i++)if(s->fi_active&(1u<<i))s->fi_dropped++;
-    s->fi_active=0;
+    if(s->fi_active)drop_fi(s,s->fi_active);
+    s->fi_active=0;rg64_oot_native_fi_cancel(s->native);
 }
 static int read_stats(rg64_oot_local *s,rg64_oot_local_stats *out){
     if(!out||!rg64_oot_native_stats(s->native,&out->gpu,&out->tasks,&out->submitted_presents))return 0;
@@ -149,7 +168,8 @@ static int dispatch(void *p,void *request){
     case TASK:{
         /* Let due resident subframes submit before a new synchronous task
          * occupies the graphics owner. Never wait for a future deadline. */
-        if(s->fi_active&&!tick(s))return 0;
+        uint32_t latest=(uint32_t)(atomic_load_explicit(&s->vi,memory_order_acquire)>>32);
+        if((s->fi_active||(s->delivery&&(s->pending||latest!=s->vi_seen)))&&!tick(s))return 0;
         unsigned slot=(unsigned)((s->task_serial+1)%3u);
         if(s->fi_active&&s->fi_slot==slot)cancel_fi(s);
         Rg64NativeFiBatch *b=&s->fi[slot];b->mask=0;
@@ -157,13 +177,17 @@ static int dispatch(void *p,void *request){
         if(r->fi_mode>20&&!menu_open(ui)&&view_fps(ui)==r->fi_mode)
             ok=rg64_oot_native_task_fi(s->native,r->addr,r->commands,r->fi_mode,r->pose1,r->pose2,r->pose_bytes,b);
         else ok=rg64_oot_native_task(s->native,r->addr,r->commands);
-        if(ok){s->task_serial++;if(r->stats)ok=read_stats(s,r->stats);}
+        if(ok){s->task_serial++;if(!menu_open(ui))s->frame_mode[mode_index(view_fps(ui))].tasks++;
+            if(r->stats)ok=read_stats(s,r->stats);}
         break;}
     case SYNC:
         ok=rg64_oot_native_sync(s->native,r->addr,r->bytes);
         if(ok)s->color_syncs++;
         break;
-    case INVALIDATE:ok=rg64_oot_native_invalidate(s->native,r->addr,r->bytes);break;
+    case INVALIDATE:
+        if(s->fi_active&&r->bytes&&r->addr<(uint64_t)s->fi[s->fi_slot].addr+RG64_OOT_COLOR_BYTES&&
+           (uint64_t)r->addr+r->bytes>s->fi[s->fi_slot].addr)cancel_fi(s);
+        ok=rg64_oot_native_invalidate(s->native,r->addr,r->bytes);break;
     case DEPTH:
         ok=rg64_oot_native_depth(s->native,r->addr,r->xy,r->count,r->words);
         if(ok)s->depth_queries+=r->count;
@@ -372,6 +396,7 @@ static int tick(void *p){
 #endif
         cancel_fi(s);for(unsigned i=0;i<3;i++)s->fi[i].mask=0;
         s->clock=(RgdsPresentClock){0};s->swap_window=(RgdsSwapWindow){0};s->sample_valid=0;s->hud_dirty=1;s->last_game_swap=0;
+        s->mode_last_swap=0;s->window_target=0;
     }
     int old_w=s->width,old_h=s->height;
     if(s->display.window&&!rgds_display_size(&s->display,&s->width,&s->height))return error(s,"invalid drawable");
@@ -404,25 +429,37 @@ static int tick(void *p){
             if(s->fi_active&&rg64_oot_native_fi_matches(s->native,addr,&s->fi[s->fi_slot])){
                 s->pending=0;
             }else{
+                if(s->fi_active)active_mode(s)->superseded++;
                 cancel_fi(s);
                 for(unsigned i=0;i<3;i++){
                     Rg64NativeFiBatch *b=&s->fi[i];
                     if(b->mode==view_fps(ui)&&rg64_oot_native_fi_select(s->native,addr,b)){
-                        s->fi_slot=i;s->fi_active=b->mask;s->fi_start=now;s->pending=0;break;
+                        s->fi_slot=i;s->fi_active=b->mask;s->fi_start=now;s->pending=0;active_mode(s)->groups++;break;
                     }
                 }
-                if(!s->fi_active)s->fi_no_batch++;
+                if(!s->fi_active){s->fi_no_batch++;s->frame_mode[mode_index(view_fps(ui))].no_batch++;}
             }
         }
         if(s->fi_active){
             Rg64NativeFiBatch *b=&s->fi[s->fi_slot];addr=b->addr;
-            if(!rg64_oot_native_fi_matches(s->native,addr,b)){s->fi_cancel_generation++;cancel_fi(s);return 1;}
-            fi_index=rgds_fi_due(s->fi_active,now-s->fi_start);
-            if(fi_index==-2){s->fi_late++;cancel_fi(s);force=1;fi_index=-1;}
-            else if(fi_index<0)return 1;
+            int current=rg64_oot_native_fi_matches(s->native,addr,b);
+            int selected=s->delivery?rg64_oot_native_fi_selected(s->native,b):current;
+            if(!selected){s->fi_cancel_generation++;cancel_fi(s);if(!current)return 1;force=1;}
             else{
-                for(int i=0;i<fi_index;i++)if(s->fi_active&(1u<<i))s->fi_dropped++;
-                s->fi_active&=~((2u<<(unsigned)fi_index)-1u);
+                uint64_t age=now-s->fi_start;
+                fi_index=s->delivery?rgds_fi_due_delivery(s->fi_active,age):rgds_fi_due(s->fi_active,age);
+                if(fi_index==-2){
+                    s->fi_late++;cancel_fi(s);
+                    /* 30 B has no canonical snapshot by design. Only use
+                     * the live framebuffer if the original VI still matches. */
+                    if(!current)return 1;
+                    force=1;fi_index=-1;
+                }else if(fi_index<0)return 1;
+                else{
+                    if(age>=50000000u&&fi_index==2){s->fi_late++;active_mode(s)->late_canonical++;}
+                    drop_fi(s,s->fi_active&((1u<<(unsigned)fi_index)-1u));
+                    s->fi_active&=~((2u<<(unsigned)fi_index)-1u);
+                }
             }
         }else if(!s->pending&&!force)return 1;
     }
@@ -430,12 +467,13 @@ static int tick(void *p){
 #ifdef RG64_HAVE_DOBRA
     use_dobra=s->dobra_enabled&&s->config.menu_bottom&&bottom.h>0;
 #endif
-    uint64_t compose_start=s->profiling?rg64_now_ns():0;
+    uint64_t compose_start=(s->profiling||s->delivery)?now_ns():0;
     int result;
-    if(use_dobra)result=fi_index>=0?rg64_oot_native_prepare_fi(s->native,&s->fi[s->fi_slot],(unsigned)fi_index):
+    if(use_dobra)result=fi_index>=0?(s->delivery?rg64_oot_native_prepare_selected_fi(s->native,&s->fi[s->fi_slot],(unsigned)fi_index):rg64_oot_native_prepare_fi(s->native,&s->fi[s->fi_slot],(unsigned)fi_index)):
         rg64_oot_native_prepare_present(s->native,addr,force);
-    else result=fi_index>=0?rg64_oot_native_present_fi(s->native,&s->fi[s->fi_slot],(unsigned)fi_index,
-        (rw-w)/2,(rh-h)/2,w,h):rg64_oot_native_present(s->native,addr,(rw-w)/2,(rh-h)/2,w,h,force);
+    else result=fi_index>=0?(s->delivery?rg64_oot_native_present_selected_fi(s->native,&s->fi[s->fi_slot],(unsigned)fi_index,
+        (rw-w)/2,(rh-h)/2,w,h):rg64_oot_native_present_fi(s->native,&s->fi[s->fi_slot],(unsigned)fi_index,
+        (rw-w)/2,(rh-h)/2,w,h)):rg64_oot_native_present(s->native,addr,(rw-w)/2,(rh-h)/2,w,h,force);
     if(!result)return error(s,"native VI presentation failed");
     if(result==RG64_NATIVE_DEFERRED){
         if(!ui_changed&&!resize)return 1;
@@ -470,6 +508,7 @@ static int tick(void *p){
         if(s->display.window){
             uint64_t swap_start=composed.swap_start,done=composed.done;
             s->swaps++;if(menu)s->menu_swaps++;
+            if(s->delivery&&!menu&&done>=compose_start)rg64_oot_native_fi_present_cost(s->native,(done-compose_start)/1e6);
             if(fi_index>=0&&fi_index<2)s->fi_swaps++;
             if(s->profiling){
                 rg64_timing_add(&s->swap_time,swap_start);
@@ -488,8 +527,26 @@ static int tick(void *p){
              * must never commit the gameplay clock or enter its sample. */
             if(!menu) {
                 s->clock=candidate;
+                unsigned fps=view_fps(ui);FrameMode *m=&s->frame_mode[mode_index(fps)];
+                if(fi_index>=0&&fi_index<2)m->intermediate++;else m->canonical++;
+                if(s->mode_last_swap&&done>s->mode_last_swap){
+                    uint64_t interval=done-s->mode_last_swap;
+                    m->intervals++;m->interval_ns+=interval;
+                    if(interval>m->max_ns)m->max_ns=interval;
+                }
+                s->mode_last_swap=done;
+                if(s->window_target!=fps){
+                    s->window_target=fps;s->window_canonical=m->canonical;
+                    s->window_intermediate=m->intermediate;
+                    s->window_drop=m->drop_canonical+m->drop_intermediate;
+                }
                 if(rgds_swap_window_record(&s->swap_window,done,1000000000u,&s->sample)){
                     s->sample_valid=1;s->hud_dirty=1;
+                    if(s->profiling)fprintf(stderr,"[native-frame-window] target=%u host_fps=%.2f canonical=%llu interpolated=%llu dropped=%llu max_ms=%.2f\n",
+                        fps,s->sample.swaps_per_second,(unsigned long long)(m->canonical-s->window_canonical),
+                        (unsigned long long)(m->intermediate-s->window_intermediate),
+                        (unsigned long long)(m->drop_canonical+m->drop_intermediate-s->window_drop),s->sample.max_interval_ms);
+                    s->window_canonical=m->canonical;s->window_intermediate=m->intermediate;s->window_drop=m->drop_canonical+m->drop_intermediate;
                 }
             }
         }
@@ -500,6 +557,17 @@ static int tick(void *p){
 }
 static void close_owner(void *p){
     rg64_oot_local *s=p;
+    if(s->native)cancel_fi(s);
+    static const unsigned modes[]={20,30,60};
+    for(unsigned i=0;i<3;i++){
+        const FrameMode *m=&s->frame_mode[i];
+        if(!m->tasks&&!m->canonical&&!m->intermediate)continue;
+        fprintf(stderr,"[native-frame-mode] target=%u tasks=%llu canonical_swaps=%llu intermediate_swaps=%llu dropped_canonical=%llu dropped_intermediate=%llu groups=%llu late_canonical=%llu superseded=%llu no_batch=%llu host_fps=%.2f max_ms=%.2f\n",
+            modes[i],(unsigned long long)m->tasks,(unsigned long long)m->canonical,(unsigned long long)m->intermediate,
+            (unsigned long long)m->drop_canonical,(unsigned long long)m->drop_intermediate,(unsigned long long)m->groups,
+            (unsigned long long)m->late_canonical,(unsigned long long)m->superseded,(unsigned long long)m->no_batch,
+            m->interval_ns?1e9*(double)m->intervals/m->interval_ns:-1.0,m->max_ns/1e6);
+    }
     if(s->profiling){
         static const char *const names[]={"task","color_sync","invalidate","depth"};
         fprintf(stderr,"[native-profile] swaps=%llu game_swaps=%llu menu_swaps=%llu depth_queries=%llu color_syncs=%llu\n",

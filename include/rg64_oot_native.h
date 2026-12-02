@@ -34,6 +34,13 @@ int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
                             unsigned mode,const void *p1,const void *p2,size_t bytes,Rg64NativeFiBatch *b);
 int rg64_oot_native_fi_matches(rg64_oot_native *n,uintptr_t addr,const Rg64NativeFiBatch *b);
 int rg64_oot_native_fi_select(rg64_oot_native *n,uintptr_t addr,const Rg64NativeFiBatch *b);
+/* Private owner-only delivery token. Select against current VI, then use
+ * immutable resident snapshots until cancellation or slot reuse. */
+int rg64_oot_native_fi_selected(rg64_oot_native *n,const Rg64NativeFiBatch *b);
+void rg64_oot_native_fi_cancel(rg64_oot_native *n);
+void rg64_oot_native_fi_present_cost(rg64_oot_native *n,double ms);
+int rg64_oot_native_prepare_selected_fi(rg64_oot_native *n,const Rg64NativeFiBatch *b,unsigned index);
+int rg64_oot_native_present_selected_fi(rg64_oot_native *n,const Rg64NativeFiBatch *b,unsigned index,int x,int y,int w,int h);
 int rg64_oot_native_present_fi(rg64_oot_native *n,const Rg64NativeFiBatch *b,
                                unsigned index,int x,int y,int w,int h);
 /* Private two-phase composition on the owner thread. No task, resize,

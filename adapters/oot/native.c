@@ -32,6 +32,9 @@ struct rg64_oot_native {
     uint64_t fi_invalid_packet,fi_replay_reject,fi_color_mismatch,fi_generation_reject,fi_late_reject;
     unsigned fi_reject_streak,fi_retry;
     const char *fi_previous_reason;
+    Rg64NativeFiBatch selected;
+    unsigned selected_pending;
+    double presentation_ms;
 };
 static atomic_int used;
 static int owner(rg64_oot_native *n){return n&&pthread_equal(n->owner,pthread_self());}
@@ -41,6 +44,20 @@ static int range(rg64_oot_native *n,uintptr_t addr,uint32_t bytes,unsigned acces
            rgds_memory_contains(&n->memory,addr,bytes,access);
 }
 static int fail(rg64_oot_native *n){n->failed=1;return 0;}
+static int same_batch(const Rg64NativeFiBatch *a,const Rg64NativeFiBatch *b){
+    return a&&b&&a->mask==b->mask&&a->addr==b->addr&&a->generation==b->generation&&
+        a->task==b->task&&a->mode==b->mode&&!memcmp(a->ids,b->ids,sizeof a->ids);
+}
+void rg64_oot_native_fi_cancel(rg64_oot_native *n){
+    if(owner(n))n->selected_pending=0;
+}
+int rg64_oot_native_fi_selected(rg64_oot_native *n,const Rg64NativeFiBatch *b){
+    return ready(n)&&n->selected_pending&&same_batch(&n->selected,b);
+}
+void rg64_oot_native_fi_present_cost(rg64_oot_native *n,double ms){
+    if(!ready(n)||!(ms>=0&&ms<=250))return;
+    n->presentation_ms=n->presentation_ms>0?.875*n->presentation_ms+.125*ms:ms;
+}
 static void error_msg(char *e,size_t cap,const char *msg){if(e&&cap)snprintf(e,cap,"%s",msg);}
 static int probe_number(const char **text,char sep,unsigned long max,unsigned long *out){
     const char *p=*text;
@@ -120,6 +137,10 @@ int rg64_oot_native_task(rg64_oot_native *n,uintptr_t dl,uint32_t *commands){
 int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
                             unsigned mode,const void *p1,const void *p2,size_t bytes,Rg64NativeFiBatch *b){
     if(!ready(n)||n->prepared||!commands||!b||!range(n,dl,8,RGDS_MEM_READ)||(dl&7u))return 0;
+    /* Slots are caller-owned. Never keep a selected token alive when
+     * a new FI task can overwrite any of its resident output textures. */
+    if(n->selected_pending)for(unsigned i=0;i<3;i++)for(unsigned j=0;j<3;j++)
+        if(b->ids[i]&&b->ids[i]==n->selected.ids[j])n->selected_pending=0;
     b->mask=0;
     unsigned want=(p1?1u:0u)|(p2?2u:0u),good=0;
     uint32_t common=0;
@@ -135,7 +156,13 @@ int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
     /* Back off repeated unsupported replay, but periodically probe to
      * recover after scene transitions. Do not skip the canonical task. */
     if(valid&&n->attach&&n->fi_retry){n->fi_retry--;n->fi_budget_skips++;valid=0;}
-    if(valid&&n->attach&&(n->cooldown||n->canonical_ms>44.0)){
+    /* Actual host presentation cost includes Dobra composition and SDL
+     * submission. Reserve it instead of assuming every scene costs 6 ms. */
+    double margin=n->presentation_ms*(mode==60?3:2);
+    if(margin<6.0)margin=6.0;
+    if(margin>20.0)margin=20.0;
+    const double budget=50.0-margin;
+    if(valid&&n->attach&&(n->cooldown||n->canonical_ms>budget)){
         if(n->cooldown)n->cooldown--;
         n->fi_budget_skips++;valid=0;
     }
@@ -145,8 +172,8 @@ int rg64_oot_native_task_fi(rg64_oot_native *n,uintptr_t dl,uint32_t *commands,
         n->fi_attempts++;
         for(unsigned i=0;i<2;i++)if(want&(1u<<i)){
             double elapsed=oot_gpu_now_ms()-t0;
-            if(n->attach&&((n->fi_step_ms[i]>0&&elapsed+n->canonical_ms+n->fi_step_ms[i]>44.0)||
-                          elapsed+n->canonical_ms>44.0)){
+            if(n->attach&&((n->fi_step_ms[i]>0&&elapsed+n->canonical_ms+n->fi_step_ms[i]>budget)||
+                          elapsed+n->canonical_ms>budget)){
                 budget_stop=1;break;
             }
             const rg64_fi_packet *p=packets[i];uint32_t addr=0;
@@ -199,26 +226,33 @@ int rg64_oot_native_fi_matches(rg64_oot_native *n,uintptr_t addr,const Rg64Nativ
         oot_gpu_live_completed_color((uint32_t)addr,&id,&gen,&task)&&gen==b->generation&&task==b->task;
 }
 int rg64_oot_native_fi_select(rg64_oot_native *n,uintptr_t addr,const Rg64NativeFiBatch *b){
-    if(!rg64_oot_native_fi_matches(n,addr,b)||
+    if(!rg64_oot_native_fi_matches(n,addr,b)||rg64_oot_native_fi_selected(n,b)||
        (n->last_valid&&n->last_addr==addr&&n->last_generation==b->generation))return 0;
-    n->last_valid=1;n->last_addr=(uint32_t)addr;n->last_generation=b->generation;n->last_task=b->task;
+    /* Validation against completed VI generation is required at admission.
+     * Selection alone is not a successful draw and must not poison dedup. */
+    n->selected=*b;n->selected_pending=b->mask;
     return 1;
 }
 static int present_rect_valid(rg64_oot_native *n,int x,int y,int w,int h){
     return x>=0&&y>=0&&w>0&&h>0&&x<n->width&&y<n->height&&w<=n->width-x&&h<=n->height-y;
 }
 static int prepare_fi(rg64_oot_native *n,const Rg64NativeFiBatch *b,unsigned index,
-                      int check_rect,int x,int y,int w,int h){
-    /* The same resident IDs can be reused by newer canonical tasks. */
-    if(!ready(n)||n->prepared||!b||index>=3||!(b->mask&(1u<<index))||!b->ids[index]||
-       !rg64_oot_native_fi_matches(n,b->addr,b))return 0;
+                      int selected,int check_rect,int x,int y,int w,int h){
+    if(!ready(n)||n->prepared||!b||index>=3||!(b->mask&(1u<<index))||!b->ids[index])return 0;
+    if(selected){
+        /* Only an admitted immutable snapshot, not an arbitrary old
+         * descriptor. Token is cleared by newer VI, slot reuse, invalidate,
+         * resize or UI change. Strict public test path remains generation-bound. */
+        if(!rg64_oot_native_fi_selected(n,b)||!(n->selected_pending&(1u<<index)))return 0;
+    }else if(!rg64_oot_native_fi_matches(n,b->addr,b))return 0;
     if(n->attach&&!rg64_refresh_drawable(n->r,&n->width,&n->height))return fail(n);
     if(check_rect&&!present_rect_valid(n,x,y,w,h))return 0;
     n->last_valid=1;n->last_color=b->ids[index];n->last_task=b->task;n->last_addr=b->addr;n->last_generation=b->generation;
+    if(rg64_oot_native_fi_selected(n,b))n->selected_pending&=~((2u<<index)-1u);
     n->prepared=1;n->prepared_intermediate=index<2;return RG64_NATIVE_PRESENTED;
 }
 int rg64_oot_native_prepare_fi(rg64_oot_native *n,const Rg64NativeFiBatch *b,unsigned index){
-    return prepare_fi(n,b,index,0,0,0,0,0);
+    return prepare_fi(n,b,index,0,0,0,0,0,0);
 }
 int rg64_oot_native_draw_prepared(rg64_oot_native *n,int x,int y,int w,int h){
     if(!ready(n)||!n->prepared||!present_rect_valid(n,x,y,w,h))return 0;
@@ -230,7 +264,13 @@ int rg64_oot_native_draw_prepared(rg64_oot_native *n,int x,int y,int w,int h){
 }
 int rg64_oot_native_present_fi(rg64_oot_native *n,const Rg64NativeFiBatch *b,
                                unsigned index,int x,int y,int w,int h){
-    return prepare_fi(n,b,index,1,x,y,w,h)&&rg64_oot_native_draw_prepared(n,x,y,w,h);
+    return prepare_fi(n,b,index,0,1,x,y,w,h)&&rg64_oot_native_draw_prepared(n,x,y,w,h);
+}
+int rg64_oot_native_prepare_selected_fi(rg64_oot_native *n,const Rg64NativeFiBatch *b,unsigned index){
+    return prepare_fi(n,b,index,1,0,0,0,0,0);
+}
+int rg64_oot_native_present_selected_fi(rg64_oot_native *n,const Rg64NativeFiBatch *b,unsigned index,int x,int y,int w,int h){
+    return prepare_fi(n,b,index,1,1,x,y,w,h)&&rg64_oot_native_draw_prepared(n,x,y,w,h);
 }
 int rg64_oot_native_sync(rg64_oot_native *n,uintptr_t addr,uint32_t bytes){
     if(!ready(n)||!range(n,addr,bytes,RGDS_MEM_READ|RGDS_MEM_WRITE))return 0;
@@ -239,6 +279,8 @@ int rg64_oot_native_sync(rg64_oot_native *n,uintptr_t addr,uint32_t bytes){
 }
 int rg64_oot_native_invalidate(rg64_oot_native *n,uintptr_t addr,uint32_t bytes){
     if(!ready(n)||!range(n,addr,bytes,RGDS_MEM_READ))return 0;
+    if(n->selected_pending&&bytes&&addr<(uint64_t)n->selected.addr+RG64_OOT_COLOR_BYTES&&
+       (uint64_t)addr+bytes>n->selected.addr)rg64_oot_native_fi_cancel(n);
     return oot_gpu_live_invalidate((uint32_t)addr,bytes)||fail(n);
 }
 int rg64_oot_native_depth(rg64_oot_native *n,uintptr_t addr,const int xy[][2],
@@ -336,7 +378,7 @@ int rg64_oot_native_close(rg64_oot_native *n){
         (unsigned long long)n->fi_rejected,(unsigned long long)n->fi_budget_skips,
         (unsigned long long)n->fi_presents,(unsigned long long)n->presents,
         (unsigned long long)n->fi_requests,(unsigned long long)n->fi_partial,n->canonical_ms,n->fi_step_ms[0],n->fi_step_ms[1]);
-    if(n->fi_requests)fprintf(stderr,"[native-fi-admission] invalid_packet=%llu replay_reject=%llu color_mismatch=%llu generation_reject=%llu late_reject=%llu\\n",
+    if(n->fi_requests)fprintf(stderr,"[native-fi-admission] invalid_packet=%llu replay_reject=%llu color_mismatch=%llu generation_reject=%llu late_reject=%llu\n",
         (unsigned long long)n->fi_invalid_packet,(unsigned long long)n->fi_replay_reject,(unsigned long long)n->fi_color_mismatch,
         (unsigned long long)n->fi_generation_reject,(unsigned long long)n->fi_late_reject);
     zc_capture_close(&n->capture);

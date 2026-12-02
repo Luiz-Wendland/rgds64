@@ -45,6 +45,25 @@ int main(void){
     CHECK(rg64_oot_native_task_fi(n,base,&commands,30,NULL,p+1,sizeof *p,&b)&&b.mask==2);
     CHECK(rg64_oot_native_fi_select(n,color,&b)&&rg64_oot_native_present_fi(n,&b,1,0,0,320,240));
     CHECK(rg64_oot_native_stats(n,&s,&tasks,&presents)&&tasks==3&&presents==6&&s.readbacks==0);
+    /* A selected resident canonical image survives a newer canonical task
+     * without a new VI, but the strict path still rejects the stale generation. */
+    Rg64NativeFiBatch queued={0};
+    CHECK(rg64_oot_native_task_fi(n,base,&commands,60,p,p+1,sizeof *p,&queued)&&queued.mask==7);
+    CHECK(rg64_oot_native_fi_select(n,color,&queued));
+    CHECK(rg64_oot_native_present_selected_fi(n,&queued,0,0,0,320,240));
+    CHECK(rg64_oot_native_task(n,base,&commands));
+    CHECK(!rg64_oot_native_fi_matches(n,color,&queued));
+    CHECK(!rg64_oot_native_present_fi(n,&queued,2,0,0,320,240));
+    CHECK(rg64_oot_native_present_selected_fi(n,&queued,2,0,0,320,240));
+    CHECK(!rg64_oot_native_present_selected_fi(n,&queued,1,0,0,320,240));
+    CHECK(rg64_oot_native_task_fi(n,base,&commands,60,p,p+1,sizeof *p,&queued)&&queued.mask==7);
+    CHECK(rg64_oot_native_fi_select(n,color,&queued));
+    Rg64NativeFiBatch overwritten=queued;
+    CHECK(rg64_oot_native_task_fi(n,base,&commands,60,p,p+1,sizeof *p,&queued));
+    CHECK(!rg64_oot_native_present_selected_fi(n,&overwritten,2,0,0,320,240));
+    CHECK(rg64_oot_native_fi_select(n,color,&queued));
+    rg64_oot_native_fi_cancel(n);
+    CHECK(!rg64_oot_native_present_selected_fi(n,&queued,0,0,0,320,240));
     /* Invalid pose packet: canonical still runs and no extra images are admitted. */
     p[1].step=1;
     CHECK(rg64_oot_native_task_fi(n,base,&commands,60,p,p+1,sizeof *p,&b)&&!b.mask);
