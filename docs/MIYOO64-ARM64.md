@@ -1,70 +1,57 @@
-# Miyoo64 to BananaOS AArch64
+# Miyoo64 to BananaOS AArch64: Super Mario 64 first
 
-This is a source-porting path, not a converter for Miyoo binaries. The current
-RGDS64 vertex adapter is a reusable starting point, not a complete replacement
-for the handheld renderer. Neither donor game is accepted on this branch yet.
+Donor: [mr-finster/miyoo64 at 68202e0](https://github.com/mr-finster/miyoo64/tree/68202e05001b6acb6ba7a9ca5b88d3e769955161/super-mario-64).
+This is a source port, not a conversion of the Miyoo executable.
+Mario Kart 64 is parked; its early upload entry point remains a compatibility
+alias. Zelda's renderer and build are not part of this branch.
 
-## Start with Mario Kart 64
-
-Use the [Miyoo64 reference checkout](https://github.com/mr-finster/miyoo64/tree/68202e05001b6acb6ba7a9ca5b88d3e769955161)
-and generate the source inventory locally:
+## First exerciser (no game data)
 
 ```sh
-python3 tools/audit-miyoo64.py /path/to/miyoo64 > miyoo64-audit.json
+cmake -S . -B build-sm64-probe -DRG64_BUILD_SM64_HANDHELD_SMOKE=ON
+cmake --build build-sm64-probe --target rgds64-sm64-handheld-smoke
+EGL_PLATFORM=surfaceless ./build-sm64-probe/rgds64-sm64-handheld-smoke
 ```
 
-The scan reads selected source, headers and build recipes. It does not run
-donor code or inspect game data. It reports mentions, including declarations,
-comments and inactive branches; review the actual target configuration before
-deciding which symbols need an implementation. The JSON does not verify
-checkout revision or establish that a game can compile.
+A native build needs EGL/GLES headers and libraries. To build for BananaOS,
+use a separate build directory and pass the existing release-derived
+`-DCMAKE_TOOLCHAIN_FILE=/path/to/banana-sdk/toolchain.cmake`. Running the
+binary on the handheld also needs the matching system runtime. It draws two
+small surfaceless frames and checks one pixel plus a scissored pixel; no
+ROM, installed game, window, or launcher ownership changes. Its two
+texture uploads exercise both donor formats and replacement of an existing
+GPU texture. The readback is deliberately diagnostic only. This executable
+has not been compiled or run as part of these commits.
 
-1. Add an independent BananaOS AArch64 build target to the MK64 donor; leave
-   the Miyoo ARMHF and desktop recipes intact. Replace the ARMv7 flags and
-   Miyoo SDL 1.2/sysroot bindings with the pinned BananaOS toolchain, SDL2 and
-   a thin launcher/platform layer. Audit serialized and generated layout and
-   ARM32-only assembly separately from the graphics work.
-2. Preserve the donor display-list interpreter initially. Bridge its rendering
-   callbacks to the shared RGDS64 core, with donor-specific wrappers. MK64
-   handheld's upload callback carries a texture type, unlike SM64's; decode
-   format explicitly before RGDS64 upload. Do not cast one vtable to the
-   other. Audit direct fog, texture interpolation, edge and 2D calls that
-   bypass that API; unsupported state must not silently become a no-op.
-3. Build and bring up one course with existing local asset preparation,
-   input, audio and menu recovery. Separately cover HUD/text, transparency,
-   background and split-screen/pause behavior before calling it supported.
-   Match software output where practical without inheriting the software
-   renderer's storage or thread model as a public RGDS64 interface.
-4. Validate the same RGDS64 core with SM64's Miyoo64 frontend as an independent
-   consumer, without replacing the existing sm64-rgds port. Extract only the
-   common parts proven by both. Keep Zelda's HLE/asset/ABI path separate from
-   both wrappers, and keep its existing mixed-ABI worker usable.
+## Donor boundary
 
-Keep donor revisions and per-game licenses/credits explicit. Do not publish
-ROMs, generated game assets, save data or ROM-derived capture logs. A CI
-compile, boot, gameplay and hardware performance are separate claims.
+Use the **handheld**, not the desktop, `gfx_rendering_api.h`. The handheld
+configuration accepts the four-argument texture callback, just like MK64's.
+In `src/hh/gfx/gfx_pc.c`, the emitted batch length is in bytes and the
+non-PSP `psp_fast_t` carries 28 bytes per vertex. This does not describe
+the desktop float VBO. The importer emits 5551 and 8888 after its decode
+and optional baked mirror:
 
-## GPU adapter code available on this branch
+- `rg64_hh_upload` expands little-endian A1B5G5R5 and accepts RGBA bytes
+  directly. Do not decode ROM indices or apply the baked mirror a second
+  time. Recreate GPU texture IDs when the size changes.
+- `rg64_hh_frame_*` owns a resident color/depth pair and queues packed
+  draws with affine shade and normalized UV. The platform owns EGL and
+  presents the finished frame; this layer never performs a swap or
+  a normal-frame readback.
 
-The `rgds64-miyoo64` library now exposes two explicit integration points
-in `include/rgds64_miyoo64.h`:
+## Next acceptance gate: wire the source port
 
-- `rg64_hh_mk64_upload` creates or updates a GPU texture from the
-  MK64 handheld import buffer. It accepts the two formats produced by
-  `import_texture_any` in the pinned donor: little-endian A1B5G5R5
-  (including palette-expanded textures) and RGBA8. This is after the
-  donor's texture decode and optional mirrored expansion; do not mirror
-  or decode the original ROM pixels again. Other formats fail explicitly.
-  Use reusable nonoverlapping scratch for 5551, keep IDs in the wrapper,
-  and recreate the texture on a size change rather than updating it in place.
-- `rg64_hh_submit_packed` converts the audited 28-byte handheld
-  vertex layout and queues triangles with normalized UV and affine shade.
-  It expects the wrapper to resolve texture handles and supply compatible
-  RGDS64 state. It is not the generic float VBO entry point of all Fast3D
-  frontends, and it does not translate a donor shader ID into an N64 combiner.
-
-The signatures and source are checked in; no build or hardware run is
-claimed. The native MK64 vtable still needs texture ID/tile bookkeeping,
-shader and sampler translation, viewport/scissor, separately audited 2D
-and software-only calls, and ownership of the actual EGL frame lifecycle.
-The AArch64 game build and BananaOS platform binding remain separate work.
+1. Use a separate AArch64 target in the donor platform layer, with the
+   pinned BananaOS toolchain and its SDL2/EGL/GLES runtime. Keep Miyoo
+   ARMHF intact. Do not pass its ARMv7/NEON flags to AArch64. Inventory
+   fixed addresses, save-state serialization and generated asset layouts.
+2. Wire texture IDs, selected upload tile, scissor and draw callbacks to
+   this library. The donor shade values can already contain software
+   combiner results, so do not blindly reapply the original RDP combiner.
+   Resolve sampler, fog, decal, 2D and direct-backend call semantics
+   before calling the vtable an interchangeable renderer.
+3. Confirm an isolated first boot with local user-supplied assets, normal
+   game speed and a safe return to Ports. Validate HUD/transitions and
+   controls before publishing a playable build. Never commit the ROM,
+   generated game data, saves or private traces.
