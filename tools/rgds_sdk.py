@@ -4,6 +4,27 @@ from pathlib import Path
 import re
 import subprocess
 
+RELEASE_HASHES={
+    "0.5.3.6":"b5320bcc65b3fc2726d308db8a95e544cc705f074c4e593dc1b08d1c4e2d4689",
+    "0.6.0":"fcbaaff771f76364ffe3042ffdaffca75da243eccb18a5051fe58330bc0e7569",
+}
+
+def sdk_release(sdk):
+    """Recognize only the two pinned release manifests, not a version substring."""
+    lines=(Path(sdk)/"provenance.txt").read_text().splitlines()
+    if not lines:
+        raise ValueError("empty SDK provenance")
+    for version, expected in RELEASE_HASHES.items():
+        if lines[0] != f"BananaOS RG DS Plus v{version}; Buildroot 2026.02.3":
+            continue
+        archive=f"banana-rgds-plus-{version}.update.tar"
+        matches=[line for line in lines[1:] if len(line.split(None,1))==2
+                 and Path(line.split(None,1)[1].lstrip("*")).name==archive]
+        if len(matches)!=1 or matches[0].split(None,1)[0]!=expected:
+            raise ValueError("SDK release archive hash missing or mismatched")
+        return version
+    raise ValueError("unsupported release-derived SDK")
+
 RECORD=re.compile(r'^set\(([A-Z0-9_]+) "([^"\r\n]+)"(?:\s[^\r\n]*)?\)$')
 def sdk_paths(sdk,keys,make_safe=False):
     sdk=Path(sdk).resolve(strict=True)

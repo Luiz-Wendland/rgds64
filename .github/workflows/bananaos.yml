@@ -10,6 +10,10 @@ permissions:
 jobs:
   sdk:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        bananaos: ["0.5.3.6", "0.6.0"]
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -27,11 +31,9 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .banana-downloads
-          key: banana-release-0.5.3.6-bootlin-2025.08-1-mesa-25.0.7-sdl2-2.32.10-v2
-          restore-keys: |
-            banana-release-0.5.3.6-bootlin-2025.08-1-mesa-25.0.7-v1
+          key: banana-release-${{ matrix.bananaos }}-bootlin-2025.08-1-mesa-25.0.7-sdl2-2.32.10-v3
       - name: Download and verify release environment
-        run: bash tools/banana-sdk.sh "$PWD/.banana-downloads" "$PWD/banana-sdk"
+        run: bash tools/banana-sdk.sh "$PWD/.banana-downloads" "$PWD/banana-sdk" "${{ matrix.bananaos }}"
       - name: Cross compile for Cortex-A55
         run: |
           cmake -S . -B build-banana -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$PWD/banana-sdk/toolchain.cmake" -DRG64_OOT_SOURCE="$PWD/donor/oot-miyoo" -DRG64_BUILD_SDL2=ON -DRG64_MIYOO_SOURCE="$PWD/donor/miyoo64"
@@ -100,5 +102,5 @@ jobs:
           (cd package && sha256sum rgds64-* librgds64-* oot-zc-test-armhf > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: rgds64-bananaos-0.5.3.6-diagnostics
+          name: rgds64-bananaos-${{ matrix.bananaos }}-diagnostics
           path: package/

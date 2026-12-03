@@ -3,7 +3,13 @@
 # No Buildroot or Mesa compilation. Requires curl, sha256sum, tar, xz,
 # unsquashfs, readelf and sudo for rootfs extraction on an Ubuntu CI runner.
 set -euo pipefail
-if [[ $# != 2 ]]; then echo "usage: $0 DOWNLOAD_DIR SDK_DIR" >&2; exit 2; fi
+if [[ $# != 2 && $# != 3 ]]; then echo "usage: $0 DOWNLOAD_DIR SDK_DIR [0.5.3.6|0.6.0]" >&2; exit 2; fi
+version="${3:-0.5.3.6}"
+case "$version" in
+    0.5.3.6) release_hash=b5320bcc65b3fc2726d308db8a95e544cc705f074c4e593dc1b08d1c4e2d4689 ;;
+    0.6.0) release_hash=fcbaaff771f76364ffe3042ffdaffca75da243eccb18a5051fe58330bc0e7569 ;;
+    *) echo "Unsupported BananaOS RG DS Plus release: $version" >&2; exit 2 ;;
+esac
 mkdir -p "$1" "$2"
 downloads="$(realpath "$1")"
 sdk="$(realpath "$2")"
@@ -16,11 +22,11 @@ fetch() {
     fi
     printf '%s  %s\n' "$hash" "$file" | sha256sum -c - >&2
 }
-release="banana-rgds-plus-0.5.3.6.update.tar"
+release="banana-rgds-plus-$version.update.tar"
 bootlin="aarch64--glibc--stable-2025.08-1.tar.xz"
 mesa="mesa-25.0.7.tar.xz"
 sdl="SDL2-2.32.10.tar.gz"
-fetch "https://github.com/JorreFog/BananaLinux/releases/download/v0.5.3.6/$release" b5320bcc65b3fc2726d308db8a95e544cc705f074c4e593dc1b08d1c4e2d4689
+fetch "https://github.com/JorreFog/BananaLinux/releases/download/v$version/$release" "$release_hash"
 fetch "https://toolchains.bootlin.com/downloads/releases/toolchains/aarch64/tarballs/$bootlin" dfb47eee874eef9e8a7fc042eee4e0a183f444b6bcde6a82fef8f009918389c9
 fetch "https://archive.mesa3d.org/$mesa" 592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6
 # Same SDL2 version and archive hash as Buildroot 2026.02.3; headers only.
@@ -80,8 +86,10 @@ set(RG64_SDL_INCLUDE "$sdk/headers/SDL2" CACHE PATH "" FORCE)
 set(RG64_SDL_LIBRARY "$sdl2" CACHE FILEPATH "" FORCE)
 EOF
 {
-    echo "BananaOS RG DS Plus v0.5.3.6; Buildroot 2026.02.3"
+    echo "BananaOS RG DS Plus v$version; Buildroot 2026.02.3"
     echo "Release-derived environment, not an official full SDK"
+    echo "Mesa source headers 25.0.7; SDL2 headers 2.32.10"
+    if [[ "$version" == 0.6.0 ]]; then echo "Mesa runtime: 25.0.7 with Banana tiler backport (upstream 548f652d101f)"; fi
     sha256sum "$downloads/$release" "$downloads/$bootlin" "$downloads/$mesa" "$downloads/$sdl"
     "$compiler" --version
     readelf -d "$egl"

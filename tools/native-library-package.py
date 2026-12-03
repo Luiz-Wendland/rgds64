@@ -9,7 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
-from rgds_sdk import sdk_paths
+from rgds_sdk import sdk_paths, sdk_release
 
 ROOT=Path(__file__).resolve().parent.parent
 KEYS=("CMAKE_C_COMPILER","CMAKE_SYSROOT","RG64_GRAPHICS_INCLUDE","RG64_EGL_LIBRARY",
@@ -46,8 +46,7 @@ def main():
     revision=clean(ROOT);clean(donor,cfg["donor_commit"])
     values=sdk_paths(sdk,KEYS,make_safe=True)
     provenance=sdk/"provenance.txt"
-    if "BananaOS RG DS Plus v0.5.3.6" not in provenance.read_text():
-        raise ValueError("unsupported release SDK")
+    release=sdk_release(sdk)
     if Path(subprocess.check_output([str(values["CMAKE_C_COMPILER"]),"-print-sysroot"],text=True).strip()).resolve()!=values["CMAKE_SYSROOT"].resolve():
         raise ValueError("SDK sysroot differs from compiler")
     for k in ("RG64_EGL_LIBRARY","RG64_GLES_LIBRARY","RG64_SDL_LIBRARY"):
@@ -56,7 +55,7 @@ def main():
     for tool in ("cmake","ninja"):
         if not shutil.which(tool):
             raise ValueError("missing "+tool)
-    print("Native recipe and shared BananaOS SDK verified.",flush=True)
+    print(f"Native recipe and shared BananaOS {release} SDK verified.",flush=True)
     if a.check_only:return 0
     os.umask(0o077);out.mkdir(parents=True,exist_ok=False)
     build=out/"build"
