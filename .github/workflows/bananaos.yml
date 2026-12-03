@@ -1,5 +1,7 @@
 name: BananaOS release compatibility
 on:
+  push:
+    branches: ['experimental/bananaos-0.6-sdk']
   workflow_dispatch:
   workflow_call:
 concurrency:

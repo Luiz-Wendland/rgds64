@@ -13,3 +13,14 @@ BananaLinux [v0.6.0 release](https://github.com/JorreFog/BananaLinux/releases/ta
 - Shared SDK consumers (OoT, SM64, MK64 and future ports) must retain version/hash checks; no weakening the staging/provenance gates. Per-port migration and physical validation are separate from this SDK change.
 
 Validation status: source audit and pinned asset metadata verified. The new rootfs extraction, cross-build, QEMU and real device tests are pending; do not label this SDK as hardware-validated.
+
+## Downstream audit
+
+- **OoT**: the native ARM64 build originally rejected any provenance other than 0.5.3.6. The dedicated game migration branch uses the shared release validator and checks package SDK SHA against link SDK SHA; the legacy ARM32/worker route remains on its former supported SDK. Same-binary tests do not require a rebuild.
+- **SM64** (`experimental/sm64-native-enhancements`, 12d4990): reads SDK paths in its historical branch and records/compares the SDK provenance SHA in the package. It can use the dual-release SDK shape, but needs a dedicated rebuild and loader/device gate. Do not replace its working release by assuming compatibility.
+- **MK64** (`fix/mk64-stability-baseline`, 9b19474): its historical port recipe parses the CMake SDK settings independently. The shape is retained; migrate that recipe to shared validation only in a tested branch, and confirm package provenance and runtime.
+- **Dobra**: separate core pinned by the OoT integration; both BananaOS SDL panel patch blobs are byte-identical at the two release tags. Verify actual two-panel GBM scanout, touch, and SDL fallback rather than redesigning the layout.
+- **Shipwright**: separate `bananaos/build-arm64.sh` and `toolchain-aarch64-bananaos.cmake` refer to the older banana-native-ports environment and cached firmware DSOs; its runtime search also includes an origin-relative library path. Do not bundle the previous Panfrost/Mesa stack in a 0.6.0 benchmark. This is a separate migration and needs its own dependency/link/ABI audit.
+- Private SM64/MK64 inputs are not distribution artifacts. No ROMs or captured data are added by the migration.
+
+The extracted rootfs now additionally checks the actual BananaOS board/version files and records EGL/GLES/SDL DSO hashes. The SDK matrix can run on pushes to the dedicated migration branch; host shader fixtures and physical hardware remain separate evidence.

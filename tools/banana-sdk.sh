@@ -39,6 +39,8 @@ member="$(tar -tf "$downloads/$release" | grep -E '(^|/)rootfs\.squashfs$')"
 [[ "$member" != *$'\n'* && -n "$member" ]]
 tar -xOf "$downloads/$release" "$member" > "$sdk/rootfs.squashfs"
 sudo unsquashfs -no-progress -no-xattrs -d "$sdk/rootfs" "$sdk/rootfs.squashfs"
+[[ "$(cat "$sdk/rootfs/etc/banana/version")" == "$version" ]]
+[[ "$(cat "$sdk/rootfs/etc/banana/board")" == rgds-plus ]]
 mkdir "$sdk/toolchain" "$sdk/headers"
 tar -xJf "$downloads/$bootlin" --strip-components=1 -C "$sdk/toolchain"
 tar -xJf "$downloads/$mesa" --strip-components=2 -C "$sdk/headers" \
@@ -92,6 +94,7 @@ EOF
     if [[ "$version" == 0.6.0 ]]; then echo "Mesa runtime: 25.0.7 with Banana tiler backport (upstream 548f652d101f)"; fi
     sha256sum "$downloads/$release" "$downloads/$bootlin" "$downloads/$mesa" "$downloads/$sdl"
     "$compiler" --version
+    sha256sum "$egl" "$gles" "$sdl2"
     readelf -d "$egl"
     readelf -d "$gles"
     readelf -d "$sdl2"
