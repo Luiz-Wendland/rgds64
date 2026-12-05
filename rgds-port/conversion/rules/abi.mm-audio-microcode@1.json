@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.mm-audio-microcode",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "port/src/audio_microcode.c",
+      "blob": "fbb93da47f0fc9f430a96929f1f8b79ee0884fe1",
+      "layout": "title-abi-mm-microcode",
+      "edits": [
+        {
+          "before": "    if (addr >= (u32)gAudioHeap && addr + len >= addr && addr + len <= (u32)gAudioHeap + 0x38000u) {",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    if ((uintptr_t)addr >= (uintptr_t)gAudioHeap && addr + len >= addr && (uintptr_t)addr + len <= (uintptr_t)gAudioHeap + 0x38000u) {\n#else\n    if (addr >= (u32)gAudioHeap && addr + len >= addr && addr + len <= (u32)gAudioHeap + 0x38000u) {\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.n64-scalars@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.4 LP64 diagnostics.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/port/src/audio_microcode.c"
+    ]
+  },
+  "transform": "Compare gAudioHeap bounds using uintptr_t in audio_microcode.c on LP64 native.",
+  "test": {
+    "positive": "Exact converted region compiles and runs under LP64/UBSan.",
+    "negative": "Original region fails -Werror=pointer-to-int-cast on LP64.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

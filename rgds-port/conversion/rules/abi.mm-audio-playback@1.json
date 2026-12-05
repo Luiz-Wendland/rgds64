@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.mm-audio-playback",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "src/audio/lib/playback.c",
+      "blob": "a59dea519e3d93f90ee561387617582fb3f4a592",
+      "layout": "title-abi-mm-audio-playback",
+      "edits": [
+        {
+          "before": "            if ((u32)playbackState->parentLayer < 0x7FFFFFFF) {\n                continue;\n            }",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n            if ((uintptr_t)playbackState->parentLayer < AUDIO_RELOCATED_ADDRESS_START) {\n                continue;\n            }\n#else\n            if ((u32)playbackState->parentLayer < 0x7FFFFFFF) {\n                continue;\n            }\n#endif\n/* RGDS title ABI end */"
+        },
+        {
+          "before": "    if ((u32)gAudioCtx.soundFontList[fontId].drums < AUDIO_RELOCATED_ADDRESS_START) {",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    if ((uintptr_t)gAudioCtx.soundFontList[fontId].drums < AUDIO_RELOCATED_ADDRESS_START) {\n#else\n    if ((u32)gAudioCtx.soundFontList[fontId].drums < AUDIO_RELOCATED_ADDRESS_START) {\n#endif\n/* RGDS title ABI end */"
+        },
+        {
+          "before": "    if ((u32)gAudioCtx.soundFontList[fontId].soundEffects < AUDIO_RELOCATED_ADDRESS_START) {",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    if ((uintptr_t)gAudioCtx.soundFontList[fontId].soundEffects < AUDIO_RELOCATED_ADDRESS_START) {\n#else\n    if ((u32)gAudioCtx.soundFontList[fontId].soundEffects < AUDIO_RELOCATED_ADDRESS_START) {\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.n64-scalars@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.4 LP64 diagnostics.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/src/audio/lib/playback.c"
+    ]
+  },
+  "transform": "Use uintptr_t/intptr_t for OSMesg, ReverbSettings*, and relocated audio pointer comparisons in MM audio/lib on LP64 native.",
+  "test": {
+    "positive": "Exact converted region compiles and runs under LP64/UBSan.",
+    "negative": "Original region fails -Werror=pointer-to-int-cast / -Werror=int-to-pointer-cast on LP64.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

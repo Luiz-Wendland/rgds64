@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.mm-audio-thread-mgr",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "src/code/audio_thread_manager.c",
+      "blob": "9f6e43840724631c5d686203f3a66234cb7485a1",
+      "layout": "title-abi-mm-audio-mgr",
+      "edits": [
+        {
+          "before": "            osSetTimer(&timer, OS_USEC_TO_CYCLES(32000), 0, &audioMgr->cmdQueue, (OSMesg)timerMsgVal);",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n            osSetTimer(&timer, OS_USEC_TO_CYCLES(32000), 0, &audioMgr->cmdQueue, (OSMesg)(uintptr_t)timerMsgVal);\n#else\n            osSetTimer(&timer, OS_USEC_TO_CYCLES(32000), 0, &audioMgr->cmdQueue, (OSMesg)timerMsgVal);\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.n64-scalars@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.4 LP64 diagnostics.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/src/code/audio_thread_manager.c"
+    ]
+  },
+  "transform": "Cast timerMsgVal through uintptr_t when passing as OSMesg on LP64 native.",
+  "test": {
+    "positive": "Exact converted region compiles and runs under LP64/UBSan.",
+    "negative": "Original region fails -Werror=int-to-pointer-cast on LP64.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

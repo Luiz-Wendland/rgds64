@@ -61,7 +61,20 @@
     "abi.oot-camera-sfx@1",
     "overlay.oot-skelanime-native@1",
     "abi.oot-ultra-shims-mesg@1",
-    "abi.oot-audio-reloc-start@1"
+    "abi.oot-audio-reloc-start@1",
+    "abi.oot-fault-n64-lp64@1",
+    "overlay.oot-dlf-lp64@1",
+    "abi.oot-sram-lp64@1",
+    "abi.oot-osmalloc-lp64@1",
+    "abi.oot-audio-abi@1",
+    "abi.oot-audio-microcode@1",
+    "abi.oot-audio-table-entry@1",
+    "abi.oot-audio-seqtable@1",
+    "abi.oot-audio-heap@1",
+    "abi.oot-audio-load@1",
+    "abi.oot-audio-playback@1",
+    "abi.oot-audio-thread@1",
+    "abi.oot-audio-synthesis@1"
   ],
   "dependencies": {
     "resolved": [],

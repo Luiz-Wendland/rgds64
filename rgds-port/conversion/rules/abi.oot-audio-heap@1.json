@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.oot-audio-heap",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "src/audio/internal/heap.c",
+      "blob": "e00e7af43d3a2a4acc0ac29a52c08209a1e7e555",
+      "layout": "title-abi-oot-audio-internal",
+      "edits": [
+        {
+          "before": "    pool->curRamAddr = pool->startRamAddr = (u8*)ALIGN16((u32)ramAddr);\n    pool->size = size - ((u32)ramAddr & 0xF);",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    pool->curRamAddr = pool->startRamAddr = (u8*)ALIGN16((uintptr_t)ramAddr);\n    pool->size = size - ((uintptr_t)ramAddr & 0xF);\n#else\n    pool->curRamAddr = pool->startRamAddr = (u8*)ALIGN16((u32)ramAddr);\n    pool->size = size - ((u32)ramAddr & 0xF);\n#endif\n/* RGDS title ABI end */"
+        },
+        {
+          "before": "                    (u8*)((u32)(temporaryPool->startRamAddr + temporaryPool->size - size) & ~0xF);",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n                    (u8*)((uintptr_t)(temporaryPool->startRamAddr + temporaryPool->size - size) & ~(uintptr_t)0xF);\n#else\n                    (u8*)((u32)(temporaryPool->startRamAddr + temporaryPool->size - size) & ~0xF);\n#endif\n/* RGDS title ABI end */"
+        },
+        {
+          "before": "        if (((u32)sample->sampleAddr >= startAddr) && ((u32)sample->sampleAddr < endAddr)) {",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n        if (((uintptr_t)sample->sampleAddr >= startAddr) && ((uintptr_t)sample->sampleAddr < endAddr)) {\n#else\n        if (((u32)sample->sampleAddr >= startAddr) && ((u32)sample->sampleAddr < endAddr)) {\n#endif\n/* RGDS title ABI end */"
+        },
+        {
+          "before": "    change.oldAddr = (u32)AudioHeap_SearchCaches(SAMPLE_TABLE, CACHE_EITHER, sampleBankId);",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    change.oldAddr = (u32)(uintptr_t)AudioHeap_SearchCaches(SAMPLE_TABLE, CACHE_EITHER, sampleBankId);\n#else\n    change.oldAddr = (u32)AudioHeap_SearchCaches(SAMPLE_TABLE, CACHE_EITHER, sampleBankId);\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.oot-audio-reloc-start@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.4 LP64 diagnostics.",
+    "references": [
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/src/audio/internal/load.c"
+    ]
+  },
+  "transform": "Use uintptr_t for audio heap alignment, soundfont/sample relocation, OSMesg, and playback pointer checks in OoT audio/internal on LP64 native.",
+  "test": {
+    "positive": "Exact converted region compiles and runs under LP64/UBSan.",
+    "negative": "Original region fails -Werror=pointer-to-int-cast / -Werror=int-to-pointer-cast on LP64.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

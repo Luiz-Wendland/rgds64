@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.oot-audio-abi",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "include/ultra64/abi.h",
+      "blob": "1dda80dbca022698e127bc71a24e9cca1353176b",
+      "layout": "title-abi-oot-audio-abi",
+      "edits": [
+        {
+          "before": "#define aADPCMdec(pkt, f, s)                                        \\\n{                                                                   \\\n        Acmd *_a = (Acmd *)pkt;                                     \\\n                                                                    \\\n        _a->words.w0 = _SHIFTL(A_ADPCM, 24, 8) | _SHIFTL(f, 16, 8); \\\n        _a->words.w1 = (u32)(s);                                    \\\n}\n\n#define aPoleFilter(pkt, f, g, s)                                     \\\n{                                                                     \\\n        Acmd *_a = (Acmd *)pkt;                                       \\\n                                                                      \\\n        _a->words.w0 = (_SHIFTL(A_POLEF, 24, 8) | _SHIFTL(f, 16, 8) | \\\n                        _SHIFTL(g, 0, 16));                           \\\n        _a->words.w1 = (u32)(s);                                      \\\n}",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#define aADPCMdec(pkt, f, s)                                        \\\n{                                                                   \\\n        Acmd *_a = (Acmd *)pkt;                                     \\\n                                                                    \\\n        _a->words.w0 = _SHIFTL(A_ADPCM, 24, 8) | _SHIFTL(f, 16, 8); \\\n        _a->words.w1 = (u32)(uintptr_t)(s);                         \\\n}\n\n#define aPoleFilter(pkt, f, g, s)                                     \\\n{                                                                     \\\n        Acmd *_a = (Acmd *)pkt;                                       \\\n                                                                      \\\n        _a->words.w0 = (_SHIFTL(A_POLEF, 24, 8) | _SHIFTL(f, 16, 8) | \\\n                        _SHIFTL(g, 0, 16));                           \\\n        _a->words.w1 = (u32)(uintptr_t)(s);                           \\\n}\n#else\n#define aADPCMdec(pkt, f, s)                                        \\\n{                                                                   \\\n        Acmd *_a = (Acmd *)pkt;                                     \\\n                                                                    \\\n        _a->words.w0 = _SHIFTL(A_ADPCM, 24, 8) | _SHIFTL(f, 16, 8); \\\n        _a->words.w1 = (u32)(s);                                    \\\n}\n\n#define aPoleFilter(pkt, f, g, s)                                     \\\n{                                                                     \\\n        Acmd *_a = (Acmd *)pkt;                                       \\\n                                                                      \\\n        _a->words.w0 = (_SHIFTL(A_POLEF, 24, 8) | _SHIFTL(f, 16, 8) | \\\n                        _SHIFTL(g, 0, 16));                           \\\n        _a->words.w1 = (u32)(s);                                      \\\n}\n#endif\n/* RGDS title ABI end */"
+        },
+        {
+          "before": "#define aS8Dec(pkt, a1, a2)                                          \\\n{                                                                    \\\n        Acmd *_a = (Acmd *)pkt;                                      \\\n                                                                     \\\n        _a->words.w0 = _SHIFTL(A_S8DEC, 24, 8) | _SHIFTL(a1, 16, 8); \\\n        _a->words.w1 = (u32)(a2);                                    \\\n}",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#define aS8Dec(pkt, a1, a2)                                          \\\n{                                                                    \\\n        Acmd *_a = (Acmd *)pkt;                                      \\\n                                                                     \\\n        _a->words.w0 = _SHIFTL(A_S8DEC, 24, 8) | _SHIFTL(a1, 16, 8); \\\n        _a->words.w1 = (u32)(uintptr_t)(a2);                         \\\n}\n#else\n#define aS8Dec(pkt, a1, a2)                                          \\\n{                                                                    \\\n        Acmd *_a = (Acmd *)pkt;                                      \\\n                                                                     \\\n        _a->words.w0 = _SHIFTL(A_S8DEC, 24, 8) | _SHIFTL(a1, 16, 8); \\\n        _a->words.w1 = (u32)(a2);                                    \\\n}\n#endif\n/* RGDS title ABI end */"
+        },
+        {
+          "before": "#define aResample(pkt, f, p, s)                                 \\\n{                                                               \\\n        Acmd *_a = (Acmd *)pkt;                                 \\\n                                                                \\\n        _a->words.w0 = (_SHIFTL(A_RESAMPLE, 24, 8) |            \\\n                        _SHIFTL(f, 16, 8) | _SHIFTL(p, 0, 16)); \\\n        _a->words.w1 = (u32)(s);                                \\\n}",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#define aResample(pkt, f, p, s)                                 \\\n{                                                               \\\n        Acmd *_a = (Acmd *)pkt;                                 \\\n                                                                \\\n        _a->words.w0 = (_SHIFTL(A_RESAMPLE, 24, 8) |            \\\n                        _SHIFTL(f, 16, 8) | _SHIFTL(p, 0, 16)); \\\n        _a->words.w1 = (u32)(uintptr_t)(s);                     \\\n}\n#else\n#define aResample(pkt, f, p, s)                                 \\\n{                                                               \\\n        Acmd *_a = (Acmd *)pkt;                                 \\\n                                                                \\\n        _a->words.w0 = (_SHIFTL(A_RESAMPLE, 24, 8) |            \\\n                        _SHIFTL(f, 16, 8) | _SHIFTL(p, 0, 16)); \\\n        _a->words.w1 = (u32)(s);                                \\\n}\n#endif\n/* RGDS title ABI end */"
+        },
+        {
+          "before": "#define aLoadADPCM(pkt, c, d)                                           \\\n{                                                                       \\\n        Acmd *_a = (Acmd *)pkt;                                         \\\n                                                                        \\\n        _a->words.w0 = _SHIFTL(A_LOADADPCM, 24, 8) | _SHIFTL(c, 0, 24); \\\n        _a->words.w1 = (u32)d;                                          \\\n}",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#define aLoadADPCM(pkt, c, d)                                           \\\n{                                                                       \\\n        Acmd *_a = (Acmd *)pkt;                                         \\\n                                                                        \\\n        _a->words.w0 = _SHIFTL(A_LOADADPCM, 24, 8) | _SHIFTL(c, 0, 24); \\\n        _a->words.w1 = (u32)(uintptr_t)(d);                             \\\n}\n#else\n#define aLoadADPCM(pkt, c, d)                                           \\\n{                                                                       \\\n        Acmd *_a = (Acmd *)pkt;                                         \\\n                                                                        \\\n        _a->words.w0 = _SHIFTL(A_LOADADPCM, 24, 8) | _SHIFTL(c, 0, 24); \\\n        _a->words.w1 = (u32)d;                                          \\\n}\n#endif\n/* RGDS title ABI end */"
+        },
+        {
+          "before": "#define aFilter(pkt, f, countOrBuf, addr)                               \\\n{                                                                       \\\n        Acmd *_a = (Acmd *)pkt;                                         \\\n                                                                        \\\n        _a->words.w0 = (_SHIFTL(A_FILTER, 24, 8) | _SHIFTL(f, 16, 8) |  \\\n                        _SHIFTL(countOrBuf, 0, 16));                    \\\n        _a->words.w1 = (u32)(addr);                                     \\\n}",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#define aFilter(pkt, f, countOrBuf, addr)                               \\\n{                                                                       \\\n        Acmd *_a = (Acmd *)pkt;                                         \\\n                                                                        \\\n        _a->words.w0 = (_SHIFTL(A_FILTER, 24, 8) | _SHIFTL(f, 16, 8) |  \\\n                        _SHIFTL(countOrBuf, 0, 16));                    \\\n        _a->words.w1 = (u32)(uintptr_t)(addr);                          \\\n}\n#else\n#define aFilter(pkt, f, countOrBuf, addr)                               \\\n{                                                                       \\\n        Acmd *_a = (Acmd *)pkt;                                         \\\n                                                                        \\\n        _a->words.w0 = (_SHIFTL(A_FILTER, 24, 8) | _SHIFTL(f, 16, 8) |  \\\n                        _SHIFTL(countOrBuf, 0, 16));                    \\\n        _a->words.w1 = (u32)(addr);                                     \\\n}\n#endif\n/* RGDS title ABI end */"
+        },
+        {
+          "before": "#define aSetLoop(pkt, a)                          \\\n{                                                 \\\n        Acmd *_a = (Acmd *)pkt;                   \\\n                                                  \\\n        _a->words.w0 = _SHIFTL(A_SETLOOP, 24, 8); \\\n        _a->words.w1 = (u32)(a);                  \\\n}",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#define aSetLoop(pkt, a)                          \\\n{                                                 \\\n        Acmd *_a = (Acmd *)pkt;                   \\\n                                                  \\\n        _a->words.w0 = _SHIFTL(A_SETLOOP, 24, 8); \\\n        _a->words.w1 = (u32)(uintptr_t)(a);       \\\n}\n#else\n#define aSetLoop(pkt, a)                          \\\n{                                                 \\\n        Acmd *_a = (Acmd *)pkt;                   \\\n                                                  \\\n        _a->words.w0 = _SHIFTL(A_SETLOOP, 24, 8); \\\n        _a->words.w1 = (u32)(a);                  \\\n}\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.n64-scalars@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.4 LP64 diagnostics.",
+    "references": [
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/include/ultra64/abi.h"
+    ]
+  },
+  "transform": "Cast RSP audio ABI pointer arguments through uintptr_t in ultra64/abi.h on LP64 native.",
+  "test": {
+    "positive": "Exact converted region compiles and runs under LP64/UBSan.",
+    "negative": "Original region fails -Werror=pointer-to-int-cast on LP64.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

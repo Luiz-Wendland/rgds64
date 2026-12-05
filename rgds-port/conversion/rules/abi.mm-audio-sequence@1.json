@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.mm-audio-sequence",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "src/audio/sequence.c",
+      "blob": "57fb31f123996f42191a58607f79a76e0db2ac95",
+      "layout": "title-abi-mm-sequence",
+      "edits": [
+        {
+          "before": "                    AUDIOCMD_GLOBAL_SET_REVERB_DATA(\n                        reverbIndex, REVERB_DATA_TYPE_SETTINGS,\n                        (s32)(gReverbSettingsTable[(u8)(sResetAudioHeapSeqCmd & 0xFF)] + reverbIndex));",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n                    AUDIOCMD_GLOBAL_SET_REVERB_DATA(\n                        reverbIndex, REVERB_DATA_TYPE_SETTINGS,\n                        (uintptr_t)(gReverbSettingsTable[(u8)(sResetAudioHeapSeqCmd & 0xFF)] + reverbIndex));\n#else\n                    AUDIOCMD_GLOBAL_SET_REVERB_DATA(\n                        reverbIndex, REVERB_DATA_TYPE_SETTINGS,\n                        (s32)(gReverbSettingsTable[(u8)(sResetAudioHeapSeqCmd & 0xFF)] + reverbIndex));\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.mm-audiothread-cmd@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.4 LP64 diagnostics.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/src/audio/sequence.c"
+    ]
+  },
+  "transform": "Pass reverb settings pointer through uintptr_t in AUDIOCMD_GLOBAL_SET_REVERB_DATA on LP64 native.",
+  "test": {
+    "positive": "Exact converted region compiles and runs under LP64/UBSan.",
+    "negative": "Original region fails -Werror=pointer-to-int-cast on LP64.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

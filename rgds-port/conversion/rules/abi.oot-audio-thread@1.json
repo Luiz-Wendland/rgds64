@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.oot-audio-thread",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "src/audio/internal/thread.c",
+      "blob": "c40b9de68ba48aa9f6e7873c1cb7fd163d8b6215",
+      "layout": "title-abi-oot-audio-thread",
+      "edits": [
+        {
+          "before": "    osSendMesg(gAudioCtx.taskStartQueueP, (OSMesg)gAudioCtx.totalTaskCount, OS_MESG_NOBLOCK);",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    osSendMesg(gAudioCtx.taskStartQueueP, (OSMesg)(uintptr_t)gAudioCtx.totalTaskCount, OS_MESG_NOBLOCK);\n#else\n    osSendMesg(gAudioCtx.taskStartQueueP, (OSMesg)gAudioCtx.totalTaskCount, OS_MESG_NOBLOCK);\n#endif\n/* RGDS title ABI end */"
+        },
+        {
+          "before": "                osSendMesg(gAudioCtx.audioResetQueueP, (OSMesg)(u32)gAudioCtx.specId, OS_MESG_NOBLOCK);",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n                osSendMesg(gAudioCtx.audioResetQueueP, (OSMesg)(uintptr_t)gAudioCtx.specId, OS_MESG_NOBLOCK);\n#else\n                osSendMesg(gAudioCtx.audioResetQueueP, (OSMesg)(u32)gAudioCtx.specId, OS_MESG_NOBLOCK);\n#endif\n/* RGDS title ABI end */"
+        },
+        {
+          "before": "            gAudioCustomUpdateFunction = (AudioCustomUpdateFunction)cmd->asUInt;",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n            gAudioCustomUpdateFunction = (AudioCustomUpdateFunction)(uintptr_t)cmd->asUInt;\n#else\n            gAudioCustomUpdateFunction = (AudioCustomUpdateFunction)cmd->asUInt;\n#endif\n/* RGDS title ABI end */"
+        },
+        {
+          "before": "                     (OSMesg)(((gAudioCtx.threadCmdReadPos & 0xFF) << 8) | (gAudioCtx.threadCmdWritePos & 0xFF)),",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n                     (OSMesg)(uintptr_t)(((gAudioCtx.threadCmdReadPos & 0xFF) << 8) | (gAudioCtx.threadCmdWritePos & 0xFF)),\n#else\n                     (OSMesg)(((gAudioCtx.threadCmdReadPos & 0xFF) << 8) | (gAudioCtx.threadCmdWritePos & 0xFF)),\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.oot-audio-reloc-start@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.4 LP64 diagnostics.",
+    "references": [
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/src/audio/internal/load.c"
+    ]
+  },
+  "transform": "Use uintptr_t for audio heap alignment, soundfont/sample relocation, OSMesg, and playback pointer checks in OoT audio/internal on LP64 native.",
+  "test": {
+    "positive": "Exact converted region compiles and runs under LP64/UBSan.",
+    "negative": "Original region fails -Werror=pointer-to-int-cast / -Werror=int-to-pointer-cast on LP64.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

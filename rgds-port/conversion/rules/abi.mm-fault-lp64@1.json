@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.mm-fault-lp64",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "src/boot/fault.c",
+      "blob": "bc7d60f1924474a5d261391af5824b982cba8ebc",
+      "layout": "title-abi-mm-fault",
+      "edits": [
+        {
+          "before": "    *(u32*)thread->context.pc = 0x0000000D; // write in a break instruction\n    osWritebackDCache((void*)thread->context.pc, 4);\n    osInvalICache((void*)thread->context.pc, 4);",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    *(u32*)(uintptr_t)thread->context.pc = 0x0000000D; // write in a break instruction\n    osWritebackDCache((void*)(uintptr_t)thread->context.pc, 4);\n    osInvalICache((void*)(uintptr_t)thread->context.pc, 4);\n#else\n    *(u32*)thread->context.pc = 0x0000000D; // write in a break instruction\n    osWritebackDCache((void*)thread->context.pc, 4);\n    osInvalICache((void*)thread->context.pc, 4);\n#endif\n/* RGDS title ABI end */"
+        },
+        {
+          "before": "            if (msg == FAULT_MSG_CPU_BREAK) {\n                sFaultInstance->msgId = (u32)FAULT_MSG_CPU_BREAK;\n                osSyncPrintf(T(\"フォルトマネージャ:OS_EVENT_CPU_BREAKを受信しました\\n\",\n                               \"Fault manager: OS_EVENT_CPU_BREAK received\\n\"));\n            } else if (msg == FAULT_MSG_FAULT) {\n                sFaultInstance->msgId = (u32)FAULT_MSG_FAULT;\n                osSyncPrintf(\n                    T(\"フォルトマネージャ:OS_EVENT_FAULTを受信しました\\n\", \"Fault manager: OS_EVENT_FAULT received\\n\"));\n            } else if (msg == FAULT_MSG_UNK) {\n                Fault_UpdatePad();\n                faultedThread = NULL;\n                continue;\n            } else {\n                sFaultInstance->msgId = (u32)FAULT_MSG_UNK;",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n            if (msg == FAULT_MSG_CPU_BREAK) {\n                sFaultInstance->msgId = (u32)(uintptr_t)FAULT_MSG_CPU_BREAK;\n                osSyncPrintf(T(\"フォルトマネージャ:OS_EVENT_CPU_BREAKを受信しました\\n\",\n                               \"Fault manager: OS_EVENT_CPU_BREAK received\\n\"));\n            } else if (msg == FAULT_MSG_FAULT) {\n                sFaultInstance->msgId = (u32)(uintptr_t)FAULT_MSG_FAULT;\n                osSyncPrintf(\n                    T(\"フォルトマネージャ:OS_EVENT_FAULTを受信しました\\n\", \"Fault manager: OS_EVENT_FAULT received\\n\"));\n            } else if (msg == FAULT_MSG_UNK) {\n                Fault_UpdatePad();\n                faultedThread = NULL;\n                continue;\n            } else {\n                sFaultInstance->msgId = (u32)(uintptr_t)FAULT_MSG_UNK;\n#else\n            if (msg == FAULT_MSG_CPU_BREAK) {\n                sFaultInstance->msgId = (u32)FAULT_MSG_CPU_BREAK;\n                osSyncPrintf(T(\"フォルトマネージャ:OS_EVENT_CPU_BREAKを受信しました\\n\",\n                               \"Fault manager: OS_EVENT_CPU_BREAK received\\n\"));\n            } else if (msg == FAULT_MSG_FAULT) {\n                sFaultInstance->msgId = (u32)FAULT_MSG_FAULT;\n                osSyncPrintf(\n                    T(\"フォルトマネージャ:OS_EVENT_FAULTを受信しました\\n\", \"Fault manager: OS_EVENT_FAULT received\\n\"));\n            } else if (msg == FAULT_MSG_UNK) {\n                Fault_UpdatePad();\n                faultedThread = NULL;\n                continue;\n            } else {\n                sFaultInstance->msgId = (u32)FAULT_MSG_UNK;\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.n64-scalars@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.4 LP64 diagnostics.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/src/boot/fault.c"
+    ]
+  },
+  "transform": "Cast fault context pc and OSMesg fault IDs through uintptr_t on LP64 native.",
+  "test": {
+    "positive": "Exact converted region compiles and runs under LP64/UBSan.",
+    "negative": "Original region fails -Werror=int-to-pointer-cast / -Werror=pointer-to-int-cast on LP64.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.mm-audio-load",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "src/audio/lib/load.c",
+      "blob": "7b36af6a394e4a6aef280f6bb76a2a66c0ca3bf1",
+      "layout": "title-abi-mm-audio-load",
+      "edits": [
+        {
+          "before": "            osSendMesg(arg3, (OSMesg)(arg2 << 0x18), OS_MESG_NOBLOCK);",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n            osSendMesg(arg3, (OSMesg)(uintptr_t)(arg2 << 0x18), OS_MESG_NOBLOCK);\n#else\n            osSendMesg(arg3, (OSMesg)(arg2 << 0x18), OS_MESG_NOBLOCK);\n#endif\n/* RGDS title ABI end */"
+        },
+        {
+          "before": "        osSendMesg(retQueue, (OSMesg)MK_ASYNC_MSG(retData, 0, 0, LOAD_STATUS_NOT_LOADED), OS_MESG_NOBLOCK);",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n        osSendMesg(retQueue, (OSMesg)(uintptr_t)MK_ASYNC_MSG(retData, 0, 0, LOAD_STATUS_NOT_LOADED), OS_MESG_NOBLOCK);\n#else\n        osSendMesg(retQueue, (OSMesg)MK_ASYNC_MSG(retData, 0, 0, LOAD_STATUS_NOT_LOADED), OS_MESG_NOBLOCK);\n#endif\n/* RGDS title ABI end */"
+        },
+        {
+          "before": "    osSendMesg(gAudioCtx.taskStartQueueP, (void*)gAudioCtx.totalTaskCount, OS_MESG_NOBLOCK);",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    osSendMesg(gAudioCtx.taskStartQueueP, (void*)(uintptr_t)gAudioCtx.totalTaskCount, OS_MESG_NOBLOCK);\n#else\n    osSendMesg(gAudioCtx.taskStartQueueP, (void*)gAudioCtx.totalTaskCount, OS_MESG_NOBLOCK);\n#endif\n/* RGDS title ABI end */"
+        },
+        {
+          "before": "    doneMsg = (OSMesg)asyncLoad->retMsg;",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    doneMsg = (OSMesg)(uintptr_t)asyncLoad->retMsg;\n#else\n    doneMsg = (OSMesg)asyncLoad->retMsg;\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.n64-scalars@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.4 LP64 diagnostics.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/src/audio/lib/playback.c"
+    ]
+  },
+  "transform": "Use uintptr_t/intptr_t for OSMesg, ReverbSettings*, and relocated audio pointer comparisons in MM audio/lib on LP64 native.",
+  "test": {
+    "positive": "Exact converted region compiles and runs under LP64/UBSan.",
+    "negative": "Original region fails -Werror=pointer-to-int-cast / -Werror=int-to-pointer-cast on LP64.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

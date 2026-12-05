@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.oot-sram-lp64",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "src/code/z_ss_sram.c",
+      "blob": "de13b321d2c9e00c27f7f61650f68aa50524c9d4",
+      "layout": "title-abi-oot-sram",
+      "edits": [
+        {
+          "before": "    if ((u32)OS_PHYSICAL_TO_K1(addr) != (*handle).baseAddress) {\n        sSsSramContext.piHandle.type = handleType;\n        (*handle).baseAddress = (u32)OS_PHYSICAL_TO_K1(addr);",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    if ((u32)(uintptr_t)OS_PHYSICAL_TO_K1(addr) != (*handle).baseAddress) {\n        sSsSramContext.piHandle.type = handleType;\n        (*handle).baseAddress = (u32)(uintptr_t)OS_PHYSICAL_TO_K1(addr);\n#else\n    if ((u32)OS_PHYSICAL_TO_K1(addr) != (*handle).baseAddress) {\n        sSsSramContext.piHandle.type = handleType;\n        (*handle).baseAddress = (u32)OS_PHYSICAL_TO_K1(addr);\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.n64-scalars@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.4 LP64 diagnostics.",
+    "references": [
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/src/code/z_ss_sram.c"
+    ]
+  },
+  "transform": "Cast OS_PHYSICAL_TO_K1(addr) through uintptr_t before storing 32-bit OSPiHandle.baseAddress on LP64 native.",
+  "test": {
+    "positive": "Exact converted region compiles and runs under LP64/UBSan.",
+    "negative": "Original region fails -Werror=pointer-to-int-cast on LP64.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

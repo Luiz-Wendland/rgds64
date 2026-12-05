@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.oot-osmalloc-lp64",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "src/libc64/__osMalloc_n64.c",
+      "blob": "6b81212963d1a069af2cd3140afc17e6fbf98438",
+      "layout": "title-abi-oot-osmalloc",
+      "edits": [
+        {
+          "before": "    ArenaNode* firstNode = (ArenaNode*)ALIGN16((u32)start);",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    ArenaNode* firstNode = (ArenaNode*)ALIGN16((uintptr_t)start);\n#else\n    ArenaNode* firstNode = (ArenaNode*)ALIGN16((u32)start);\n#endif\n/* RGDS title ABI end */"
+        },
+        {
+          "before": "            if (blockSize < iter->size) {\n                newNode = (ArenaNode*)((u32)iter + blockSize);\n                newNode->next = NODE_GET_NEXT(iter);\n                newNode->prev = iter;\n                newNode->size = iter->size - blockSize;\n                newNode->isFree = true;\n                newNode->magic = NODE_MAGIC;\n\n                iter->next = newNode;\n                iter->size = size;\n                next = NODE_GET_NEXT(newNode);\n                if (next) {\n                    next->prev = newNode;\n                }\n            }\n\n            iter->isFree = false;\n            SET_DEBUG_INFO(iter, file, line, arena);\n            alloc = (void*)((u32)iter + sizeof(ArenaNode));\n            FILL_ALLOC_BLOCK(arena, alloc, size);",
+          "after": "            if (blockSize < iter->size) {\n/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n                newNode = (ArenaNode*)((uintptr_t)iter + blockSize);\n#else\n                newNode = (ArenaNode*)((u32)iter + blockSize);\n#endif\n/* RGDS title ABI end */\n                newNode->next = NODE_GET_NEXT(iter);\n                newNode->prev = iter;\n                newNode->size = iter->size - blockSize;\n                newNode->isFree = true;\n                newNode->magic = NODE_MAGIC;\n\n                iter->next = newNode;\n                iter->size = size;\n                next = NODE_GET_NEXT(newNode);\n                if (next) {\n                    next->prev = newNode;\n                }\n            }\n\n            iter->isFree = false;\n            SET_DEBUG_INFO(iter, file, line, arena);\n/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n            alloc = (void*)((uintptr_t)iter + sizeof(ArenaNode));\n#else\n            alloc = (void*)((u32)iter + sizeof(ArenaNode));\n#endif\n/* RGDS title ABI end */\n            FILL_ALLOC_BLOCK(arena, alloc, size);"
+        },
+        {
+          "before": "            if (blockSize < nodeSize) {\n                newNode = (ArenaNode*)((u32)iter + (iter->size - size));\n                newNode->next = NODE_GET_NEXT(iter);\n                newNode->prev = iter;\n                newNode->size = size;\n                newNode->magic = NODE_MAGIC;\n\n                iter->next = newNode;\n                iter->size -= blockSize;\n                next = NODE_GET_NEXT(newNode);\n                if (next) {\n                    next->prev = newNode;\n                }\n                iter = newNode;\n            }\n\n            iter->isFree = false;\n            SET_DEBUG_INFO(iter, file, line, arena);\n            allocR = (void*)((u32)iter + sizeof(ArenaNode));\n            FILL_ALLOC_BLOCK(arena, allocR, size);",
+          "after": "            if (blockSize < nodeSize) {\n/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n                newNode = (ArenaNode*)((uintptr_t)iter + (iter->size - size));\n#else\n                newNode = (ArenaNode*)((u32)iter + (iter->size - size));\n#endif\n/* RGDS title ABI end */\n                newNode->next = NODE_GET_NEXT(iter);\n                newNode->prev = iter;\n                newNode->size = size;\n                newNode->magic = NODE_MAGIC;\n\n                iter->next = newNode;\n                iter->size -= blockSize;\n                next = NODE_GET_NEXT(newNode);\n                if (next) {\n                    next->prev = newNode;\n                }\n                iter = newNode;\n            }\n\n            iter->isFree = false;\n            SET_DEBUG_INFO(iter, file, line, arena);\n/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n            allocR = (void*)((uintptr_t)iter + sizeof(ArenaNode));\n#else\n            allocR = (void*)((u32)iter + sizeof(ArenaNode));\n#endif\n/* RGDS title ABI end */\n            FILL_ALLOC_BLOCK(arena, allocR, size);"
+        },
+        {
+          "before": "            if (blockSize < iter->size) {\n                newNode = (ArenaNode*)((u32)iter + blockSize);\n                newNode->next = NODE_GET_NEXT(iter);\n                newNode->prev = iter;\n                newNode->size = iter->size - blockSize;\n                newNode->isFree = true;\n                newNode->magic = NODE_MAGIC;\n\n                iter->next = newNode;\n                iter->size = size;\n                next = NODE_GET_NEXT(newNode);\n                if (next) {\n                    next->prev = newNode;\n                }\n            }\n\n            iter->isFree = false;\n            SET_DEBUG_INFO(iter, NULL, 0, arena);\n            alloc = (void*)((u32)iter + sizeof(ArenaNode));\n            FILL_ALLOC_BLOCK(arena, alloc, size);",
+          "after": "            if (blockSize < iter->size) {\n/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n                newNode = (ArenaNode*)((uintptr_t)iter + blockSize);\n#else\n                newNode = (ArenaNode*)((u32)iter + blockSize);\n#endif\n/* RGDS title ABI end */\n                newNode->next = NODE_GET_NEXT(iter);\n                newNode->prev = iter;\n                newNode->size = iter->size - blockSize;\n                newNode->isFree = true;\n                newNode->magic = NODE_MAGIC;\n\n                iter->next = newNode;\n                iter->size = size;\n                next = NODE_GET_NEXT(newNode);\n                if (next) {\n                    next->prev = newNode;\n                }\n            }\n\n            iter->isFree = false;\n            SET_DEBUG_INFO(iter, NULL, 0, arena);\n/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n            alloc = (void*)((uintptr_t)iter + sizeof(ArenaNode));\n#else\n            alloc = (void*)((u32)iter + sizeof(ArenaNode));\n#endif\n/* RGDS title ABI end */\n            FILL_ALLOC_BLOCK(arena, alloc, size);"
+        },
+        {
+          "before": "            if (blockSize < nodeSize) {\n                newNode = (ArenaNode*)((u32)iter + (iter->size - size));\n                newNode->next = NODE_GET_NEXT(iter);\n                newNode->prev = iter;\n                newNode->size = size;\n                newNode->magic = NODE_MAGIC;\n\n                iter->next = newNode;\n                iter->size -= blockSize;\n                next = NODE_GET_NEXT(newNode);\n                if (next) {\n                    next->prev = newNode;\n                }\n                iter = newNode;\n            }\n\n            iter->isFree = false;\n            SET_DEBUG_INFO(iter, NULL, 0, arena);\n            allocR = (void*)((u32)iter + sizeof(ArenaNode));\n            FILL_ALLOC_BLOCK(arena, allocR, size);",
+          "after": "            if (blockSize < nodeSize) {\n/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n                newNode = (ArenaNode*)((uintptr_t)iter + (iter->size - size));\n#else\n                newNode = (ArenaNode*)((u32)iter + (iter->size - size));\n#endif\n/* RGDS title ABI end */\n                newNode->next = NODE_GET_NEXT(iter);\n                newNode->prev = iter;\n                newNode->size = size;\n                newNode->magic = NODE_MAGIC;\n\n                iter->next = newNode;\n                iter->size -= blockSize;\n                next = NODE_GET_NEXT(newNode);\n                if (next) {\n                    next->prev = newNode;\n                }\n                iter = newNode;\n            }\n\n            iter->isFree = false;\n            SET_DEBUG_INFO(iter, NULL, 0, arena);\n/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n            allocR = (void*)((uintptr_t)iter + sizeof(ArenaNode));\n#else\n            allocR = (void*)((u32)iter + sizeof(ArenaNode));\n#endif\n/* RGDS title ABI end */\n            FILL_ALLOC_BLOCK(arena, allocR, size);"
+        },
+        {
+          "before": "void __osFree(Arena* arena, void* ptr) {\n    ArenaNode* node;\n    ArenaNode* next;\n    ArenaNode* prev;\n\n    if (ptr == NULL) {\n        return;\n    }\n\n    node = (ArenaNode*)((u32)ptr - sizeof(ArenaNode));\n    if (!NODE_IS_VALID(node)) {",
+          "after": "void __osFree(Arena* arena, void* ptr) {\n    ArenaNode* node;\n    ArenaNode* next;\n    ArenaNode* prev;\n\n    if (ptr == NULL) {\n        return;\n    }\n\n/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    node = (ArenaNode*)((uintptr_t)ptr - sizeof(ArenaNode));\n#else\n    node = (ArenaNode*)((u32)ptr - sizeof(ArenaNode));\n#endif\n/* RGDS title ABI end */\n    if (!NODE_IS_VALID(node)) {"
+        },
+        {
+          "before": "void __osFreeDebug(Arena* arena, void* ptr, const char* file, int line) {\n    ArenaNode* node;\n    ArenaNode* next;\n    ArenaNode* prev;\n\n    if (ptr == NULL) {\n        return;\n    }\n\n    node = (ArenaNode*)((u32)ptr - sizeof(ArenaNode));\n    if (!NODE_IS_VALID(node)) {",
+          "after": "void __osFreeDebug(Arena* arena, void* ptr, const char* file, int line) {\n    ArenaNode* node;\n    ArenaNode* next;\n    ArenaNode* prev;\n\n    if (ptr == NULL) {\n        return;\n    }\n\n/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    node = (ArenaNode*)((uintptr_t)ptr - sizeof(ArenaNode));\n#else\n    node = (ArenaNode*)((u32)ptr - sizeof(ArenaNode));\n#endif\n/* RGDS title ABI end */\n    if (!NODE_IS_VALID(node)) {"
+        },
+        {
+          "before": "        newSize = ALIGN16(newSize);\n        node = (ArenaNode*)((u32)ptr - sizeof(ArenaNode));\n        if (newSize == node->size) {\n            // Do nothing\n        } else if (node->size < newSize) {\n            next = NODE_GET_NEXT(node);\n            sizeDiff = newSize - node->size;\n            if (next != NULL && next->isFree && next->size >= sizeDiff) {\n                next->size -= sizeDiff;\n                newNext = (ArenaNode*)((u32)next + sizeDiff);\n                if (NODE_GET_NEXT(next) != NULL) {",
+          "after": "        newSize = ALIGN16(newSize);\n/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n        node = (ArenaNode*)((uintptr_t)ptr - sizeof(ArenaNode));\n#else\n        node = (ArenaNode*)((u32)ptr - sizeof(ArenaNode));\n#endif\n/* RGDS title ABI end */\n        if (newSize == node->size) {\n            // Do nothing\n        } else if (node->size < newSize) {\n            next = NODE_GET_NEXT(node);\n            sizeDiff = newSize - node->size;\n            if (next != NULL && next->isFree && next->size >= sizeDiff) {\n                next->size -= sizeDiff;\n/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n                newNext = (ArenaNode*)((uintptr_t)next + sizeDiff);\n#else\n                newNext = (ArenaNode*)((u32)next + sizeDiff);\n#endif\n/* RGDS title ABI end */\n                if (NODE_GET_NEXT(next) != NULL) {"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.n64-scalars@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.4 LP64 diagnostics.",
+    "references": [
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/src/libc64/__osMalloc_n64.c"
+    ]
+  },
+  "transform": "Use uintptr_t for ArenaNode pointer arithmetic in __osMalloc_n64.c on LP64 native.",
+  "test": {
+    "positive": "Exact converted region compiles and runs under LP64/UBSan.",
+    "negative": "Original region fails -Werror=pointer-to-int-cast / -Werror=int-to-pointer-cast on LP64.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

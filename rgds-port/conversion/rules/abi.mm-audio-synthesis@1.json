@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.mm-audio-synthesis",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "src/audio/lib/synthesis.c",
+      "blob": "129b43c6bb92c713744e27880423752e5402c6a5",
+      "layout": "title-abi-mm-synthesis",
+      "edits": [
+        {
+          "before": "                    sampleDataChunkAlignPad = (u32)samplesToLoadAddr & 0xF;",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n                    sampleDataChunkAlignPad = (uintptr_t)samplesToLoadAddr & 0xF;\n#else\n                    sampleDataChunkAlignPad = (u32)samplesToLoadAddr & 0xF;\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.mm-audio-abi@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.4 LP64 diagnostics.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/src/audio/lib/synthesis.c"
+    ]
+  },
+  "transform": "Compute sampleDataChunkAlignPad using uintptr_t on LP64 native.",
+  "test": {
+    "positive": "Exact converted region compiles and runs under LP64/UBSan.",
+    "negative": "Original region fails -Werror=pointer-to-int-cast on LP64.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

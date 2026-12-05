@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.oot-audio-playback",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "src/audio/internal/playback.c",
+      "blob": "2d138e1aae9e4611817d51d05f04fcb9dea3817b",
+      "layout": "title-abi-oot-audio-playback",
+      "edits": [
+        {
+          "before": "            if ((u32)playbackState->parentLayer < 0x7FFFFFFF) {\n                continue;\n            }",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n            if ((uintptr_t)playbackState->parentLayer < AUDIO_RELOCATED_ADDRESS_START) {\n                continue;\n            }\n#else\n            if ((u32)playbackState->parentLayer < 0x7FFFFFFF) {\n                continue;\n            }\n#endif\n/* RGDS title ABI end */"
+        },
+        {
+          "before": "    if ((u32)gAudioCtx.soundFontList[fontId].drums < AUDIO_RELOCATED_ADDRESS_START) {",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    if ((uintptr_t)gAudioCtx.soundFontList[fontId].drums < AUDIO_RELOCATED_ADDRESS_START) {\n#else\n    if ((u32)gAudioCtx.soundFontList[fontId].drums < AUDIO_RELOCATED_ADDRESS_START) {\n#endif\n/* RGDS title ABI end */"
+        },
+        {
+          "before": "    if ((u32)gAudioCtx.soundFontList[fontId].soundEffects < AUDIO_RELOCATED_ADDRESS_START) {",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    if ((uintptr_t)gAudioCtx.soundFontList[fontId].soundEffects < AUDIO_RELOCATED_ADDRESS_START) {\n#else\n    if ((u32)gAudioCtx.soundFontList[fontId].soundEffects < AUDIO_RELOCATED_ADDRESS_START) {\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.oot-audio-reloc-start@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.4 LP64 diagnostics.",
+    "references": [
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/src/audio/internal/load.c"
+    ]
+  },
+  "transform": "Use uintptr_t for audio heap alignment, soundfont/sample relocation, OSMesg, and playback pointer checks in OoT audio/internal on LP64 native.",
+  "test": {
+    "positive": "Exact converted region compiles and runs under LP64/UBSan.",
+    "negative": "Original region fails -Werror=pointer-to-int-cast / -Werror=int-to-pointer-cast on LP64.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

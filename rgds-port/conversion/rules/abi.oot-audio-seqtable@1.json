@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.oot-audio-seqtable",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "src/audio/tables/sequence_table.c",
+      "blob": "c7ab5c0555c7ec82859c9b92f4877bd9d2d696af",
+      "layout": "title-abi-seqtable",
+      "edits": [
+        {
+          "before": "#define DEFINE_SEQUENCE(name, seqId, storageMedium, cachePolicy, seqFlags) \\\n    { (u32)name##_Start, (u32)name##_Size, (storageMedium), (cachePolicy), 0, 0, 0 },",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#define DEFINE_SEQUENCE(name, seqId, storageMedium, cachePolicy, seqFlags) \\\n    { (uintptr_t)name##_Start, (size_t)name##_Size, (storageMedium), (cachePolicy), 0, 0, 0 },\n#else\n#define DEFINE_SEQUENCE(name, seqId, storageMedium, cachePolicy, seqFlags) \\\n    { (u32)name##_Start, (u32)name##_Size, (storageMedium), (cachePolicy), 0, 0, 0 },\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.oot-audio-reloc-start@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.4 LP64 diagnostics.",
+    "references": [
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/src/audio/tables/sequence_table.c"
+    ]
+  },
+  "transform": "Use uintptr_t/size_t for AudioTableEntry and sSequenceTableEntries static initializer on LP64 native.",
+  "test": {
+    "positive": "Exact converted region compiles as constant static initializer under LP64/UBSan.",
+    "negative": "Original region fails -Werror=pointer-to-int-cast and non-constant initializer on LP64.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

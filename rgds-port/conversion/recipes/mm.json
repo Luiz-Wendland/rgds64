@@ -64,7 +64,21 @@
     "abi.mm-actor-dlftbls-print@1",
     "address.mm-prerender-bg@1",
     "address.mm-visfbuf-bg@1",
-    "address.mm-scene-object-bounds@1"
+    "address.mm-scene-object-bounds@1",
+    "abi.mm-audio-thread-mgr@1",
+    "abi.mm-fault-lp64@1",
+    "abi.mm-audio-abi@1",
+    "abi.mm-audio-microcode@1",
+    "abi.mm-audio-seqtable@1",
+    "abi.mm-functions-audiocmd@1",
+    "abi.mm-audiothread-cmd@1",
+    "abi.mm-audio-thread@1",
+    "abi.mm-audio-heap@1",
+    "abi.mm-audio-load@1",
+    "abi.mm-audio-playback@1",
+    "abi.mm-audio-seqplayer-filter@1",
+    "abi.mm-audio-synthesis@1",
+    "abi.mm-audio-sequence@1"
   ],
   "dependencies": {
     "resolved": [],

@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.mm-audio-seqplayer-filter",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "src/audio/code_8019AF00.c",
+      "blob": "97d6d2d6ad4abef97049902cf01e5119413ab5a3",
+      "layout": "title-abi-mm-seqplayer-filter",
+      "edits": [
+        {
+          "before": "    if (flags & 8) {\n        // Uses new filter gBandPassFilterData\n        AUDIOCMD_CHANNEL_SET_FILTER(seqPlayerIndex, AUDIOCMD_ALL_CHANNELS, 0x54,\n                                    ((u32)&sSequenceFilter[0] & ~0xF) + 0x10);\n    } else {\n        // Identity Filter\n        AUDIOCMD_CHANNEL_SET_FILTER(seqPlayerIndex, AUDIOCMD_ALL_CHANNELS, 0, ((u32)&sSequenceFilter[0] & ~0xF) + 0x10);\n    }",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    if (flags & 8) {\n        // Uses new filter gBandPassFilterData\n        AUDIOCMD_CHANNEL_SET_FILTER(seqPlayerIndex, AUDIOCMD_ALL_CHANNELS, 0x54,\n                                    ((uintptr_t)&sSequenceFilter[0] & ~(uintptr_t)0xF) + 0x10);\n    } else {\n        // Identity Filter\n        AUDIOCMD_CHANNEL_SET_FILTER(seqPlayerIndex, AUDIOCMD_ALL_CHANNELS, 0, ((uintptr_t)&sSequenceFilter[0] & ~(uintptr_t)0xF) + 0x10);\n    }\n#else\n    if (flags & 8) {\n        // Uses new filter gBandPassFilterData\n        AUDIOCMD_CHANNEL_SET_FILTER(seqPlayerIndex, AUDIOCMD_ALL_CHANNELS, 0x54,\n                                    ((u32)&sSequenceFilter[0] & ~0xF) + 0x10);\n    } else {\n        // Identity Filter\n        AUDIOCMD_CHANNEL_SET_FILTER(seqPlayerIndex, AUDIOCMD_ALL_CHANNELS, 0, ((u32)&sSequenceFilter[0] & ~0xF) + 0x10);\n    }\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.mm-audiothread-cmd@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.4 LP64 diagnostics.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/src/audio/code_8019AF00.c"
+    ]
+  },
+  "transform": "Align sSequenceFilter pointer with uintptr_t on LP64 native.",
+  "test": {
+    "positive": "Exact converted region compiles and runs under LP64/UBSan.",
+    "negative": "Original region fails -Werror=pointer-to-int-cast on LP64.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}
