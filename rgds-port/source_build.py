@@ -92,14 +92,27 @@ def build(game,workspace,sdk,verify_elf,verify_sdk,downloads=None):
             actual["object_sha256"]=sha(obj)
         elif obj.exists():
             obj.unlink()
+        vrom_actual={"status":"NOT RUN"}
+        if "dma.vrom-map-count@1" in report["rule_order"]:
+            vrom_source="port/src_gen/vrom_map.c"
+            vrom_obj=stage/"vrom-map.o"
+            vr,vl=command([cc,*options,*defines,"-c",vrom_source,"-o",vrom_obj],cwd=tree)
+            (stage/"vrom-map.log").write_text(vl)
+            flow.require(vr==0,"actual native VROM map compile failed:\n"+vl)
+            vh=command(["readelf","-hW",vrom_obj])
+            flow.require(vh[0]==0 and "AArch64" in vh[1] and "REL (" in vh[1],
+                         "VROM map object is not relocatable AArch64")
+            vrom_actual={"status":"PASS","source":vrom_source,"source_blob":flow.blob((tree/vrom_source).read_bytes()),
+                         "object_sha256":sha(vrom_obj),"log_sha256":sha(stage/"vrom-map.log"),
+                         "scope":"actual converted VROM map object; final native storage extent NOT RUN"}
         receipt={"schema":1,"game":game,"source":r["source"],"converted_tree":report["converted_tree"],
                  "sdk":sdk_receipt,"kind":"probe","probe_elf":elf,"rule_probes":rule_probes,
-                 "renderer_translation_unit":actual,"full_game_link":False,
+                 "renderer_translation_unit":actual,"vrom_map_translation_unit":vrom_actual,"full_game_link":False,
                  "rom_free_proven":False,"release_allowed":False}
         (stage/"build-report.json").write_bytes(flow.canonical(receipt))
         publish=stage/"publish"
         publish.mkdir()
-        for name in ("abi-probe","renderer.log","gfx_pc.o","build-report.json",*(Path(n).stem for n in rule_probes),"abi.n64-scalars-1-libc-first"):
+        for name in ("abi-probe","renderer.log","gfx_pc.o","vrom-map.log","vrom-map.o","build-report.json",*(Path(n).stem for n in rule_probes),"abi.n64-scalars-1-libc-first"):
             if (stage/name).exists():
                 (stage/name).rename(publish/name)
         publish.rename(out)

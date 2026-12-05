@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "dma.vrom-map-count",
+  "requires": [
+    "dma.vrom"
+  ],
+  "depends_on": [
+    "dma.vrom-bounds@1",
+    "abi.n64-scalars@1"
+  ],
+  "conflicts": [
+    "unknown pinned map or constants",
+    "unsupported initializer",
+    "invalid or ambiguous ranges"
+  ],
+  "origin": {
+    "description": "Audit all generated VROM source rows against actual donor numeric segment constants; derive native table count from compiled array rather than hand-maintained literal.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/port/src_gen/vrom_map.c",
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/port/include/3ds_segment_consts.h",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/port/src_gen/vrom_map.c",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/port/include/3ds_segment_consts.h"
+    ]
+  },
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "port/src_gen/vrom_map.c",
+      "blob": "e44157c097fc406c50f0c8c73888f449ab7ad638",
+      "layout": "vrom-map-count",
+      "gbi_header": "include/PR/gbi.h",
+      "segment_constants_blob": "5e90c84c64cd0f54953fb58b5a6f3300d7cbc607",
+      "map_entry_count": 901,
+      "edits": [
+        {
+          "before": "u32 gVromMapCount = sizeof(gVromMap) / sizeof(gVromMap[0]);",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n_Static_assert(sizeof(gVromMap) / sizeof(gVromMap[0]) <= 0xffffffffu, \"VROM map count fits u32\");\nu32 gVromMapCount = sizeof(gVromMap) / sizeof(gVromMap[0]);\n#else\nu32 gVromMapCount = sizeof(gVromMap) / sizeof(gVromMap[0]);\n#endif"
+        }
+      ]
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "port/src_gen/vrom_map.c",
+      "blob": "78f859d9be0f85714cc574757098c65e1e16870f",
+      "layout": "vrom-map-count",
+      "gbi_header": "include/ultra64/gbi.h",
+      "segment_constants_blob": "dd795776c9cdd35579719eec4cac8bff0727391b",
+      "map_entry_count": 1004,
+      "edits": [
+        {
+          "before": "unsigned int gVromMapCount = 1004; /* +1: manual gameplay_keep entry above */",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n_Static_assert(sizeof(gVromMap) / sizeof(gVromMap[0]) <= 0xffffffffu, \"VROM map count fits u32\");\nunsigned int gVromMapCount = sizeof(gVromMap) / sizeof(gVromMap[0]);\n#else\nunsigned int gVromMapCount = 1004; /* +1: manual gameplay_keep entry above */\n#endif"
+        }
+      ]
+    }
+  ],
+  "transform": "Keep native map count synchronized with real array and validate all declared numeric spans before acceptance.",
+  "test": {
+    "positive": "Parse actual table and constants; validate every row, symbol identity, declared size, offset, nonoverlap, count, and report native base adjustments. Compile actual map translation unit on host and both registered SDKs, plus native count/layout probe.",
+    "negative": "Reject truncated table, missing/changed constant, duplicate row/symbol and malformed initializer; original OoT fixed-count declaration fails a resized-array count probe.",
+    "scope": "Pinned source VROM metadata and relocatable map TU; real linked storage extent, symbol displacement validity, generated asset layout and final ELF remain NOT RUN."
+  }
+}

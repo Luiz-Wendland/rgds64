@@ -36,7 +36,8 @@
     "address.s2dex-room@1",
     "dma.vrom-bounds@1",
     "abi.host-libc-copy@1",
-    "dma.request-abi@1"
+    "dma.request-abi@1",
+    "dma.vrom-map-count@1"
   ],
   "dependencies": {
     "resolved": [],
@@ -50,6 +51,7 @@
     "remaining GBI operand transport, scalar use-site audit, DMA/renderer/runtime and ROM-free integration outside this rule",
     "P1.3: low game heap, dynamic/static GBI lowering, renderer resolver, physical bridge and S2DEX wire layout. Full generated-asset/static-marker census and final game ELF layout still require title build; all pointer use-site and asset writer checks, object spans and physical runtime remain open.",
     "P1.4 first lot: bounded native DMA copy and raw reads; public DmaRequest size_t ABI, real blob extent/alignment, map generation, overlay relocation, ROM-free storage and endian use-site census remain open.",
-    "P1.4 second lot: native DMA public API and request fields, checked wide sizes and typed ROM loading. Audit remaining DMA/PI call sites, queue failure handling, overlays, real generated blob lengths, endian/alignment and ROM-free store; audit legacy bzero/bcopy definitions before full link."
+    "P1.4 second lot: native DMA public API and request fields, checked wide sizes and typed ROM loading. Audit remaining DMA/PI call sites, queue failure handling, overlays, real generated blob lengths, endian/alignment and ROM-free store; audit legacy bzero/bcopy definitions before full link.",
+    "P1.4 third lot: audited generated VROM metadata and native array count. Linked native storage extents and adjusted symbol bases remain a final asset/link gate; do not equate VROM length with allocated native bytes."
   ]
 }

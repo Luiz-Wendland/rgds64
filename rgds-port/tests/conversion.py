@@ -143,7 +143,14 @@ def main():
             for index,name in enumerate(r["rules"][5:],5):
                 row=next(x for x in result["rules"] if x["rule"]==name)
                 assert all(row["tests"][key]=="PASS" for key in ("host_lp64","ubsan"))
-                if name.startswith(("abi.host-stdint","address.")):
+                if name=="dma.vrom-map-count@1":
+                    assert row["tests"]["map_rejection"]=="PASS"
+                    assert row["tests"]["map_translation_unit"]=="PASS"
+                    audit=row["tests"]["source_map"]
+                    assert audit["rows"]==(901 if game=="mm" else 1004)
+                    assert audit["intervals"]=="PASS" and audit["linked_native_extent"]=="NOT RUN"
+                    assert len(audit["adjusted_bases"])==(0 if game=="mm" else 2)
+                elif name.startswith(("abi.host-stdint","address.")):
                     assert row["tests"]["address_rejection"]=="PASS"
                 else:
                     assert row["tests"]["negative_original"]=="PASS"
@@ -202,6 +209,8 @@ def main():
                 assert set(built["rule_probes"])==set(result["rule_probes"])
                 assert built["rule_probes"]["address.gbi-static-2.c"]["static_fixups"]["records"]==10
                 assert built["renderer_translation_unit"]["status"]=="PASS", (built, (work/"build-probe"/sdk_release(sdk)/"renderer.log").read_text())
+                if "dma.vrom-map-count@1" in r["rules"]:
+                    assert built["vrom_map_translation_unit"]["status"]=="PASS"
                 release=sdk_release(sdk)
                 built_dir=work/"build-probe"/release
                 assert built["sdk"]["release"]==release and built["sdk"]["selection"]=="registered"
@@ -218,7 +227,7 @@ def main():
                            and x["elf"]["sha256"]==compat["elf_sha256"] for x in compat["firmware_results"].values())
                 assert not compat["release_allowed"]
                 (args.report_dir/(game+"-compat.json")).write_text(json.dumps(compat,indent=2)+"\n")
-                for name in ("build-report.json","renderer.log"):
+                for name in ("build-report.json","renderer.log","vrom-map.log"):
                     (args.report_dir/(game+"-"+name)).write_bytes((built_dir/name).read_bytes())
                 for name in built["rule_probes"]:
                     rule_args=list(compat_args)

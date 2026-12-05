@@ -341,7 +341,7 @@ def plan(r,rules,lock,source):
         try:
             require(all(k in lock["detected"]["capabilities"] for k in rule["requires"]),
                     "required capability missing")
-            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1"),"unimplemented rule")
+            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1"),"unimplemented rule")
             completed={x["rule"] for x in rows if x["status"] in ("applicable","already-adapted")}
             require(all(n in completed for n in rule.get("depends_on",[])),"rule dependency missing or blocked")
             choices=[c for c in rule["contexts"] if c["commit"]==r["source"]["commit"]]
@@ -366,11 +366,11 @@ def plan(r,rules,lock,source):
                 row["original_blob"]=blob(original)
             else:
                 require(path not in changes,"conflicting rule target")
-            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1")
+            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1")
                                   else texrect(current,active_context))
             row.update(status=status,before_blob=blob(current),after_blob=blob(after),
                        test_profile=ctx.get("layout","texrect-only"))
-            for field in ("headers","gu_path","type_header","static_matrix","gbi_header","convert_header","return_type"):
+            for field in ("headers","gu_path","type_header","static_matrix","gbi_header","convert_header","return_type","segment_constants_blob","map_entry_count"):
                 if field in ctx:
                     row[field]=ctx[field]
             if path in changes:
@@ -1412,7 +1412,141 @@ def dma_request_test(scratch,tree,source,row):
             "dma_request_abi":"PASS","scope":"full native donor DMA translation unit with real game headers and synthetic ROM/queue"},text
 
 
+def audit_vrom_source(map_text, constants_text, expected_count):
+    """Strict parser for the reviewed generated Zelda3DS table shapes.
+    Numeric declarations are not proof of the linked native storage extent.
+    """
+    constant_re=re.compile(r"^#define (\w+) \(\(u8\*\)0x([0-9a-fA-F]+)u\)$",re.M)
+    constants={}
+    for m in constant_re.finditer(constants_text):
+        key,value=m.groups()
+        require(key not in constants,"duplicate segment constant")
+        constants[key]=int(value,16)
+    require(constants,"missing numeric segment constants")
+    marker="VromMapEntry gVromMap[] = {"
+    require(map_text.count(marker)==1,"missing or ambiguous VROM map")
+    body=map_text.split(marker,1)[1].split("};",1)
+    require(len(body)==2,"unterminated VROM map")
+    body=re.sub(r"/\*.*?\*/|//[^\n]*","",body[0],flags=re.S)
+    pattern=re.compile(r"\s*\{\s*(\w+)\s*,\s*(\w+)\s*,\s*(?:(?:\(char\*\)\s*(\w+)\s*-\s*0x([0-9a-fA-F]+))|(\w+))\s*\}\s*,")
+    rows=[];names=set();symbols=set();pos=0
+    while body[pos:].strip():
+        m=pattern.match(body,pos)
+        require(m is not None,"unsupported VROM initializer at offset "+str(pos))
+        first,last,adjusted,bias,plain=m.groups()
+        pos=m.end()
+        require(first.endswith("SegmentRomStart"),"not a VROM start symbol")
+        stem=first[:-len("RomStart")]
+        require(last==stem+"RomEnd","mismatched VROM start/end symbols")
+        require(all(k in constants for k in (first,last,stem+"RomSize")),"missing VROM constant")
+        start,end=constants[first],constants[last]
+        symbol=adjusted or plain
+        displacement=int(bias or "0",16)
+        require(0<=start<end<=0xffffffff,"invalid VROM interval")
+        require(end-start==constants[stem+"RomSize"],"VROM length disagrees with declared size")
+        require(0<=displacement<end-start,"invalid native base adjustment")
+        require(stem not in names and symbol not in symbols,"duplicate VROM row or native symbol")
+        require(re.search(r"\bextern\s+char\s+"+re.escape(symbol)+r"\s*\[\s*\]\s*;",map_text) is not None,
+                "native symbol lacks reviewed declaration")
+        names.add(stem);symbols.add(symbol)
+        rows.append({"segment":stem,"start":start,"end":end,"native_symbol":symbol,"base_subtract":displacement})
+    require(len(rows)==expected_count,"VROM source row count differs")
+    ordered=sorted(rows,key=lambda x:x["start"])
+    require(all(a["end"]<=b["start"] for a,b in zip(ordered,ordered[1:])),"overlapping VROM ranges")
+    return {"rows":len(rows),"max_end":max(x["end"] for x in rows),
+            "mapped_bytes":sum(x["end"]-x["start"] for x in rows),
+            "adjusted_bases":[x for x in rows if x["base_subtract"]],
+            "map_metadata_sha256":digest(canonical(rows)),
+            "intervals":"PASS","linked_native_extent":"NOT RUN"}
+
+
+def vrom_map_fixture(row,tree,original=False):
+    s=(tree/row["path"]).read_text()
+    mm=row["gbi_header"].startswith("include/PR/")
+    ctype="u32" if mm else "unsigned int"
+    if original:
+        decl=exact_region(s,ctype+" gVromMapCount =",";")
+    else:
+        expected=ctype+" gVromMapCount = sizeof(gVromMap) / sizeof(gVromMap[0]);"
+        require(expected in s,"native map count not derived from array")
+        decl=expected
+    entry="typedef struct { void* romStart; void* romEnd; void* native; } VromMapEntry;"
+    require(s.count(entry)==1,"VROM map entry layout changed")
+    return (r'''
+#include <stddef.h>
+#include <stdint.h>
+#define _LANGUAGE_C 1
+#include "'''+row["gbi_header"].replace("gbi.h","ultratypes.h")+r'''"
+'''+entry+r'''
+VromMapEntry gVromMap[3];
+'''+decl+r'''
+_Static_assert(sizeof(gVromMap[0])==24,"native map entry");
+_Static_assert(offsetof(VromMapEntry,native)==16,"native map field");
+_Static_assert(sizeof(gVromMapCount)==4,"map count ABI");
+int main(void) { return gVromMapCount!=3; }
+''').encode()
+
+
+def vrom_map_test(scratch,tree,source,row):
+    header=tree/"port/include/3ds_segment_consts.h"
+    require(blob(header.read_bytes())==row["segment_constants_blob"],"VROM constants blob mismatch")
+    constants=header.read_text()
+    actual=(tree/row["path"]).read_text()
+    count=row["map_entry_count"]
+    audit=audit_vrom_source(actual,constants,count)
+    first=re.search(r"\{\s*(\w+SegmentRomStart)\s*,\s*(\w+SegmentRomEnd)\s*,\s*(\w+)\s*\}\s*,",actual)
+    require(first is not None,"no simple map row for negative control")
+    line=first.group(0)
+    for invalid_map,invalid_constants,invalid_count in (
+        (actual.replace(line,"",1),constants,count),
+        (actual.replace(line,line+line,1),constants,count+1),
+        (actual,constants.replace("#define "+first.group(1)+" ","#define UNKNOWN_"+first.group(1)+" ",1),count),
+        (actual.replace(line,line.replace(first.group(3),"0"),1),constants,count),
+        (actual.replace(line,line.replace(first.group(3),first.group(3)+" + 1"),1),constants,count),
+    ):
+        try:audit_vrom_source(invalid_map,invalid_constants,invalid_count)
+        except ValueError:pass
+        else:raise ValueError("invalid VROM map accepted")
+    # Force overlapping numeric ranges without changing the declared size.
+    simple=re.findall(r"\{\s*(\w+SegmentRomStart)\s*,\s*(\w+SegmentRomEnd)\s*,\s*(\w+)\s*\}\s*,",actual)
+    require(len(simple)>1,"not enough simple map rows")
+    def value(key):
+        m=re.search(r"^#define "+re.escape(key)+r" \(\(u8\*\)0x([0-9a-fA-F]+)u\)$",constants,re.M)
+        require(m is not None,"missing negative control constant")
+        return int(m.group(1),16)
+    a,b=simple[:2]
+    second_length=value(b[1])-value(b[0])
+    overlap_start=value(a[0])
+    tampered=constants
+    for key,v in ((b[0],overlap_start),(b[1],overlap_start+second_length)):
+        tampered,n=re.subn(r"(^#define "+re.escape(key)+r" \(\(u8\*\)0x)[0-9a-fA-F]+(u\)$)",
+                            lambda m:m.group(1)+format(v,"08x")+m.group(2),tampered,flags=re.M)
+        require(n==1,"ambiguous negative control constant")
+    try:audit_vrom_source(actual,tampered,count)
+    except ValueError as exc:require("overlapping" in str(exc),"wrong overlap rejection")
+    else:raise ValueError("overlapping VROM map accepted")
+    flags=["-std=gnu11","-Werror","-I",str(tree),"-I",str(tree/"include"),"-I",str(tree/"port/include")]
+    subprocess.run(["cc",*flags,"-DPORT_RGDS_NATIVE","-D_LANGUAGE_C","-c",str(tree/row["path"]),
+                    "-o",str(scratch/"vrom-map.o")],check=True)
+    text=vrom_map_fixture(row,tree)
+    p=scratch/"vrom-count.c";exe=scratch/"vrom-count"
+    p.write_bytes(text)
+    subprocess.run(["cc",*flags,"-fsanitize=undefined","-fno-sanitize-recover=undefined",str(p),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)
+    old="NOT APPLICABLE: original MM already derived count"
+    if not row["gbi_header"].startswith("include/PR/"):
+        p.write_bytes(vrom_map_fixture(row,source,original=True))
+        subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+        require(subprocess.run([str(exe)]).returncode==1,"original fixed map count accepted resized array")
+        old="PASS"
+    return {"host_lp64":"PASS","ubsan":"PASS","negative_original":old,
+            "map_rejection":"PASS","map_translation_unit":"PASS","source_map":audit,
+            "scope":"actual complete VROM source metadata, relocatable TU and native count probe"},text
+
+
 def rule_test(typedef, scratch, tree, source, row):
+    if row["test_profile"]=="vrom-map-count":
+        return vrom_map_test(scratch,tree,source,row)
     if row["test_profile"]=="host-libc-copy":
         return host_libc_copy_test(scratch,tree,source,row)
     if row["test_profile"]=="dma-request-abi":
