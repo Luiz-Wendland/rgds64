@@ -64,3 +64,5 @@ P1.7.3 public declaration-only asset overlay: seven exact OoT XML profiles, 297 
 P1.7.3 geometry declaration generator implemented for five exact OoT object descriptors; actual ARM64 synthetic compile and rejection tests passed. 333 additional declarations, no inferred display list lengths, collision data, or storage. Real donor compilation and remaining source/payload closure are still open.
 
 P1.7.2 additional pinned MM math and OoT sequence-channel identity rules: local exact-region positive/negative UBSan tests passed; full donor compile counts not yet measured.
+
+P1.7.3 object preparation strengthened with mandatory compiler-discovered dependency hash verification. Local ARM64 reproducibility and negative header provenance controls passed. Actual complete donor objects and generated asset storage remain open.

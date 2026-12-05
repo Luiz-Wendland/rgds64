@@ -47,13 +47,16 @@ def regular(root, name):
     return file
 
 
-def compile_units(cc, tree, selection, destination, flags):
+def compile_units(cc, tree, selection, destination, flags, approved_inputs):
     """Compile exact reviewed C sources; persist only a complete object set.
 
     flags are trusted, SDK-derived arguments, never copied from a receipt.
-    The caller verifies all headers and generated files in the input tree.
+    The caller supplies approved hashes for the source, generated inputs and
+    SDK headers; actual compiler dependencies are checked before publication.
     """
+    import source_object_inputs
     tree = tree.resolve(strict=True)
+    approved = source_object_inputs.roots(approved_inputs, tree)
     destination = destination.absolute()
     need(not destination.exists() and not destination.is_symlink(), "object destination already exists")
     need(bool(selection), "empty source selection")
@@ -65,7 +68,10 @@ def compile_units(cc, tree, selection, destination, flags):
         for index, (name, expected) in enumerate(sorted(selection.items())):
             source = regular(tree, name)
             need(name.endswith(".c") and blob(source.read_bytes()) == expected, "source blob differs: " + name)
-            pre = run([*cc, *flags, "-E", "-P", name], tree)
+            dep = stage / "unit.d"
+            pre = run([*cc, *flags, "-E", "-P", "-MD", "-MF", dep, "-MT", "unit", name], tree)
+            dependencies = source_object_inputs.verify(dep, tree, source, approved)
+            preprocessed_sha256 = sha(pre)
             count = len(re.findall(rb"\brgds_static_word_record\s*\(", pre))
             if count:
                 import source_static
@@ -78,7 +84,9 @@ def compile_units(cc, tree, selection, destination, flags):
             run([*cc, *flags, "-fno-pie", "-fno-lto", "-c", unit, "-o", output / obj], tree)
             data = (output / obj).read_bytes()
             elf_type(data, 1)
-            rows[name] = {"source_blob": expected, "object": obj, "sha256": sha(data), "static_records": count}
+            need(dependencies == source_object_inputs.verify(dep, tree, source, approved), "compiler dependency changed during object preparation")
+            rows[name] = {"source_blob": expected, "object": obj, "sha256": sha(data), "static_records": count,
+                          "dependencies": dependencies, "preprocessed_sha256": preprocessed_sha256, "lowered_sha256": sha(pre)}
         output.rename(destination)
     return rows
 
