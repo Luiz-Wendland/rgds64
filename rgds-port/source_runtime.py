@@ -18,11 +18,25 @@ REQUIRED_HEADERS = (
     "include/rgds_runtime_abi.h",
     "include/rgds_runtime.h",
     "include/rgds_port_hooks.h",
+    "include/rgds_memory.h",
+    "include/rgds_dma_vrom.h",
+    "include/rgds_events.h",
+    "include/rgds_scheduler.h",
+    "include/rgds_core_subsystem.h",
 )
 REQUIRED_SOURCES = (
     "src/rgds_runtime.c",
     "src/rgds_crt.c",
     "src/rgds_hooks_dispatch.c",
+    "src/rgds_memory.c",
+    "src/rgds_dma_vrom.c",
+    "src/rgds_events.c",
+    "src/rgds_scheduler.c",
+    "src/rgds_core_subsystem.c",
+)
+CORE_BOUND_HOOKS = (
+    "PortRgds_CurrentThread",
+    "PortRgds_ThreadTransition",
 )
 RUNTIME_UNIT_PREFIX = "runtime/"
 RUNTIME_FLAGS = (
@@ -36,8 +50,22 @@ RUNTIME_FLAGS = (
     "-Werror",
 )
 SUBSYSTEM_STATUS = {
-    "P2.1": {"name": "core-runtime", "state": "IMPLEMENTED", "providers": list(REQUIRED_SOURCES)},
-    "P2.2": {"name": "memory-dma-vrom-threads-timers", "state": "UNIMPLEMENTED", "status_code": "RGDS_ERR_UNIMPLEMENTED"},
+    "P2.1": {
+        "name": "core-runtime",
+        "state": "IMPLEMENTED",
+        "providers": ["src/rgds_runtime.c", "src/rgds_crt.c", "src/rgds_hooks_dispatch.c"],
+    },
+    "P2.2": {
+        "name": "memory-dma-vrom-threads-timers",
+        "state": "IMPLEMENTED",
+        "providers": [
+            "src/rgds_memory.c",
+            "src/rgds_dma_vrom.c",
+            "src/rgds_events.c",
+            "src/rgds_scheduler.c",
+            "src/rgds_core_subsystem.c",
+        ],
+    },
     "P2.3": {"name": "asset-recon", "state": "UNIMPLEMENTED", "status_code": "RGDS_ERR_UNIMPLEMENTED"},
     "P2.4": {"name": "video-rgds64", "state": "UNIMPLEMENTED", "status_code": "RGDS_ERR_UNIMPLEMENTED"},
     "P2.5": {"name": "audio", "state": "UNIMPLEMENTED", "status_code": "RGDS_ERR_UNIMPLEMENTED"},
@@ -114,8 +142,9 @@ def provider_accounting(included_units=None, rules=None, include_runtime=True):
             "required": required_sorted,
             "dispatchers_present": required_sorted if include_runtime else [],
             "dispatcher_provider": "runtime/src/rgds_hooks_dispatch.c" if include_runtime else None,
-            "dispatch_mode": "fail-closed-unimplemented" if include_runtime else "missing",
-            "backends_unimplemented": ["P2.2", "P2.3", "P2.4", "P2.5", "P2.6", "P2.7"],
+            "backends_implemented": sorted(h for h in CORE_BOUND_HOOKS if h in required_hooks) if include_runtime else [],
+            "dispatch_mode": "core-bound-plus-fail-closed" if include_runtime else "missing",
+            "backends_unimplemented": ["P2.3", "P2.4", "P2.5", "P2.6", "P2.7"],
         },
         "subsystems": SUBSYSTEM_STATUS,
     }

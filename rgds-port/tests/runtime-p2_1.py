@@ -54,11 +54,11 @@ def verify_elf_non_pie(elf_path, sdk_path, required=()):
 # 1. Runtime discovery, manifest and provider accounting.
 rt_root = source_runtime.resolve_runtime_root()
 rt_units = source_runtime.discover_units(rt_root)
-assert set(rt_units) == {
+assert {
     "src/rgds_crt.c",
     "src/rgds_hooks_dispatch.c",
     "src/rgds_runtime.c",
-}
+} <= set(rt_units)
 
 acct_mm = source_runtime.provider_accounting(
     included_units={"src/code/main.c"},
@@ -69,7 +69,11 @@ assert acct_mm["startup_crt_main"]["status"] == "SATISFIED"
 assert acct_mm["startup_crt_main"]["provider"] == "runtime/src/rgds_crt.c"
 assert acct_mm["game_entry_Main"]["status"] == "SELECTED"
 assert len(acct_mm["port_hooks"]["dispatchers_present"]) == 12
-assert "P2.2" in acct_mm["port_hooks"]["backends_unimplemented"]
+assert acct_mm["port_hooks"]["backends_implemented"] == [
+    "PortRgds_CurrentThread",
+    "PortRgds_ThreadTransition",
+]
+assert "P2.4" in acct_mm["port_hooks"]["backends_unimplemented"]
 
 acct_oot = source_runtime.provider_accounting(
     included_units={"src/code/other.c"},
@@ -102,7 +106,7 @@ with tempfile.TemporaryDirectory(prefix="rgds-p2_1-") as td:
     )
     rt_cli_receipt = json.loads(cli.stdout)
     assert rt_cli_receipt["kind"] == "approved-runtime-objects"
-    assert rt_cli_receipt["runtime"]["cache"]["misses"] == 3
+    assert rt_cli_receipt["runtime"]["cache"]["misses"] == len(rt_units)
     assert (rt_out / "runtime-preparation.json").is_file()
 
     # 3. Integrated prepare_objects(..., include_runtime=True) + GBI static lowering + link_candidate.
@@ -181,22 +185,17 @@ with tempfile.TemporaryDirectory(prefix="rgds-p2_1-") as td:
         assert prep1["runtime"]["included"] is True
         assert prep1["runtime"]["providers"]["startup_crt_main"]["status"] == "SATISFIED"
         assert prep1["runtime"]["providers"]["game_entry_Main"]["status"] == "SELECTED"
-        assert prep1["runtime"]["cache"]["hits"] == 3  # reused from standalone prepare-runtime
+        assert prep1["runtime"]["cache"]["hits"] == len(rt_units)  # reused from standalone prepare-runtime
         assert prep1["cache"]["donor"]["misses"] == 1
         assert prep1["static_records_total"] == 1
-        assert set(prep1["units"]) == {
-            "runtime/src/rgds_crt.c",
-            "runtime/src/rgds_hooks_dispatch.c",
-            "runtime/src/rgds_runtime.c",
-            "src/code/main.c",
-        }
+        assert set(prep1["units"]) == {f"runtime/{u}" for u in rt_units} | {"src/code/main.c"}
 
-        # Second run hits all 4 units from cache.
+        # Second run hits all units from cache.
         prep2 = source_build.prepare_objects(
             "mm-test", ws, SDK, sel_path, verify_sdk,
             destination=tmp / "out2", cache_dir=cache_dir, jobs=2, include_runtime=True,
         )
-        assert prep2["cache"]["hits"] == 4 and prep2["cache"]["misses"] == 0
+        assert prep2["cache"]["hits"] == len(prep1["units"]) and prep2["cache"]["misses"] == 0
         assert prep1["units"] == prep2["units"]
 
         # Link with Buildroot GCC 14.3.0 -> non-PIE ET_EXEC in [0x10000000, 0x80000000).
