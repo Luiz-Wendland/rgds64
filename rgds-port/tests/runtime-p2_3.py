@@ -110,6 +110,23 @@ def run_c_tests(tmp: Path):
                     "-o", str(arm_wire)], check=True)
     subprocess.run([QEMU, "-L", sysroot, str(arm_wire)], check=True)
 
+    # Compile both the original graphics reconstruction suite and the new
+    # compiler-array parity fixture against the full runtime implementation.
+    for name in ("test_p2_3_recon_gfx", "test_texture_storage"):
+        units = [str(p) for p in RUNTIME_C_UNITS[:-1]] + [
+            str(ROOT / "runtime/src/rgds_recon_gfx.c"),
+            str(ROOT / f"runtime/tests/{name}.c")]
+        host = tmp / (name + "_host")
+        subprocess.run(["cc", "-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
+                        "-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-no-pie",
+                        f"-I{inc}", *units, "-o", str(host)], check=True)
+        subprocess.run([str(host)], check=True)
+        arm = tmp / (name + "_arm64")
+        subprocess.run([str(arm_cc), "-mcpu=cortex-a55", "-std=gnu11", "-O2", "-Wall", "-Wextra",
+                        "-Werror", "-fno-pie", "-no-pie", "-Wl,-Ttext-segment=0x10000000",
+                        f"-I{inc}", *units, "-o", str(arm)], check=True)
+        subprocess.run([QEMU, "-L", sysroot, str(arm)], check=True)
+
 
 def test_python_firstboot(tmp: Path):
     # 1. ROM format normalization (.z64 / .n64 / .v64) & negative controls

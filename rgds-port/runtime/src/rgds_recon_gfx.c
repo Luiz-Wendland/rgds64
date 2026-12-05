@@ -57,68 +57,44 @@ rgds_status_t rgds_gfx_reconstruct_texture(
     if (desc == NULL || src == NULL || dst == NULL || desc->size_bytes == 0u) {
         return RGDS_ERR_INVALID_ARG;
     }
-    if (src_bytes < desc->size_bytes) {
+    size_t n = desc->size_bytes;
+    if (src_bytes < n) return RGDS_ERR_INVALID_ARG;
+    if (dst_capacity < n) return RGDS_ERR_RESOURCE_LIMIT;
+    size_t word = rgds_gfx_texture_align(desc->offset, n);
+    if (n % word || desc->offset % word || (uintptr_t)dst % word ||
+        n - 1u > UINTPTR_MAX - (uintptr_t)src || n - 1u > UINTPTR_MAX - (uintptr_t)dst) {
         return RGDS_ERR_INVALID_ARG;
     }
-    if (dst_capacity < desc->size_bytes) {
-        return RGDS_ERR_RESOURCE_LIMIT;
-    }
-
-    size_t align = rgds_gfx_texture_align(desc->offset, desc->size_bytes);
-    if ((desc->size_bytes % align) != 0u || ((size_t)desc->offset % align) != 0u) {
-        return RGDS_ERR_INVALID_ARG;
-    }
-
-    const uint8_t* s = (const uint8_t*)src;
-    uint8_t* d = (uint8_t*)dst;
-
     switch (desc->format) {
-        case RGDS_TEX_FMT_RGBA16:
-        case RGDS_TEX_FMT_IA16: {
-            if ((desc->size_bytes % 2u) != 0u) {
-                return RGDS_ERR_INVALID_ARG;
-            }
-            for (size_t i = 0u; i < desc->size_bytes; i += 2u) {
-                uint16_t w = rgds_read_be16(s + i);
-                rgds_write_u16(d + i, w);
-            }
-            break;
-        }
-        case RGDS_TEX_FMT_RGBA32: {
-            if ((desc->size_bytes % 4u) != 0u) {
-                return RGDS_ERR_INVALID_ARG;
-            }
-            for (size_t i = 0u; i < desc->size_bytes; i += 4u) {
-                uint32_t w = rgds_read_be32(s + i);
-                rgds_write_u32(d + i, w);
-            }
-            break;
-        }
         case RGDS_TEX_FMT_CI4:
-        case RGDS_TEX_FMT_CI8: {
-            if (!desc->has_tlut) {
-                return RGDS_ERR_BAD_STATE;
-            }
-            memmove(d, s, desc->size_bytes);
+        case RGDS_TEX_FMT_CI8:
+            if (!desc->has_tlut) return RGDS_ERR_BAD_STATE;
             break;
-        }
+        case RGDS_TEX_FMT_RGBA16:
+        case RGDS_TEX_FMT_RGBA32:
         case RGDS_TEX_FMT_IA4:
         case RGDS_TEX_FMT_IA8:
+        case RGDS_TEX_FMT_IA16:
         case RGDS_TEX_FMT_I4:
-        case RGDS_TEX_FMT_I8: {
-            memmove(d, s, desc->size_bytes);
+        case RGDS_TEX_FMT_I8:
             break;
-        }
         default:
             return RGDS_ERR_INVALID_ARG;
     }
-
-    if (out_bytes_written != NULL) {
-        *out_bytes_written = desc->size_bytes;
+    /* Match the generated u64/u32 C arrays, not individual texels.
+     * OoT native texture reads recover logical order via address ^7/^3.
+     * See donor adapter patch 0027 at b5258455 (blob 3e1951ef). */
+    uint8_t* d = dst;
+    memmove(d, src, n);
+    for (size_t i = 0; i < n; i += word) {
+        for (size_t j = 0; j < word / 2u; ++j) {
+            uint8_t t = d[i + j];
+            d[i + j] = d[i + word - 1u - j];
+            d[i + word - 1u - j] = t;
+        }
     }
-    if (out_align != NULL) {
-        *out_align = align;
-    }
+    if (out_bytes_written) *out_bytes_written = n;
+    if (out_align) *out_align = word;
     return RGDS_OK;
 }
 

@@ -140,7 +140,11 @@ for sym in ("gSynthTlut", "gSynthCiTex", "gSynthVtx", "gSynthDl", "gSynthMtx",
     updated, native = reconstructor.reconstruct(entries[sym], known_symbols=known)
     assert updated["final_validation"]["validation_status"] == "PASS"
     assert updated["reconstructed_content"]["content_state"] == "RECONSTRUCTED"
-    if sym == "gSynthDl":
+    if sym in ("gSynthTlut", "gSynthCiTex"):
+        decl = entries[sym]["declaration"]
+        raw = obj_buf[decl["offset"]:decl["offset"] + decl["wire_bytes"]]
+        assert native == b"".join(raw[i:i+8][::-1] for i in range(0, len(raw), 8))
+    elif sym == "gSynthDl":
         assert len(native) == 24 and len(updated["reconstructed_content"]["resolved_relocations"]) == 2
     elif sym == "gSynthCol":
         assert len(native) == 72 and len(updated["reconstructed_content"]["resolved_relocations"]) == 5
@@ -148,6 +152,13 @@ for sym in ("gSynthTlut", "gSynthCiTex", "gSynthVtx", "gSynthDl", "gSynthMtx",
         assert len(native) == 16
     elif sym == "gSynthMsg0":
         assert native == b"HELLO\x02"
+
+# Native texture word width follows reviewed declaration alignment, not bpp.
+tex32 = sa.parse_public_xml(b'<Root><File Name="u32_tex" Segment="6"><Texture Name="gWord32" Format="i8" Width="8" Height="1" Offset="0x4"/></File></Root>', "u32_tex")[0]
+assert tex32["native_align"] == 4
+_, native32 = sa.FirstBootReconstructor(lambda _: bytes(range(12))).reconstruct(
+    sa.prepare_asset_entry(tex32, storage_strategy="vrom-section-reservation"))
+assert native32 == bytes([7, 6, 5, 4, 11, 10, 9, 8])
 
 # 3. Missing-generated inventory classifier
 inv = sa.plan_missing_inventory([

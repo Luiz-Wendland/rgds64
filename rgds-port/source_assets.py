@@ -19,6 +19,7 @@ import re
 import struct
 import sys
 import xml.etree.ElementTree as ET
+from source_texture_storage import native_texture_words
 
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 HEX_OFFSET = re.compile(r"0[xX][0-9a-fA-F]{1,8}")
@@ -66,7 +67,7 @@ LAYOUT_CONTRACTS = {
         "wire_align": 8,
         "native_align": 8,
         "pointer_fields": (),
-        "transform": "endian_swap_texels",
+        "transform": "endian_swap_storage_words",
     },
     "Vtx": {
         "category": "vertex",
@@ -757,15 +758,10 @@ class FirstBootReconstructor:
             need(offset is not None and offset + decl["wire_bytes"] <= len(seg_bytes),
                  "texture span outside segment")
             raw = seg_bytes[offset:offset + decl["wire_bytes"]]
-            bpp = decl.get("bpp", 16)
-            if bpp == 16:
-                words = struct.unpack(f">{len(raw)//2}H", raw)
-                native = struct.pack(f"<{len(words)}H", *words)
-            elif bpp == 32:
-                words = struct.unpack(f">{len(raw)//4}I", raw)
-                native = struct.pack(f"<{len(words)}I", *words)
-            else:
-                native = raw
+            word_bytes = decl["native_align"]
+            need(word_bytes in (4, 8) and offset % word_bytes == 0,
+                 "invalid donor texture storage alignment")
+            native = native_texture_words(raw, word_bytes)
         elif kind == "Vtx":
             need(offset is not None and offset + decl["wire_bytes"] <= len(seg_bytes),
                  "Vtx span outside segment")

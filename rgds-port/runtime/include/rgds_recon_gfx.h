@@ -85,7 +85,9 @@ typedef rgds_status_t (*rgds_gfx_seg_resolve_fn)(
     uint32_t seg_addr,
     void** out_ptr);
 
-/* Alignment helper: 8 if (size_bytes % 8 == 0 && offset % 8 == 0) else 4. */
+/* For donor-generated u64/u32 arrays: 8 if both offset and size are 8-aligned,
+ * otherwise 4. All texel formats use this storage word width; destination
+ * must be word-aligned. This is not a logical-order decoded texel buffer. */
 size_t rgds_gfx_texture_align(uint32_t offset, size_t size_bytes);
 
 rgds_status_t rgds_gfx_reconstruct_texture(

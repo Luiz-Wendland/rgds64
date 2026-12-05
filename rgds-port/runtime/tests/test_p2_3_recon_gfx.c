@@ -40,7 +40,7 @@ static void put_be32(uint8_t* p, uint32_t v) {
 }
 
 static void test_textures_and_tlut(rgds_arena_t* arena) {
-    /* 1. RGBA16 (16-bit swap) with align 8 (offset=0, size=8) */
+    /* 1. RGBA16 stored as one generated u64 word. */
     const uint8_t rgba16_be[8] = {0x12, 0x34, 0xAB, 0xCD, 0x80, 0x01, 0xFE, 0xDC};
     void* dst_rgba16 = rgds_arena_alloc(arena, 8u, 8u);
     assert(dst_rgba16 != NULL);
@@ -57,16 +57,12 @@ static void test_textures_and_tlut(rgds_arena_t* arena) {
     assert(written == 8u);
     assert(align == 8u);
 
-    uint16_t words16[4];
-    memcpy(words16, dst_rgba16, sizeof(words16));
-    assert(words16[0] == 0x1234u);
-    assert(words16[1] == 0xABCDu);
-    assert(words16[2] == 0x8001u);
-    assert(words16[3] == 0xFEDCu);
+    const uint64_t word64 = UINT64_C(0x1234abcd8001fedc);
+    assert(memcmp(dst_rgba16, &word64, sizeof(word64)) == 0);
 
-    /* 2. IA16 (16-bit swap) with align 4 (offset=4, size=4) */
+    /* 2. IA16 stored as one generated u32 word. */
     const uint8_t ia16_be[4] = {0xFF, 0x00, 0x01, 0x7F};
-    uint16_t dst_ia16[2] = {0};
+    uint32_t dst_ia16[1] = {0};
     rgds_gfx_texture_desc_t dia16 = {
         .format = RGDS_TEX_FMT_IA16,
         .offset = 4u,
@@ -76,10 +72,9 @@ static void test_textures_and_tlut(rgds_arena_t* arena) {
     assert(rgds_gfx_reconstruct_texture(&dia16, ia16_be, sizeof(ia16_be), dst_ia16, sizeof(dst_ia16), &written, &align) == RGDS_OK);
     assert(written == 4u);
     assert(align == 4u);
-    assert(dst_ia16[0] == 0xFF00u);
-    assert(dst_ia16[1] == 0x017Fu);
+    assert(dst_ia16[0] == UINT32_C(0xff00017f));
 
-    /* 3. RGBA32 (32-bit swap) */
+    /* 3. RGBA32 stored as one generated u64 word. */
     const uint8_t rgba32_be[8] = {0x11, 0x22, 0x33, 0x44, 0xDE, 0xAD, 0xBE, 0xEF};
     void* dst_rgba32 = rgds_arena_alloc(arena, 8u, 8u);
     assert(dst_rgba32 != NULL);
@@ -94,14 +89,12 @@ static void test_textures_and_tlut(rgds_arena_t* arena) {
     assert(written == 8u);
     assert(align == 8u);
 
-    uint32_t words32[2];
-    memcpy(words32, dst_rgba32, sizeof(words32));
-    assert(words32[0] == 0x11223344u);
-    assert(words32[1] == 0xDEADBEEFu);
+    const uint64_t rgba32_word = UINT64_C(0x11223344deadbeef);
+    assert(memcmp(dst_rgba32, &rgba32_word, sizeof(rgba32_word)) == 0);
 
     /* 4. CI4 / CI8 missing-TLUT rejection & positive control */
     const uint8_t ci_raw[8] = {0x10, 0x32, 0x54, 0x76, 0x98, 0xBA, 0xDC, 0xFE};
-    uint8_t dst_ci[8] = {0};
+    _Alignas(8) uint8_t dst_ci[8] = {0};
 
     rgds_gfx_texture_desc_t dci4_bad = {
         .format = RGDS_TEX_FMT_CI4,
@@ -124,11 +117,11 @@ static void test_textures_and_tlut(rgds_arena_t* arena) {
     assert(rgds_gfx_reconstruct_texture(&dci8_ok, ci_raw, sizeof(ci_raw), dst_ci, sizeof(dst_ci), &written, &align) == RGDS_OK);
     assert(written == 8u);
     assert(align == 8u);
-    assert(memcmp(dst_ci, ci_raw, sizeof(ci_raw)) == 0);
+    for (size_t k = 0; k < sizeof(ci_raw); ++k) assert(dst_ci[k ^ 7u] == ci_raw[k]);
 
-    /* 5. Raw byte formats (i4, i8, ia4, ia8) & unaligned rejection */
+    /* 5. Packed formats also use storage-word conversion. */
     const uint8_t raw_i4[4] = {0xA1, 0xB2, 0xC3, 0xD4};
-    uint8_t dst_i4[4] = {0};
+    _Alignas(4) uint8_t dst_i4[4] = {0};
     rgds_gfx_texture_desc_t di4 = {
         .format = RGDS_TEX_FMT_I4,
         .offset = 4u,
@@ -137,7 +130,7 @@ static void test_textures_and_tlut(rgds_arena_t* arena) {
     };
     assert(rgds_gfx_reconstruct_texture(&di4, raw_i4, sizeof(raw_i4), dst_i4, sizeof(dst_i4), &written, &align) == RGDS_OK);
     assert(align == 4u);
-    assert(memcmp(dst_i4, raw_i4, 4u) == 0);
+    for (size_t k = 0; k < 4u; ++k) assert(dst_i4[k ^ 3u] == raw_i4[k]);
 
     rgds_gfx_texture_desc_t dunaligned = {
         .format = RGDS_TEX_FMT_I8,
