@@ -32,7 +32,8 @@
     "address.root-header@1",
     "address.physical-bridge@1",
     "address.physical-shim@1",
-    "address.s2dex-wire@1"
+    "address.s2dex-wire@1",
+    "address.gbi-static@1"
   ],
   "dependencies": {
     "resolved": [],
@@ -50,6 +51,6 @@
     "MM masks/map/notebook and touch",
     "20 Hz logic and true frame interpolation",
     "ROM-free full link, asset reconstruction, ELF/ZIP audit and hardware",
-    "P1.3: low game heap, dynamic GBI/renderer, physical bridge and S2DEX wire layout implemented. Static symbol relocation, final game ELF placement and complete pointer use-site/asset writer census remain unresolved; object bounds and hardware not validated."
+    "P1.3: low game heap, dynamic/static GBI lowering, renderer resolver, physical bridge and S2DEX wire layout. Full generated-asset/static-marker census and final game ELF layout still require title build; all pointer use-site and asset writer checks, object spans and physical runtime remain open."
   ]
 }

@@ -169,6 +169,8 @@ def main():
                 else:
                     raise AssertionError("accepted divergent matrix source: "+name)
             assert result["rules"][0]["tests"]["static_matrix"]=="PASS"
+            static_row=next(x for x in result["rules"] if x["rule"]=="address.gbi-static@1")
+            assert static_row["tests"]["static_records"]==8
             assert len(result["rule_probes"])==len(r["rules"])
             assert source.read_bytes()==before
             assert result["rules"][0]["after_blob"]==flow.blob(after)
@@ -198,6 +200,7 @@ def main():
                           *(["--downloads",args.downloads] if args.downloads else []))
                 assert built["kind"]=="probe" and built["full_game_link"] is False
                 assert set(built["rule_probes"])==set(result["rule_probes"])
+                assert built["rule_probes"]["address.gbi-static-1.c"]["static_fixups"]["records"]==8
                 assert built["renderer_translation_unit"]["status"]=="PASS", (built, (work/"build-probe"/sdk_release(sdk)/"renderer.log").read_text())
                 release=sdk_release(sdk)
                 built_dir=work/"build-probe"/release

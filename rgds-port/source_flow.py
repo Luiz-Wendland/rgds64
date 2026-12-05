@@ -30,7 +30,8 @@ def digest(data):
 
 def engine_identity():
     # Rules and recipe hashes alone cannot identify changes in the executor.
-    return {"schema": ENGINE_SCHEMA, "source_flow_sha256": digest(Path(__file__).read_bytes())}
+    return {"schema": ENGINE_SCHEMA, "source_flow_sha256": digest(Path(__file__).read_bytes()),
+            "source_static_sha256": digest(Path(__file__).with_name("source_static.py").read_bytes())}
 
 def blob(data):
     return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
@@ -340,7 +341,7 @@ def plan(r,rules,lock,source):
         try:
             require(all(k in lock["detected"]["capabilities"] for k in rule["requires"]),
                     "required capability missing")
-            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@1","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1"),"unimplemented rule")
+            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@1","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@1"),"unimplemented rule")
             completed={x["rule"] for x in rows if x["status"] in ("applicable","already-adapted")}
             require(all(n in completed for n in rule.get("depends_on",[])),"rule dependency missing or blocked")
             choices=[c for c in rule["contexts"] if c["commit"]==r["source"]["commit"]]
@@ -365,7 +366,7 @@ def plan(r,rules,lock,source):
                 row["original_blob"]=blob(original)
             else:
                 require(path not in changes,"conflicting rule target")
-            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@1","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1")
+            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@1","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@1")
                                   else texrect(current,active_context))
             row.update(status=status,before_blob=blob(current),after_blob=blob(after),
                        test_profile=ctx.get("layout","texrect-only"))
@@ -1073,7 +1074,80 @@ def bridge_test(scratch,tree,source,row):
             "negative_original":"PASS" if profile=="address-s2dex" else "NOT RUN",
             "scope":"actual guest/native header or extracted physical shim ABI; no hardware"},text
 
+def static_address_fixture(row):
+    header=row["gbi_header"]
+    types=header.replace("gbi.h","ultratypes.h")
+    return ("#define PORT_RGDS_NATIVE 1\n#define _LANGUAGE_C 1\n#define F3DEX_GBI_2 1\n#define GBI_DOWHILE 1\n"
+            "#include <stddef.h>\n#include <stdint.h>\n#include <string.h>\n"
+            + ("#define F3DEX_GBI_PL 1\n" if header.startswith("include/PR/") else "")
+            + "#include \""+types+"\"\n#include \""+header+"\"\n"+r'''
+uintptr_t gSegments[16];
+Mtx matrix;
+Vtx vertices[2];
+uint64_t pixels[4];
+Gfx child[]={gsSPEndDisplayList()};
+Gfx display[]={
+    gsSPMatrix(&matrix,G_MTX_LOAD),
+    gsSPVertex(vertices,2,0),
+    gsSPDisplayList(child),
+    gsDPSetTextureImage(G_IM_FMT_RGBA,G_IM_SIZ_16b,4,pixels),
+    gsSPSegment(2,pixels),
+    gsMoveWd(G_MW_NUMLIGHT,0,0xf1234567u),
+    gsSPMatrix(0x01000004u,G_MTX_LOAD),
+    gsSPBranchLessZraw(child,0,0),
+    gsDPPipeSync()
+};
+_Static_assert(sizeof(Gfx)==8,"GBI stride");
+int main(void) {
+    Gfx dynamic[10];Gfx* p=dynamic;
+    gSPMatrix(p++,&matrix,G_MTX_LOAD);
+    gSPVertex(p++,vertices,2,0);
+    gSPDisplayList(p++,child);
+    gDPSetTextureImage(p++,G_IM_FMT_RGBA,G_IM_SIZ_16b,4,pixels);
+    gSPSegment(p++,2,pixels);
+    gMoveWd(p++,G_MW_NUMLIGHT,0,0xf1234567u);
+    gSPMatrix(p++,0x01000004u,G_MTX_LOAD);
+    gSPBranchLessZraw(p++,child,0,0);
+    gDPPipeSync(p++);
+    if(p!=dynamic+10||sizeof(display)!=sizeof(dynamic))return 1;
+    const volatile Gfx* linked=display;
+    for(unsigned i=0;i<10;i++)if(linked[i].words.w0!=dynamic[i].words.w0||
+                                 linked[i].words.w1!=dynamic[i].words.w1)return 2;
+    return 0;
+}
+''').encode()
+
+def static_address_test(scratch,tree,row):
+    import source_static as st
+    text=static_address_fixture(row)
+    p=scratch/"static-address.c"; exe=scratch/"static-address"
+    p.write_bytes(text)
+    flags=["-std=gnu11","-Wall","-Wextra","-Werror","-Wno-missing-braces",
+           "-fsanitize=undefined","-fno-sanitize-recover=undefined",
+           "-I",str(tree),"-I",str(tree/"include")]
+    receipt=st.build_probe("cc",flags,p,exe,scratch,62)
+    require(receipt["records"]==8,"static address fixture record count differs")
+    subprocess.run([str(exe)],check=True)
+    for invalid in ("int x=rgds_static_word_record(1,0);",
+                    "Gfx a[]={{rgds_static_word_record(1,0),0}};",
+                    "const Gfx a[]={{0,rgds_static_word_record(1,0)}};",
+                    "Gfx a[]={[2]={0,rgds_static_word_record(1,0)}};"):
+        try:st.lower(invalid)
+        except ValueError:pass
+        else:raise ValueError("unsupported static initializer accepted")
+    try:st.patch_bytes(exe.read_bytes(),62,8)
+    except ValueError:pass
+    else:raise ValueError("already patched static ELF accepted")
+    try:st.patch_bytes(exe.read_bytes(),62,9)
+    except ValueError:pass
+    else:raise ValueError("incorrect static record count accepted")
+    return {"host_lp64":"PASS","ubsan":"PASS","address_rejection":"PASS",
+            "static_records":receipt["records"],"negative_original":"NOT RUN",
+            "scope":"actual static donor macros, compiled link symbols and checked low ELF word fixups"},text
+
 def rule_test(typedef, scratch, tree, source, row):
+    if row["test_profile"]=="address-static":
+        return static_address_test(scratch,tree,row)
     if row["test_profile"] in ("address-root","address-physical","address-physical-shim","address-s2dex"):
         return bridge_test(scratch,tree,source,row)
     if row["test_profile"] in ("address-gbi","address-renderer","address-arena"):
