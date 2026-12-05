@@ -354,7 +354,7 @@ def plan(r,rules,lock,source):
             if "after_rule" in ctx:
                 predecessor=ctx["after_rule"]
                 require(predecessor in rule.get("depends_on",[]),"composition prerequisite not declared")
-                prior=[x for x in rows if x["path"]==path and x["status"] in ("applicable","already-adapted")]
+                prior=[x for x in rows if x.get("path")==path and x["status"] in ("applicable","already-adapted")]
                 require(path in changes and prior and prior[-1]["rule"]==predecessor,
                         "composition requires exact prior rule for this path")
                 require(blob(original)==ctx["blob"],"composition original blob differs")
