@@ -116,8 +116,9 @@ def link_objects(cc, objects, rows, destination, link_flags, audit=None):
         data = original.read_bytes()
         elf_type(data, 2)
         before = sha(data)
+        import source_static
+        source_static.Image(data, 183)  # require low PT_LOAD placement even without markers
         if total:
-            import source_static
             data, seal = source_static.patch_bytes(data, 183, total)
         else:
             # Zero markers is legitimate only if no relocation records survived.

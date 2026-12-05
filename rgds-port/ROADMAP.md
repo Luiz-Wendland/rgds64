@@ -54,3 +54,5 @@ First lot implements the offline consistency/selection/dependency report and syn
 P1.6 accepted at cccbec9 / CI 47522988687 (attempt 2). P1.7.1 offline receipt preparation tested against all four real donor/SDK report sets. P1.7.3/4 native object/link primitives have a passing local AArch64 two-TU fixture and rejection controls; real donor selection, asset provenance, nonzero-marker combined link and title-specific final audit remain open. No new CI or SDK download was started.
 
 P1.7.2 first source closure lot: exact OoT hosted math/assertion and icon VROM header fixes, MM native segment storage declaration. Positive and negative region probes passed on host; full donor compilation remains unverified. Do not mark this phase complete while actual title selection, generated assets and native link remain blocked.
+
+P1.7.4 combined nonzero-marker AArch64 fixture passed on host with the exact existing static lowering/sealing implementation. Actual title link and VROM/asset provenance still blocked; no new SDK CI, no full-game claim.
