@@ -167,3 +167,8 @@ Following `REUSE.md` sections `2.3.1–2.3.3`, P2.3 implements `RGDS_SUBSYS_ASSE
 - **P2.5 Audio (`runtime/include/rgds_audio.h`, `runtime/src/rgds_audio.c`):** `RGDS_SUBSYS_AUDIO` stereo s16 PCM ring (`START_FRAMES = 1024`, `MAX_QUEUED_FRAMES = 6400`), underrun/resync counters, `aspMain` interpreter, pluggable sink, and `PortRgds_RunAudioTask`/`AudioSetRate`/`AudioQueuedFrames`/`AudioSubmit`.
 - **P2.6 Dual-Screen Presentation & Input (`runtime/include/rgds_presentation.h`, `runtime/src/rgds_presentation.c`):** `RGDS_SUBSYS_INPUT` Dobra dual-screen presentation (`swap_failed` latch/recovery), per-game bottom callback, `320x240` touch transform, RG DS Plus mapping, deadzones, remapping, rumble, and BananaOS hotkeys (no `F+X`/`F+Y`).
 - **P2.7 Saves & Persistence (`runtime/include/rgds_save.h`, `runtime/src/rgds_save.c`):** `RGDS_SUBSYS_SAVE` atomic `temp`+`fsync`+`rename`+dir-`fsync` + `.bak` + CRC32, 32 KiB SRAM (`PortRgds_SramTransfer`), 128 KiB MM FlashRAM (`PortRgds_FlashOpen/Read/WriteAtomic/Erase`), autosave gate, and suspend/resume flush. All 4 suites verified on host ASan/UBSan and ARM64 `qemu-aarch64`.
+
+
+### P2 integration recovery (current)
+
+The P2.4–P2.9 module implementations and historical isolated tests are not production acceptance. See ROADMAP.md, Active execution plan (P2.10.1–P2.10.6), for corrective validation and dependency order. The diagnostic GBI decoder is now opt-in only; real RGDS64, SDL output, Dobra, actual donor builders and cumulative startup remain integration obligations. Save data+CRC now use a complete authoritative envelope; raw SRAM/Flash files are compatibility mirrors. Both corrective commits require fresh host/SDK regression evidence. No physical acceptance or complete title build is claimed.

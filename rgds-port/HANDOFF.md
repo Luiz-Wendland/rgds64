@@ -1,4 +1,6 @@
-# RGDS-Port Handoff (P1.7.2 – P1.7.4)
+# RGDS-Port Handoff — P2 integration recovery
+
+**Current work:** follow ROADMAP.md, Active execution plan, P2.10.1 through P2.10.6. The earlier P1/P2 local handoff below is historical. Public baseline is `0bf53dd` plus corrections `6ea904b` and `f3d404d`; complete retest is pending. The AGY quota interruption left P2.10 unfinished; no local unpushed edits have been inspected. Preserve them on reconciliation. Do not start P3. The remote reviewer cannot run the user's SDK or access the local workspace. No new CI build authorized.
 
 ## Repository & Commit State
 

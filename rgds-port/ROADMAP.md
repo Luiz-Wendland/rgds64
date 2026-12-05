@@ -1,5 +1,74 @@
 # RGDS-Port roadmap and phase acceptance
 
+## Active execution plan — P2 integration recovery
+
+**Current gate: P2.10 remains OPEN.** This section supersedes older P2 acceptance
+summaries below; the latter record historical implementation/test reports, not
+production acceptance. Preserve the original P0–P5 milestones and P2.1–P2.10
+numbering. Do not start P3 or another console/architecture yet.
+
+Baseline: AGY published P2.4–P2.7 at `4b77501`, P2.8–P2.9 at `0bf53dd`.
+Follow-up corrections `6ea904b` (explicit diagnostic video, reject unsupported
+GBI/unterminated lists) and `f3d404d` (single authoritative save envelope)
+are published but have not yet had their complete host/SDK regression suites
+rerun. The local AGY workspace and its unfinished P2.10 edits are not available
+to the remote reviewer. Do not reset, overwrite or claim those edits.
+
+### Execution order (dependency gates, not new phases)
+
+| Gate | Scope / action | Exit evidence |
+| --- | --- | --- |
+| P2.10.1 | Baseline and corrective regression: review the two follow-up commits, run exact changed C tests, ASan/UBSan, existing P1/P2 suites; preserve AGY work | Clean build, negative tests, immutable SHA and logs; no regressions |
+| P2.10.2 | P2.3 real title asset providers + P2.2 startup/DMA: connect actual MM and OoT builders; generate declarations/storage contracts without ROM; audit VROM mapping, lifetime, scheduler and Main/Graph_ThreadEntry | Real donor compile census and selected-object closure; explicit address translation; ROM-free build; real extraction comparison only with legitimate local ROM, otherwise pending |
+| P2.10.3 | P2.4 + P2.6 real graphics/presentation: integrate existing donor interpreter and RGDS64 adapter; use shared Dobra and existing display owner; connect SDL input/touch | A real GLES/EGL submission and pixel readback in test, real two-layer composition, no diagnostic decoder/headless in production; hardware presentation/touch smoke when available |
+| P2.10.4 | P2.5 + P2.7 audio and persistence: integrate SDL PCM sink and validated donor synthesis; validate saves/FlashRAM recovery and compatibility, failure propagation | Actual SDL device/queue path, reference PCM comparison, interrupted write/restart tests and raw-save import/export; hardware audio smoke when available |
+| P2.10.5 | P2.1/2.8/2.9 wiring: explicit game descriptor + subsystem ownership/dependency graph; menu/settings/overlay/frame clock connected to real providers | All required hooks and vtables have real owners; missing provider prevents launch; settings affect real runtime; logic/presentation cadence validated; GPU utilization not inferred from clock |
+| P2.10.6 | Cumulative integration and handoff | Full P0/P1/P2 regression, real donor selection/link/startup to available boundary, reproduced non-PIE AArch64 ELF + GBI/VROM/provenance audits, SDK compatibility and explicit hardware evidence/remaining blockers |
+
+P2.10.3 and P2.10.4 may proceed in parallel after the baseline is clean;
+P2.10.2 owns title asset and startup dependencies. Do not rebuild the same
+graphics, audio, layout or pacing engine under a new name. Use the audited
+local/GitHub sources in REUSE.md; pin revisions and distinguish tested
+production code from experimental branches. Preserve the original project
+license/credits and the user-defined two-screen, GLES/Panfrost, 320x240/60 Hz
+presentation target (original logic cadence, interpolation only where supported).
+
+### Status and evidence ledger
+
+| Phase | Module state | Integration / acceptance |
+| --- | --- | --- |
+| P0/P1 | Structural foundation reported accepted | Full title link not proven |
+| P2.1 | CRT/ABI/lifecycle implemented; prior local host/ARM64 tests reported | Real title startup and full registration pending |
+| P2.2 | Core/DMA/scheduler/timers implemented; prior local tests reported | Real donor blocking/lifetime and startup pending |
+| P2.3 | Asset primitives/cache implemented; prior local tests reported | Actual MM/OoT builders, generated-source closure and real ROM comparison pending |
+| P2.4 | Diagnostic decoder only; production path explicitly rejected | Real RGDS64/GLES adapter and validated render output pending |
+| P2.5 | Audio core and sink interface implemented; mock tests reported | Actual SDL/ALSA output and donor PCM fidelity pending |
+| P2.6 | Layout/input module implemented; isolated tests reported | Shared Dobra, real display/event/touch path pending |
+| P2.7 | Save module implemented; corrected transaction candidate published | Re-test corrected envelope, migration/recovery and game integration |
+| P2.8 | Menu/overlay module published; isolated tests reported | Connect options/rendering/telemetry to real runtime |
+| P2.9 | Pacing module published; isolated tests reported | Connect real title frame loop; no physical FPS claim |
+| P2.10 | Integration incomplete | Open; execute gates above |
+
+Each gate reports separately IMPLEMENTED, INTEGRATED, TESTED_HOST,
+TESTED_ARM64 and TESTED_HARDWARE (with exact revision, test, environment and
+outcome); unavailable evidence is PENDING, not PASS. A mocked backend can
+verify a contract but cannot certify production integration. An excluded
+donor candidate is not a compiled object, and diagnostic counts are not
+approved title object counts. Keep all known generated-source blockers
+visible. A P2 framework gate may be accepted without full P3 gameplay only
+if the actual integration boundary and remaining game-specific blockers are
+explicit and validated; do not claim a complete playable title or release.
+
+### Working constraints
+
+Public branch `feat/rgds-port-convert` only. Reuse local donors/SDK/cache.
+No private Actions builds, no new CI trigger markers without authorization,
+no repeated SDK download, no ROM/payload/credential publication, no force
+push, no kernel/Vulkan changes. Review/test each consolidated checkpoint
+before publishing; verify remote SHA. Do not treat a commit hash alone as
+evidence of tests. Reconcile existing local commits before any further push.
+
+
 ## Original roadmap (P0–P5)
 
 The agreed milestones were P0 reproducible foundation; P1 structural ARM64 conversion; P2 shared runtime; P3 first complete MM port; P4 conversion/distribution; P5 generalization/maturity. P1 encompasses GBI, LP64, matrices, DMA, endian/alignment, platform API adaptation and automatic diagnostics. P2 provides actual GLES, audio, input/touch, dual screens, menu, performance and BananaOS compatibility. The target is source-oriented conversion, not a binary translator. Do not equate a source fixture with an accepted game.
@@ -75,7 +144,9 @@ P1.7.3 structural asset preparation & incremental object pipeline lot: `source_a
 
 P1.7.4 structural link & closure lot: 20+ new exact-context LP64/audio rules resolved all 22 residual `pointer-width` errors (0 remaining; MM `OBJECT_DIAGNOSTIC_PASS` 244/849, 605 `missing-header`; OoT 343/818, 475 `missing-header`). `source_link.py`, `source_build.py`, and `rgds-port.py link-objects` enforce non-PIE `ET_EXEC`, `PT_LOAD <= 0x100000000` (32-bit GBI compatible), `link_from_preparation` diagnostic separation, and cross-workspace ELF reproducibility; `source_static.verify_sealed` and `source_assets.py` (`bind_vrom_storage`, `audit_first_boot_elf`) enforce `.rgds.asset.*` VROM bounds, static GBI seal verification, and `distributable_embeds_payload=False`. Local SDK `v0.5.3.6` `provenance.txt` restored with verified DSO SHA-256 digests (`archive_hashes_checked=true`, all 3 DSOs verified). Full donor executable link remains explicitly blocked on P2 runtime (`main` CRT/startup, 12 MM / 8 OoT `p2_deferred_hooks`, and first-boot/generated asset headers).
 
-## P2 — shared native runtime roadmap (ARM64/Linux: RG DS Plus & BananaOS)
+## P2 — historical implementation roadmap (ARM64/Linux: RG DS Plus & BananaOS)
+
+Historical local reports; current acceptance and execution order are in the active plan above.
 
 Target: shared, reusable C11 runtime across games (not MM-specific), targeting ARM64/Linux (RG DS Plus and BananaOS), dual-screen architecture, and 320×240 at 60 FPS for compatible N64 titles while preserving original logic cadence. No Vulkan, no kernel modifications, no unnecessary `rgds64` renderer changes, and no embedded proprietary ROMs/assets.
 
