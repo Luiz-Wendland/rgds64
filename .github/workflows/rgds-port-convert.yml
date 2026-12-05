@@ -35,6 +35,7 @@ jobs:
         run: |
           python3 rgds-port/tests/native-sdk.py
           python3 rgds-port/tests/verifier.py
+          python3 rgds-port/tests/vrom-linked.py
       - name: Validate conversion on both donors before downloading SDK
         run: |
           python3 rgds-port/tests/conversion.py --mm "$PWD/donor/mm" --oot "$PWD/donor/oot" --report-dir "$RUNNER_TEMP/host-reports"
@@ -48,6 +49,7 @@ jobs:
           for version in 0.5.3.6 0.6.0; do
             other=0.5.3.6
             if [ "$version" = 0.5.3.6 ]; then other=0.6.0; fi
+            python3 rgds-port/tests/vrom-linked.py --sdk "$RUNNER_TEMP/sdk-$version"
             python3 rgds-port/tests/conversion.py --mm "$PWD/donor/mm" --oot "$PWD/donor/oot" \
               --sdk "$RUNNER_TEMP/sdk-$version" --runtime-sdk "$RUNNER_TEMP/sdk-$other" \
               --downloads "$RUNNER_TEMP/downloads" --report-dir "$RUNNER_TEMP/reports/$version"

@@ -31,7 +31,8 @@ def digest(data):
 def engine_identity():
     # Rules and recipe hashes alone cannot identify changes in the executor.
     return {"schema": ENGINE_SCHEMA, "source_flow_sha256": digest(Path(__file__).read_bytes()),
-            "source_static_sha256": digest(Path(__file__).with_name("source_static.py").read_bytes())}
+            "source_static_sha256": digest(Path(__file__).with_name("source_static.py").read_bytes()),
+            "source_vrom_sha256": digest(Path(__file__).with_name("source_vrom.py").read_bytes())}
 
 def blob(data):
     return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
@@ -1412,7 +1413,7 @@ def dma_request_test(scratch,tree,source,row):
             "dma_request_abi":"PASS","scope":"full native donor DMA translation unit with real game headers and synthetic ROM/queue"},text
 
 
-def audit_vrom_source(map_text, constants_text, expected_count):
+def audit_vrom_source(map_text, constants_text, expected_count, include_rows=False):
     """Strict parser for the reviewed generated Zelda3DS table shapes.
     Numeric declarations are not proof of the linked native storage extent.
     """
@@ -1457,7 +1458,8 @@ def audit_vrom_source(map_text, constants_text, expected_count):
             "mapped_bytes":sum(x["end"]-x["start"] for x in rows),
             "adjusted_bases":[x for x in rows if x["base_subtract"]],
             "map_metadata_sha256":digest(canonical(rows)),
-            "intervals":"PASS","linked_native_extent":"NOT RUN"}
+            "intervals":"PASS","linked_native_extent":"NOT RUN",
+            **({"entries":rows} if include_rows else {})}
 
 
 def vrom_map_fixture(row,tree,original=False):
