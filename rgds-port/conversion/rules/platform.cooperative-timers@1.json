@@ -1,0 +1,71 @@
+{
+  "schema": 1,
+  "id": "platform.cooperative-timers",
+  "version": 1,
+  "requires": [
+    "platform.libultra-clock",
+    "platform.libultra-mesg"
+  ],
+  "depends_on": [
+    "platform.monotonic-clock@1"
+  ],
+  "conflicts": [
+    "unsupported pinned source",
+    "missing prerequisite"
+  ],
+  "origin": {
+    "description": "Replace donor's successful timer no-op with bounded cooperative raw-clock timer service and observable event delivery failures.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/port/src/ultra_shims.c",
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/src/libultra/os/settimer.c",
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/src/libultra/os/stoptimer.c",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/port/src/ultra_shims.c",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/src/libultra/os/settimer.c",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/src/libultra/os/stoptimer.c"
+    ]
+  },
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "port/src/ultra_shims.c",
+      "blob": "7a2a304011e6c7fa83df9359dd45ee0e67ac856a",
+      "after_rule": "platform.monotonic-clock@1",
+      "layout": "platform-cooperative-timers",
+      "gbi_header": "include/PR/gbi.h",
+      "edits": [
+        {
+          "before": "static OSMesgQueue* sEventQueues[OS_NUM_EVENTS];\nstatic OSMesg sEventMesgs[OS_NUM_EVENTS];\n\nvoid osSetEventMesg(OSEvent e, OSMesgQueue* mq, OSMesg msg) {\n    if (e < OS_NUM_EVENTS) {\n        sEventQueues[e] = mq;\n        sEventMesgs[e] = msg;\n    }\n}\n\n/* The platform loop calls this to deliver VI retrace etc. */\nvoid PortShim_RaiseEvent(OSEvent e) {\n    if (e < OS_NUM_EVENTS && sEventQueues[e] != NULL) {\n        osSendMesg(sEventQueues[e], sEventMesgs[e], OS_MESG_NOBLOCK);\n    }\n}\n\n",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__) && !defined(__3DS__)\n/* Native event delivery reports queue failures to the platform; the legacy\n * void entrypoint retains libultra's non-blocking drop-on-full behavior. */\nstatic OSMesgQueue* sEventQueues[OS_NUM_EVENTS];\nstatic OSMesg sEventMesgs[OS_NUM_EVENTS];\nstatic u64 sPortEventDrops;\nvoid osSetEventMesg(OSEvent e, OSMesgQueue* mq, OSMesg msg) {\n    if (e < OS_NUM_EVENTS) {\n        sEventQueues[e] = mq;\n        sEventMesgs[e] = mq != NULL ? msg : NULL;\n    }\n}\ns32 PortShim_TryRaiseEvent(OSEvent e) {\n    if (e >= OS_NUM_EVENTS || sEventQueues[e] == NULL) return -1;\n    s32 rc = osSendMesg(sEventQueues[e], sEventMesgs[e], OS_MESG_NOBLOCK);\n    if (rc != 0) ++sPortEventDrops;\n    return rc;\n}\nvoid PortShim_RaiseEvent(OSEvent e) { (void)PortShim_TryRaiseEvent(e); }\nu64 PortShim_EventDrops(void) { return sPortEventDrops; }\n#else\nstatic OSMesgQueue* sEventQueues[OS_NUM_EVENTS];\nstatic OSMesg sEventMesgs[OS_NUM_EVENTS];\n\nvoid osSetEventMesg(OSEvent e, OSMesgQueue* mq, OSMesg msg) {\n    if (e < OS_NUM_EVENTS) {\n        sEventQueues[e] = mq;\n        sEventMesgs[e] = msg;\n    }\n}\n\n/* The platform loop calls this to deliver VI retrace etc. */\nvoid PortShim_RaiseEvent(OSEvent e) {\n    if (e < OS_NUM_EVENTS && sEventQueues[e] != NULL) {\n        osSendMesg(sEventQueues[e], sEventMesgs[e], OS_MESG_NOBLOCK);\n    }\n}\n#endif\n\n"
+        },
+        {
+          "before": "int osSetTimer(OSTimer* timer, OSTime countdown, OSTime interval, OSMesgQueue* mq, OSMesg msg) {\n    (void)timer; (void)countdown; (void)interval; (void)mq; (void)msg;\n    return 0; /* frame loop will deliver time-based messages */\n}\nint osStopTimer(OSTimer* timer) { (void)timer; return 0; }",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__) && !defined(__3DS__)\n/* RGDS cooperative timers use the raw monotonic tick domain, NOT osSetTime.\n * The platform owner pumps them explicitly; no worker, signal handler or\n * foreign thread touches the game queues. Fixed capacity is reported on\n * failure. Timer/queue lifetime must extend until stop or one-shot expiry. */\n#define PORT_TIMER_CAPACITY 64u\n#define PORT_TIMER_HALF (UINT64_C(1) << 63)\ntypedef struct {\n    OSTimer* timer;\n    u64 deadline;\n    u64 interval;\n    OSMesgQueue* queue;\n    OSMesg message;\n} PortTimer;\nstatic PortTimer sPortTimers[PORT_TIMER_CAPACITY];\nstatic u64 sPortTimerDrops, sPortTimerCoalesced;\nstatic s32 PortTimer_SetAt(OSTimer* timer, OSTime countdown, OSTime interval,\n                          OSMesgQueue* mq, OSMesg msg, u64 now) {\n    u64 delay = countdown ? countdown : interval;\n    size_t slot = PORT_TIMER_CAPACITY;\n    if (timer == NULL || !PortMq_Valid(mq) ||\n        delay >= PORT_TIMER_HALF || interval >= PORT_TIMER_HALF) return -1;\n    for (size_t i=0;i<PORT_TIMER_CAPACITY;++i) {\n        if (sPortTimers[i].timer == timer) { slot=i; break; }\n        if (sPortTimers[i].timer == NULL && slot == PORT_TIMER_CAPACITY) slot=i;\n    }\n    if (slot == PORT_TIMER_CAPACITY) return -1;\n    timer->next=NULL;timer->prev=NULL;timer->interval=interval;\n    timer->value=delay;timer->mq=mq;timer->msg=msg;\n    sPortTimers[slot]=(PortTimer){timer,now+delay,interval,mq,msg};\n    return 0;\n}\nstatic void PortTimer_PumpAt(u64 now) {\n    for (size_t i=0;i<PORT_TIMER_CAPACITY;++i) {\n        PortTimer* slot=&sPortTimers[i];\n        if (slot->timer == NULL) continue;\n        u64 late=now-slot->deadline;\n        if (late >= PORT_TIMER_HALF) continue;\n        if (osSendMesg(slot->queue,slot->message,OS_MESG_NOBLOCK)!=0)\n            ++sPortTimerDrops;\n        if (slot->interval == 0) {\n            *slot=(PortTimer){0};\n        } else {\n            /* At most one event per timer per pump. Skip missed periodic\n             * expirations without drift or unbounded catch-up loops. */\n            sPortTimerCoalesced += late / slot->interval;\n            slot->deadline=now+(slot->interval-late%slot->interval);\n        }\n    }\n}\nint osSetTimer(OSTimer* timer, OSTime countdown, OSTime interval, OSMesgQueue* mq, OSMesg msg) {\n    return PortTimer_SetAt(timer,countdown,interval,mq,msg,TicksNow());\n}\nint osStopTimer(OSTimer* timer) {\n    if (timer == NULL) return -1;\n    for (size_t i=0;i<PORT_TIMER_CAPACITY;++i) {\n        if (sPortTimers[i].timer == timer) {\n            sPortTimers[i]=(PortTimer){0};\n            return 0;\n        }\n    }\n    return -1;\n}\nvoid PortShim_PumpTimers(void) { PortTimer_PumpAt(TicksNow()); }\nu64 PortShim_TimerDrops(void) { return sPortTimerDrops; }\nu64 PortShim_TimerCoalesced(void) { return sPortTimerCoalesced; }\n#else\nint osSetTimer(OSTimer* timer, OSTime countdown, OSTime interval, OSMesgQueue* mq, OSMesg msg) {\n    (void)timer; (void)countdown; (void)interval; (void)mq; (void)msg;\n    return 0; /* frame loop will deliver time-based messages */\n}\nint osStopTimer(OSTimer* timer) { (void)timer; return 0; }\n#endif"
+        }
+      ]
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "port/src/ultra_shims.c",
+      "blob": "f0c52473552079924bed1def894a1a869ee4e98c",
+      "after_rule": "platform.monotonic-clock@1",
+      "layout": "platform-cooperative-timers",
+      "gbi_header": "include/ultra64/gbi.h",
+      "edits": [
+        {
+          "before": "static OSMesgQueue* sEventQueues[OS_NUM_EVENTS];\nstatic OSMesg sEventMesgs[OS_NUM_EVENTS];\n\nvoid osSetEventMesg(OSEvent e, OSMesgQueue* mq, OSMesg msg) {\n    if (e < OS_NUM_EVENTS) {\n        sEventQueues[e] = mq;\n        sEventMesgs[e] = msg;\n    }\n}\n\n/* The platform loop calls this to deliver VI retrace etc. */\nvoid PortShim_RaiseEvent(OSEvent e) {\n    if (e < OS_NUM_EVENTS && sEventQueues[e] != NULL) {\n        osSendMesg(sEventQueues[e], sEventMesgs[e], OS_MESG_NOBLOCK);\n    }\n}\n\n",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__) && !defined(__3DS__)\n/* Native event delivery reports queue failures to the platform; the legacy\n * void entrypoint retains libultra's non-blocking drop-on-full behavior. */\nstatic OSMesgQueue* sEventQueues[OS_NUM_EVENTS];\nstatic OSMesg sEventMesgs[OS_NUM_EVENTS];\nstatic u64 sPortEventDrops;\nvoid osSetEventMesg(OSEvent e, OSMesgQueue* mq, OSMesg msg) {\n    if (e < OS_NUM_EVENTS) {\n        sEventQueues[e] = mq;\n        sEventMesgs[e] = mq != NULL ? msg : NULL;\n    }\n}\ns32 PortShim_TryRaiseEvent(OSEvent e) {\n    if (e >= OS_NUM_EVENTS || sEventQueues[e] == NULL) return -1;\n    s32 rc = osSendMesg(sEventQueues[e], sEventMesgs[e], OS_MESG_NOBLOCK);\n    if (rc != 0) ++sPortEventDrops;\n    return rc;\n}\nvoid PortShim_RaiseEvent(OSEvent e) { (void)PortShim_TryRaiseEvent(e); }\nu64 PortShim_EventDrops(void) { return sPortEventDrops; }\n#else\nstatic OSMesgQueue* sEventQueues[OS_NUM_EVENTS];\nstatic OSMesg sEventMesgs[OS_NUM_EVENTS];\n\nvoid osSetEventMesg(OSEvent e, OSMesgQueue* mq, OSMesg msg) {\n    if (e < OS_NUM_EVENTS) {\n        sEventQueues[e] = mq;\n        sEventMesgs[e] = msg;\n    }\n}\n\n/* The platform loop calls this to deliver VI retrace etc. */\nvoid PortShim_RaiseEvent(OSEvent e) {\n    if (e < OS_NUM_EVENTS && sEventQueues[e] != NULL) {\n        osSendMesg(sEventQueues[e], sEventMesgs[e], OS_MESG_NOBLOCK);\n    }\n}\n#endif\n\n"
+        },
+        {
+          "before": "s32 osSetTimer(OSTimer* timer, OSTime countdown, OSTime interval, OSMesgQueue* mq, OSMesg msg) {\n    (void)timer; (void)countdown; (void)interval; (void)mq; (void)msg;\n    return 0; /* frame loop will deliver time-based messages */\n}\ns32 osStopTimer(OSTimer* timer) { (void)timer; return 0; }",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__) && !defined(__3DS__)\n/* RGDS cooperative timers use the raw monotonic tick domain, NOT osSetTime.\n * The platform owner pumps them explicitly; no worker, signal handler or\n * foreign thread touches the game queues. Fixed capacity is reported on\n * failure. Timer/queue lifetime must extend until stop or one-shot expiry. */\n#define PORT_TIMER_CAPACITY 64u\n#define PORT_TIMER_HALF (UINT64_C(1) << 63)\ntypedef struct {\n    OSTimer* timer;\n    u64 deadline;\n    u64 interval;\n    OSMesgQueue* queue;\n    OSMesg message;\n} PortTimer;\nstatic PortTimer sPortTimers[PORT_TIMER_CAPACITY];\nstatic u64 sPortTimerDrops, sPortTimerCoalesced;\nstatic s32 PortTimer_SetAt(OSTimer* timer, OSTime countdown, OSTime interval,\n                          OSMesgQueue* mq, OSMesg msg, u64 now) {\n    u64 delay = countdown ? countdown : interval;\n    size_t slot = PORT_TIMER_CAPACITY;\n    if (timer == NULL || !PortMq_Valid(mq) ||\n        delay >= PORT_TIMER_HALF || interval >= PORT_TIMER_HALF) return -1;\n    for (size_t i=0;i<PORT_TIMER_CAPACITY;++i) {\n        if (sPortTimers[i].timer == timer) { slot=i; break; }\n        if (sPortTimers[i].timer == NULL && slot == PORT_TIMER_CAPACITY) slot=i;\n    }\n    if (slot == PORT_TIMER_CAPACITY) return -1;\n    timer->next=NULL;timer->prev=NULL;timer->interval=interval;\n    timer->value=delay;timer->mq=mq;timer->msg=msg;\n    sPortTimers[slot]=(PortTimer){timer,now+delay,interval,mq,msg};\n    return 0;\n}\nstatic void PortTimer_PumpAt(u64 now) {\n    for (size_t i=0;i<PORT_TIMER_CAPACITY;++i) {\n        PortTimer* slot=&sPortTimers[i];\n        if (slot->timer == NULL) continue;\n        u64 late=now-slot->deadline;\n        if (late >= PORT_TIMER_HALF) continue;\n        if (osSendMesg(slot->queue,slot->message,OS_MESG_NOBLOCK)!=0)\n            ++sPortTimerDrops;\n        if (slot->interval == 0) {\n            *slot=(PortTimer){0};\n        } else {\n            /* At most one event per timer per pump. Skip missed periodic\n             * expirations without drift or unbounded catch-up loops. */\n            sPortTimerCoalesced += late / slot->interval;\n            slot->deadline=now+(slot->interval-late%slot->interval);\n        }\n    }\n}\ns32 osSetTimer(OSTimer* timer, OSTime countdown, OSTime interval, OSMesgQueue* mq, OSMesg msg) {\n    return PortTimer_SetAt(timer,countdown,interval,mq,msg,TicksNow());\n}\ns32 osStopTimer(OSTimer* timer) {\n    if (timer == NULL) return -1;\n    for (size_t i=0;i<PORT_TIMER_CAPACITY;++i) {\n        if (sPortTimers[i].timer == timer) {\n            sPortTimers[i]=(PortTimer){0};\n            return 0;\n        }\n    }\n    return -1;\n}\nvoid PortShim_PumpTimers(void) { PortTimer_PumpAt(TicksNow()); }\nu64 PortShim_TimerDrops(void) { return sPortTimerDrops; }\nu64 PortShim_TimerCoalesced(void) { return sPortTimerCoalesced; }\n#else\ns32 osSetTimer(OSTimer* timer, OSTime countdown, OSTime interval, OSMesgQueue* mq, OSMesg msg) {\n    (void)timer; (void)countdown; (void)interval; (void)mq; (void)msg;\n    return 0; /* frame loop will deliver time-based messages */\n}\ns32 osStopTimer(OSTimer* timer) { (void)timer; return 0; }\n#endif"
+        }
+      ]
+    }
+  ],
+  "transform": "Implement one-shot/repeating timers, rearm/cancel, modular deadline handling, bounded slots, explicit pump and drop/coalescing counters. Preserve guest event IDs and native pointer messages.",
+  "test": {
+    "positive": "Execute actual converted queue/event/timer regions with real donor OSTimer/OSMesgQueue headers and deterministic tick injection; validate wrap, no early delivery, periodic phase, full queues, invalid registration, capacity, rearm, cancellation and native pointer payload.",
+    "negative": "Original osSetTimer does not initialize or arm timer; osStopTimer falsely succeeds for inactive timer.",
+    "scope": "Cooperative timer API; no preemptive libultra scheduling, no background thread or wall-time guarantee. Pump sites and lifetime/caller audit required."
+  }
+}

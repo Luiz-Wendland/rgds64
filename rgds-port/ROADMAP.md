@@ -1,0 +1,31 @@
+# RGDS-Port roadmap and phase acceptance
+
+## Original roadmap (P0–P5)
+
+The agreed milestones were P0 reproducible foundation; P1 structural ARM64 conversion; P2 shared runtime; P3 first complete MM port; P4 conversion/distribution; P5 generalization/maturity. P1 encompasses GBI, LP64, matrices, DMA, endian/alignment, platform API adaptation and automatic diagnostics. P2 provides actual GLES, audio, input/touch, dual screens, menu, performance and BananaOS compatibility. The target is source-oriented conversion, not a binary translator. Do not equate a source fixture with an accepted game.
+
+## P1 — structural roadmap
+
+The exact decimal subdivision beyond the already executed phases was not recorded in the original repository; this file formalizes the remaining work instead of claiming it was previously agreed verbatim.
+
+| Stage | Scope | Acceptance |
+| --- | --- | --- |
+| P1.1 | scalar and hosted LP64 ABI | actual donor headers and two-SDK probes |
+| P1.2 | fixed-point matrices and real producer/consumer paths | golden numerical/word tests; original negative controls |
+| P1.3 | guest/native addresses, dynamic/static GBI, S2DEX | checked address transport, static relocation tests and actual renderer compile |
+| P1.4 | DMA, VROM, endian/alignment, overlays | structural tests, linked storage auditor; real asset semantics remain integration obligations |
+| P1.5 | platform API contracts and conversion selection | below |
+| P1.6 | proposed remaining structural whole-source census, build graph and diagnostics | real TU compilation and unresolved dependency attribution, full static-marker/asset ABI census, no silent stubs |
+| P1.7 | proposed structural integration gates for title preparation/link | actual reproducible link path, asset provenance and wire/host separation; do not certify the full game before later gates |
+
+P1.4 structural CI: [47519237789](https://github.com/Luiz-Wendland/rgds64/actions/runs/47519237789), commit eaebe8a2. No physical/game/ROM-free release accepted.
+
+## P1.5 detailed exit criteria
+
+1. Native queue and monotonic time contracts. Use real donor headers, preserve pointer width and the original tick domain. Reject invalid ring state; do not silently implement blocking waits as concurrent N64 threads.
+2. Timer/event/sleep contracts. Actual timer delivery, rearm/cancel, wrap, failure/overload accounting, host sleep without truncation and explicit owner pump; no false successful no-op. Explicitly classify blocking and lifetime constraints.
+3. Scheduler and thread boundary. Native typed OSTask dispatch, completion after real execution, no opaque 64-byte memcpy or unsupported task silently succeeding. Document donor cooperative scheduling, startup, cancellation and wake obligations. No fake worker callbacks; audit actual thread consumers before title acceptance.
+4. PI/AI/save API boundary. Preserve raw ROM bytes and checked DMA route, reject unsupported writes/routes, preserve native task and message ABI; discover actual save and audio backend obligations. Real device/PCM persistence belongs to P2/P3, not fake success.
+5. Source capability and build-selection census. Distinguish supported structural transformations from unresolved hardware, guest threads, timers, audio/assets, save and platform dependencies. Bind source revisions and rules; report blocked call sites/build units. Keep all previous regressions, actual renderer and VROM map TU, host UBSan and both registered SDK links/audits mandatory. Require actual relevant native TUs where their complete dependency closure is available; report any blocked units rather than substituting probes.
+
+The two SDKs are registered candidates, not an exclusive version whitelist. Physical compatibility, dual-screen interaction, gameplay, real 60 FPS with original logic cadence, ALSA output and actual save persistence remain later runtime gates. No global __3DS__, PICA200, Vulkan or kernel changes. No release before ROM-free ELF/ZIP audits and physical acceptance.
