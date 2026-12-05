@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.oot-channel-identity",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "include/audio.h",
+      "blob": "94450c693ecccb77bdc5bb5421bf1eaf7d145843",
+      "layout": "title-oot-channel",
+      "edits": [
+        {
+          "before": "#define IS_SEQUENCE_CHANNEL_VALID(ptr) ((u32)(ptr) != (u32)&gAudioCtx.sequenceChannelNone)",
+          "after": "/* RGDS native declarations begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#define IS_SEQUENCE_CHANNEL_VALID(ptr) ((ptr) != &gAudioCtx.sequenceChannelNone)\n#else\n#define IS_SEQUENCE_CHANNEL_VALID(ptr) ((u32)(ptr) != (u32)&gAudioCtx.sequenceChannelNone)\n#endif\n/* RGDS native declarations end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.n64-scalars@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.6 ARM64 diagnostics.",
+    "references": [
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/include/audio.h"
+    ]
+  },
+  "transform": "Compare native sequence-channel pointers directly instead of truncating them to u32; preserve single evaluation and legacy branch.",
+  "test": {
+    "positive": "Exact converted region builds and runs under LP64/UBSan.",
+    "negative": "Original region fails the native contract.",
+    "scope": "Region only; whole title, runtime and assets remain unverified."
+  }
+}

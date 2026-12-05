@@ -57,7 +57,8 @@
     "platform.flashrom-boundary@1",
     "address.mm-segment-storage@1",
     "assets.mm-message-types@1",
-    "assets.mm-message-consumer@1"
+    "assets.mm-message-consumer@1",
+    "abi.mm-hosted-math@1"
   ],
   "dependencies": {
     "resolved": [],

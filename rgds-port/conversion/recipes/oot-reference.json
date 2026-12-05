@@ -53,7 +53,8 @@
     "platform.ai-native-submit@1",
     "platform.thread-boundary@1",
     "abi.oot-hosted-constants@1",
-    "address.oot-icon-vrom@1"
+    "address.oot-icon-vrom@1",
+    "abi.oot-channel-identity@1"
   ],
   "dependencies": {
     "resolved": [],

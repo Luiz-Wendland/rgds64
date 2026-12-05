@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.mm-hosted-math",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "include/ultra64.h",
+      "blob": "2a834aaa6960e2189e27a6bd133c82fa44e9441d",
+      "layout": "title-mm-math",
+      "edits": [
+        {
+          "before": "#define ULTRA64_H",
+          "after": "#define ULTRA64_H\n/* RGDS native declarations begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#include <limits.h>\n#include <float.h>\n#ifndef M_PIf\n#define M_PIf 3.14159265358979323846f\n#endif\n#ifndef M_SQRT2f\n#define M_SQRT2f 1.41421356237309504880f\n#endif\n#ifndef M_SQRT1_2f\n#define M_SQRT1_2f 0.70710678118654752440f\n#endif\n#endif\n/* RGDS native declarations end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.n64-scalars@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.6 ARM64 diagnostics.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/include/ultra64.h"
+    ]
+  },
+  "transform": "Restore donor float constants and standard limits on the hosted native build without replacing host libc math declarations.",
+  "test": {
+    "positive": "Exact converted region builds and runs under LP64/UBSan.",
+    "negative": "Original region fails the native contract.",
+    "scope": "Region only; whole title, runtime and assets remain unverified."
+  }
+}
