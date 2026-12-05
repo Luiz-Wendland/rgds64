@@ -344,7 +344,7 @@ def plan(r,rules,lock,source):
         try:
             require(all(k in lock["detected"]["capabilities"] for k in rule["requires"]),
                     "required capability missing")
-            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1","overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1","platform.cooperative-mesg@1","platform.monotonic-clock@1","platform.cooperative-timers@1","platform.native-sleep@1","platform.mm-sleep-header@1","platform.mm-sleep-stubs@1","platform.typed-scheduler@1","platform.pi-ai-boundary@1","platform.ai-native-submit@1"),"unimplemented rule")
+            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1","overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1","platform.cooperative-mesg@1","platform.monotonic-clock@1","platform.cooperative-timers@1","platform.native-sleep@1","platform.mm-sleep-header@1","platform.mm-sleep-stubs@1","platform.typed-scheduler@1","platform.pi-ai-boundary@1","platform.ai-native-submit@1","platform.thread-boundary@1","platform.flashrom-boundary@1"),"unimplemented rule")
             completed={x["rule"] for x in rows if x["status"] in ("applicable","already-adapted")}
             require(all(n in completed for n in rule.get("depends_on",[])),"rule dependency missing or blocked")
             choices=[c for c in rule["contexts"] if c["commit"]==r["source"]["commit"]]
@@ -369,7 +369,7 @@ def plan(r,rules,lock,source):
                 row["original_blob"]=blob(original)
             else:
                 require(path not in changes,"conflicting rule target")
-            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1","overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1","platform.cooperative-mesg@1","platform.monotonic-clock@1","platform.cooperative-timers@1","platform.native-sleep@1","platform.mm-sleep-header@1","platform.mm-sleep-stubs@1","platform.typed-scheduler@1","platform.pi-ai-boundary@1","platform.ai-native-submit@1")
+            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1","overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1","platform.cooperative-mesg@1","platform.monotonic-clock@1","platform.cooperative-timers@1","platform.native-sleep@1","platform.mm-sleep-header@1","platform.mm-sleep-stubs@1","platform.typed-scheduler@1","platform.pi-ai-boundary@1","platform.ai-native-submit@1","platform.thread-boundary@1","platform.flashrom-boundary@1")
                                   else texrect(current,active_context))
             row.update(status=status,before_blob=blob(current),after_blob=blob(after),
                        test_profile=ctx.get("layout","texrect-only"))
@@ -2391,7 +2391,169 @@ def platform_pi_ai_test(scratch,tree,source,row):
             "scope":"actual PI/AI source with typed synthetic backend callbacks; not real PCM or save persistence"},text
 
 
+def platform_thread_fixture(tree,row,original=False):
+    mm=row["gbi_header"].startswith("include/PR/")
+    types=row["gbi_header"].replace("gbi.h","ultratypes.h")
+    thread="include/PR/os_thread.h" if mm else "include/ultra64/thread.h"
+    intro=("#define PORT_RGDS_NATIVE 1\n#define _LANGUAGE_C 1\n"
+           "#include <stdint.h>\n#include <stddef.h>\n#include <stdio.h>\n#include <stdlib.h>\n"
+           '#include "'+types+'"\n#include "'+thread+'"\n')
+    s=(tree/row["path"]).read_text()
+    if original:
+        a=s.index("static OSThread* sThreads[32];")
+        b=s.index("/* ------------------------------------------------------------------ */",a)
+        return (intro+s[a:b]+r'''
+static void entry(void* p){(void)p;}
+int main(void){
+    OSThread t={0};t.state=OS_STATE_STOPPED;
+    osCreateThread(&t,3,entry,NULL,NULL,10);
+    osStartThread(&t);
+    return t.state!=OS_STATE_STOPPED;
+}
+''').encode()
+    region=exact_region(s,"/* Native thread ownership boundary.","\n#else").rsplit("\n#else",1)[0]
+    body=r'''
+static OSThread* owner;
+static unsigned seen[7];
+static void* arg=(void*)(uintptr_t)UINT64_C(0x100000001);
+static void* stack=(void*)(uintptr_t)UINT64_C(0x200000008);
+static void entry(void* p){(void)p;abort();}
+static void rejected(void* p){(void)p;abort();}
+OSThread* PortRgds_CurrentThread(void){return owner;}
+s32 PortRgds_ThreadTransition(u32 op,OSThread* t,PortThreadEntry fn,
+                              void* p,void* sp,OSId id,OSPri pri) {
+    if(op<1||op>6||t==NULL||fn!=entry||p!=arg||sp!=stack||id!=3||pri<0)return -1;
+    ++seen[op];return 0;
+}
+int main(void){
+    OSThread t[PORT_THREAD_CAPACITY+1]={0};owner=&t[0];
+    if(PortThread_TryCreate(NULL,3,entry,arg,stack,10)!=-1||
+       PortThread_TryCreate(owner,3,rejected,arg,stack,10)!=-1||
+       owner->state||seen[PORT_THREAD_CREATE])return 1;
+    osCreateThread(owner,3,entry,arg,stack,10);
+    if(owner->state!=OS_STATE_STOPPED||osGetThreadId(NULL)!=3||
+       osGetThreadPri(NULL)!=10||seen[PORT_THREAD_CREATE]!=1)return 2;
+    if(PortThread_TryCreate(owner,3,entry,arg,stack,10)!=-1)return 3;
+    osStartThread(owner);
+    if(owner->state!=OS_STATE_RUNNABLE||seen[PORT_THREAD_START]!=1)return 4;
+    osSetThreadPri(NULL,11);osYieldThread();
+    if(owner->priority!=11||osGetThreadPri(owner)!=11||
+       seen[PORT_THREAD_PRIORITY]!=1||seen[PORT_THREAD_YIELD]!=1)return 5;
+    osStopThread(NULL);osStopThread(owner);
+    if(owner->state!=OS_STATE_STOPPED||seen[PORT_THREAD_STOP]!=1)return 6;
+    for(size_t i=1;i<PORT_THREAD_CAPACITY;++i)
+        if(PortThread_TryCreate(&t[i],3,entry,arg,stack,10))return 7;
+    if(PortThread_TryCreate(&t[PORT_THREAD_CAPACITY],3,entry,arg,stack,10)!=-1)return 8;
+    osDestroyThread(NULL);
+    if(PortThread_Find(owner)!=NULL||seen[PORT_THREAD_DESTROY]!=1||
+       PortThread_TryCreate(&t[PORT_THREAD_CAPACITY],3,entry,arg,stack,10))return 9;
+    for(size_t i=1;i<=PORT_THREAD_CAPACITY;++i)osDestroyThread(&t[i]);
+    return seen[PORT_THREAD_DESTROY]!=PORT_THREAD_CAPACITY+1;
+}
+'''
+    return (intro+region+"\n"+body).encode()
+
+
+def platform_flash_fixture(tree,row,original=False):
+    prefix=r'''
+#define PORT_RGDS_NATIVE 1
+#define _LANGUAGE_C 1
+#define F3DEX_GBI_2 1
+#define F3DEX_GBI_PL 1
+#define GBI_DOWHILE 1
+#include <stdint.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+'''
+    if original:
+        s=(tree/row["path"]).read_text()
+        region=exact_region(s,"s32 SysFlashrom_Read(void* addr, u32 pageNum, u32 pageCount) {","\n}")
+        return (prefix+r'''
+#include "sys_flashrom.h"
+#include "PR/os_internal_flash.h"
+OSMesgQueue sFlashromMesgQueue;
+s32 SysFlashrom_IsInit(void){return 1;}
+void osInvalDCache(void* p,size_t n){(void)p;(void)n;}
+s32 osFlashReadArray(OSIoMesg* m,s32 pri,u32 p,void* a,u32 n,OSMesgQueue* q){
+    (void)m;(void)pri;(void)p;(void)a;(void)n;(void)q;return -1;
+}
+s32 osRecvMesg(OSMesgQueue* q,OSMesg* m,s32 f){(void)q;(void)m;(void)f;return -1;}
+'''+region+r'''
+int main(void){unsigned char b[128]={0};return SysFlashrom_Read(b,0,1)!=0;}
+''').encode()
+    return (prefix+r'''
+#include "src/code/sys_flashrom.c"
+static unsigned char image[FLASH_SIZE];
+static unsigned reads,writes,erases,opens,fail;
+s32 PortRgds_FlashOpen(void){++opens;return fail?-1:0;}
+s32 PortRgds_FlashRead(u32 offset,void* dst,size_t bytes){
+    ++reads;if(fail)return -1;
+    if(offset>sizeof(image)||bytes>sizeof(image)-offset)abort();
+    memcpy(dst,image+offset,bytes);return 0;
+}
+s32 PortRgds_FlashWriteAtomic(u32 offset,const void* src,size_t bytes){
+    ++writes;if(fail)return -1;
+    if(offset>sizeof(image)||bytes>sizeof(image)-offset)abort();
+    memcpy(image+offset,src,bytes);return 0;
+}
+s32 PortRgds_FlashErase(u32 offset,size_t bytes){
+    ++erases;if(fail)return -1;
+    if(offset>sizeof(image)||bytes>sizeof(image)-offset)abort();
+    memset(image+offset,0xff,bytes);return 0;
+}
+s32 osSendMesg(OSMesgQueue* q,OSMesg m,s32 f){(void)q;(void)m;(void)f;return -1;}
+int main(void){
+    unsigned char b[256],out[256];memset(b,0x35,sizeof(b));memset(out,0xa7,sizeof(out));
+    if(SysFlashrom_Read(out,0,1)!=-1||reads||SysFlashrom_AwaitResult()!=-1)return 1;
+    fail=1;
+    if(SysFlashrom_InitFlash()!=-1||SysFlashrom_IsInit())return 2;
+    fail=0;
+    if(SysFlashrom_InitFlash()||!SysFlashrom_IsInit()||opens!=2)return 3;
+    if(SysFlashrom_Read(out,1023,2)!=-1||SysFlashrom_Read(out,0,0)!=-1||
+       SysFlashrom_Read(NULL,0,1)!=-1||reads)return 4;
+    if(SysFlashrom_Write(b,1,1)!=-1||SysFlashrom_Write(b,896,129)!=-1||writes)return 5;
+    SysFlashrom_WriteAsync(b,128,2);
+    if(!SysFlashrom_IsBusy()||writes!=1||SysFlashrom_InitFlash()!=-1||
+       SysFlashrom_AwaitResult()||SysFlashrom_IsBusy()||SysFlashrom_AwaitResult()!=-1)return 6;
+    if(SysFlashrom_Read(out,128,2)||memcmp(b,out,sizeof(b)))return 7;
+    fail=1;memset(out,0xa7,sizeof(out));
+    if(SysFlashrom_Read(out,128,2)!=-1||out[0]!=0xa7)return 8;
+    SysFlashrom_WriteAsync(out,128,2);
+    if(!SysFlashrom_IsBusy()||SysFlashrom_AwaitResult()!=-1||image[128*128]!=0x35)return 9;
+    fail=0;
+    if(SysFlashrom_EraseSector(1)!=-1||SysFlashrom_EraseSector(1024)!=-1||erases)return 10;
+    if(SysFlashrom_EraseSector(128)||erases!=1||image[128*128]!=0xff)return 11;
+    SysFlashrom_WriteSync(b,128,2);
+    if(SysFlashrom_Read(out,128,2)||memcmp(b,out,sizeof(b)))return 12;
+    memset(out,0,128);memset(b,0xff,128);
+    if(!SysFlashrom_NeedsToErase(out,b,1)||SysFlashrom_NeedsToErase(b,out,1))return 13;
+    return 0;
+}
+''').encode()
+
+
+def platform_thread_flash_test(scratch,tree,source,row):
+    build=platform_thread_fixture if row["test_profile"]=="platform-thread-boundary" else platform_flash_fixture
+    text=build(tree,row)
+    p=scratch/"platform-thread-flash.c";exe=scratch/"platform-thread-flash"
+    flags=["-std=gnu11","-Werror","-O1","-fsanitize=undefined","-fno-sanitize-recover=undefined",
+           "-I",str(tree),"-I",str(tree/"include")]
+    p.write_bytes(text)
+    subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)
+    p.write_bytes(build(source,row,original=True))
+    subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)
+    return {"host_lp64":"PASS","ubsan":"PASS","negative_original":"PASS",
+            "platform_contract":"PASS","runtime_scheduler":"NOT RUN",
+            "scope":"actual donor API, native header and synthetic backend; no hardware/runtime acceptance"},text
+
+
 def rule_test(typedef, scratch, tree, source, row):
+    if row["test_profile"] in ("platform-thread-boundary","platform-flashrom-boundary"):
+        return platform_thread_flash_test(scratch,tree,source,row)
     if row["test_profile"] in ("platform-pi-ai-boundary","platform-ai-native-submit"):
         return platform_pi_ai_test(scratch,tree,source,row)
     if row["test_profile"] in ("platform-native-sleep","platform-mm-sleep-header","platform-mm-sleep-stubs"):
