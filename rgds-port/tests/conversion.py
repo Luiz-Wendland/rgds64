@@ -28,6 +28,7 @@ def main():
     args.report_dir.mkdir(parents=True,exist_ok=True)
     subprocess.run([sys.executable,str(ROOT/"tests/platform-census.py")],check=True)
     subprocess.run([sys.executable,str(ROOT/"tests/source-graph.py")],check=True)
+    subprocess.run([sys.executable,str(ROOT/"tests/source-prepare.py")],check=True)
     with tempfile.TemporaryDirectory(prefix="rgds-conversion-") as td:
         base=Path(td)
         for game,donor in (("mm",args.mm),("oot-reference",args.oot)):
@@ -268,6 +269,16 @@ def main():
                 assert detail["counts"].get("PASS",0)>0 and detail["symbols"] and not detail["full_game_link"]
                 assert diag["asset_table_native_abi"]=="PASS" and diag["firmware_export_libraries"]>=4
                 assert detail["asset_wire_receipt"]["rows"]==graph["asset_wire_metadata"]["row_count"]
+                preparation=args.report_dir/(game+"-title-preparation.json")
+                subprocess.run([sys.executable,str(ROOT/"source_prepare.py"),
+                                "--conversion",str(work/"conversion/report.json"),
+                                "--build",str(built_dir/"build-report.json"),
+                                "--diagnostic",str(built_dir/"source-build-graph.json"),
+                                "--output",str(preparation)],check=True)
+                prepared=json.loads(preparation.read_bytes())
+                assert prepared["title_link"]=="BLOCKED" and not prepared["release_allowed"]
+                assert set(prepared["included"])==set(detail["units"])
+                assert prepared["missing_generated"]==detail["missing_generated"]
                 for name in ("build-report.json","renderer.log","vrom-map.log","source-build-graph.json",*(x["log"] for x in units.values())):
                     (args.report_dir/(game+"-"+name)).write_bytes((built_dir/name).read_bytes())
                 for name in built["rule_probes"]:

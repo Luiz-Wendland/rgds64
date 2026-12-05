@@ -41,3 +41,12 @@ The two SDKs are registered candidates, not an exclusive version whitelist. Phys
 ### P1.6 acceptance (structural diagnostics)
 
 P1.5 structurally accepted on 34aa24bc / CI 47521830302. P1.6 must identify every donor-selected source and declared generated asset, explicitly reject legacy backend selection, diagnose every present candidate C TU under both registered SDKs, record actual preprocessing dependencies, static-marker coverage and object-level undefined/duplicate symbol attribution. Missing/generated or blocked sources remain visible; no claim of successful whole-title compilation. Verify the graph and diagnostics with positive/negative controls and cumulative CI. P1.7 remains responsible for closing the reproducible native title preparation/link path. No renderer changes or P2 backend implementation here.
+
+### P1.7 structural preparation and link gates
+
+1. Reuse existing P1.6 receipts offline. Bind the candidate graph, donor revision, converted tree, diagnostic hash and SDK identity. Require explicit reviewable source selection; retain blocked units and missing generated sources.
+2. Close real source selection and dependency providers, including native startup, generated headers/sources, linker metadata, required runtime hooks and exact firmware library closure. Record asset provenance and wire/native storage separately.
+3. Produce reproducible AArch64 objects from locked sources and audited public inputs; retain hashes and static GBI record receipts. Never manufacture absent assets or fake runtime implementations.
+4. Implement controlled non-PIE title link with complete selected object closure, seal static GBI records, audit native VROM sections, and check the same ELF against supported firmware rootfs. Reject incomplete link; actual runtime and release acceptance remain downstream.
+
+First lot implements the offline consistency/selection/dependency report and synthetic negative controls. The explicit selection is unreviewed, and successful receipt parsing is not a link pass. The prior P1.6 cumulative acceptance remains independent. No new SDK download or CI run is required for the offline tests.
