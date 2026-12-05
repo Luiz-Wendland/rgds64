@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "version": 1,
+  "requires": [
+    "address.mixed-segment-resolver"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "id": "address.mm-segment-storage",
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "src/code/main.c",
+      "blob": "0bed7572faf77eb17692032b2a74e55e4faf1701",
+      "layout": "title-mm-segments",
+      "edits": [
+        {
+          "before": "u32 gSegments[NUM_SEGMENTS];",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#include <stdint.h>\nuintptr_t gSegments[NUM_SEGMENTS];\n#else\nu32 gSegments[NUM_SEGMENTS];\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "address.segmented-native@2"
+  ],
+  "origin": {
+    "description": "Exact adaptation from public pinned donor, selected by P1.6 diagnostic evidence.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/src/code/main.c"
+    ]
+  },
+  "transform": "Match actual native segment table definition to the prior uintptr_t declaration; does not certify native startup, guest mapping or memory initialization.",
+  "test": {
+    "positive": "Exact source region compiled and exercised with native LP64.",
+    "negative": "Original region must fail with native LP64 inputs.",
+    "scope": "Extracted source region only; no full title runtime claim."
+  }
+}

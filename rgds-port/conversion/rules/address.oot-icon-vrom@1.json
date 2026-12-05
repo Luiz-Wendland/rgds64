@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "version": 1,
+  "requires": [
+    "address.mixed-segment-resolver"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "id": "address.oot-icon-vrom",
+  "contexts": [
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "include/interface.h",
+      "blob": "a0e1b27fd7833dd7a8c013ac6f7e0d0cb0299a02",
+      "layout": "title-oot-icon-vrom",
+      "edits": [
+        {
+          "before": "#ifndef __3DS__\nextern u8 _icon_item_staticSegmentRomStart[];\nextern u8 _icon_item_24_staticSegmentRomStart[];\n#else\n/* 3DS: these segment symbols are #defined to address constants in\n * port/include/3ds_segment_consts.h; a raw extern would be mangled by the macro. */\n#endif",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#include \"../port/include/3ds_segment_consts.h\"\n#elif !defined(__3DS__)\nextern u8 _icon_item_staticSegmentRomStart[];\nextern u8 _icon_item_24_staticSegmentRomStart[];\n#else\n/* 3DS: these segment symbols are #defined to address constants in\n * port/include/3ds_segment_consts.h; a raw extern would be mangled by the macro. */\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "address.root-header@1"
+  ],
+  "origin": {
+    "description": "Exact adaptation from public pinned donor, selected by P1.6 diagnostic evidence.",
+    "references": [
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/include/interface.h"
+    ]
+  },
+  "transform": "Use the donor's exact numeric icon VROM constants on native LP64 without colliding with raw extern declarations.",
+  "test": {
+    "positive": "Exact source region compiled and exercised with native LP64.",
+    "negative": "Original region must fail with native LP64 inputs.",
+    "scope": "Extracted source region only; no full title runtime claim."
+  }
+}

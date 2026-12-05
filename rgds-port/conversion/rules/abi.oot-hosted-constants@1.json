@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "version": 1,
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "id": "abi.oot-hosted-constants",
+  "contexts": [
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "include/ultra64.h",
+      "blob": "c7607ac9218d0247fd37a11925a4b1d850cb4553",
+      "layout": "title-oot-constants",
+      "edits": [
+        {
+          "before": "#include \"math.h\"",
+          "after": "#include \"math.h\"\n/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#ifndef SHT_MAX\n#define SHT_MAX 32767.0f\n#endif\n#ifndef SHT_MINV\n#define SHT_MINV (1.0f / SHT_MAX)\n#endif\n#ifndef ASSERT\n#ifdef NDEBUG\n#define ASSERT(cond, msg, file, line) ((void)0)\n#else\n#define ASSERT(cond, msg, file, line) assert(cond)\n#endif\n#endif\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.n64-scalars@1"
+  ],
+  "origin": {
+    "description": "Exact adaptation from public pinned donor, selected by P1.6 diagnostic evidence.",
+    "references": [
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/include/ultra64.h"
+    ]
+  },
+  "transform": "Restore donor SHT_MAX/SHT_MINV and NON_MATCHING ASSERT semantics lost when using hosted headers; preserve donor NDEBUG behavior.",
+  "test": {
+    "positive": "Exact source region compiled and exercised with native LP64.",
+    "negative": "Original region must fail with native LP64 inputs.",
+    "scope": "Extracted source region only; no full title runtime claim."
+  }
+}

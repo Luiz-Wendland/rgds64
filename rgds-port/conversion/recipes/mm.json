@@ -54,7 +54,8 @@
     "platform.pi-ai-boundary@1",
     "platform.ai-native-submit@1",
     "platform.thread-boundary@1",
-    "platform.flashrom-boundary@1"
+    "platform.flashrom-boundary@1",
+    "address.mm-segment-storage@1"
   ],
   "dependencies": {
     "resolved": [],

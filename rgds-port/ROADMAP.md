@@ -52,3 +52,5 @@ P1.5 structurally accepted on 34aa24bc / CI 47521830302. P1.6 must identify ever
 First lot implements the offline consistency/selection/dependency report and synthetic negative controls. The explicit selection is unreviewed, and successful receipt parsing is not a link pass. The prior P1.6 cumulative acceptance remains independent. No new SDK download or CI run is required for the offline tests.
 
 P1.6 accepted at cccbec9 / CI 47522988687 (attempt 2). P1.7.1 offline receipt preparation tested against all four real donor/SDK report sets. P1.7.3/4 native object/link primitives have a passing local AArch64 two-TU fixture and rejection controls; real donor selection, asset provenance, nonzero-marker combined link and title-specific final audit remain open. No new CI or SDK download was started.
+
+P1.7.2 first source closure lot: exact OoT hosted math/assertion and icon VROM header fixes, MM native segment storage declaration. Positive and negative region probes passed on host; full donor compilation remains unverified. Do not mark this phase complete while actual title selection, generated assets and native link remain blocked.

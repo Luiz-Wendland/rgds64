@@ -51,7 +51,9 @@
     "platform.typed-scheduler@1",
     "platform.pi-ai-boundary@1",
     "platform.ai-native-submit@1",
-    "platform.thread-boundary@1"
+    "platform.thread-boundary@1",
+    "abi.oot-hosted-constants@1",
+    "address.oot-icon-vrom@1"
   ],
   "dependencies": {
     "resolved": [],
