@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "id": "platform.ai-native-submit",
+  "version": 1,
+  "requires": [
+    "platform.libultra-mesg"
+  ],
+  "depends_on": [
+    "platform.pi-ai-boundary@1"
+  ],
+  "conflicts": [
+    "changed source revision",
+    "missing prerequisite"
+  ],
+  "origin": {
+    "description": "Replace guest AI register access with typed PCM submit boundary.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/src/audio/lib/aisetnextbuf.c",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/src/audio/internal/os.c"
+    ]
+  },
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "src/audio/lib/aisetnextbuf.c",
+      "blob": "57f8ade57a920188c4657d3c64e4bf6e589cec4b",
+      "layout": "platform-ai-native-submit",
+      "gbi_header": "include/PR/gbi.h",
+      "edits": [
+        {
+          "before": "s32 osAiSetNextBuffer(void* buf, u32 size) {\n    static u8 D_801D6010 = false;\n    u32 bufAdjusted = (u32)buf;\n    s32 status;\n\n    if (D_801D6010) {\n        bufAdjusted = (u32)buf - 0x2000;\n    }\n    if ((((u32)buf + size) & 0x1FFF) == 0) {\n        D_801D6010 = true;\n    } else {\n        D_801D6010 = false;\n    }\n\n    // Originally a call to __osAiDeviceBusy\n    status = IO_READ(AI_STATUS_REG);\n    if (status & AI_STATUS_FIFO_FULL) {\n        return -1;\n    }\n\n    // OS_K0_TO_PHYSICAL replaces osVirtualToPhysical, this replacement\n    // assumes that only KSEG0 addresses are given\n    IO_WRITE(AI_DRAM_ADDR_REG, OS_K0_TO_PHYSICAL(bufAdjusted));\n    IO_WRITE(AI_LEN_REG, size);\n    return 0;\n}",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__) && !defined(__3DS__)\ns32 osAiSetNextBuffer(void* buf,u32 size) {\n    extern s32 PortRgds_AudioSubmit(const s16*,u32);\n    /* Native PCM is signed 16-bit stereo; no N64 boundary workaround or\n     * AI register access. Backend must copy or consume before returning. */\n    if(buf==NULL || ((uintptr_t)buf&7u)!=0 || size==0 ||\n       (size&7u)!=0 || size>UINT32_C(0x40000) ||\n       size-1>UINTPTR_MAX-(uintptr_t)buf)return -1;\n    return PortRgds_AudioSubmit((const s16*)buf,size/4u)==0?0:-1;\n}\n#else\ns32 osAiSetNextBuffer(void* buf, u32 size) {\n    static u8 D_801D6010 = false;\n    u32 bufAdjusted = (u32)buf;\n    s32 status;\n\n    if (D_801D6010) {\n        bufAdjusted = (u32)buf - 0x2000;\n    }\n    if ((((u32)buf + size) & 0x1FFF) == 0) {\n        D_801D6010 = true;\n    } else {\n        D_801D6010 = false;\n    }\n\n    // Originally a call to __osAiDeviceBusy\n    status = IO_READ(AI_STATUS_REG);\n    if (status & AI_STATUS_FIFO_FULL) {\n        return -1;\n    }\n\n    // OS_K0_TO_PHYSICAL replaces osVirtualToPhysical, this replacement\n    // assumes that only KSEG0 addresses are given\n    IO_WRITE(AI_DRAM_ADDR_REG, OS_K0_TO_PHYSICAL(bufAdjusted));\n    IO_WRITE(AI_LEN_REG, size);\n    return 0;\n}\n#endif"
+        }
+      ]
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "src/audio/internal/os.c",
+      "blob": "bbed6777110e038673ff2b0c5c3bb8b1785d5be6",
+      "layout": "platform-ai-native-submit",
+      "gbi_header": "include/ultra64/gbi.h",
+      "edits": [
+        {
+          "before": "s32 osAiSetNextBuffer(void* buf, u32 size) {\n    static u8 hdwrBugFlag = false;\n    u32 bufAdjusted = (u32)buf;\n    s32 status;\n\n    // Workaround for a hardware bug. If the end of the previous buffer was on an 0x2000 byte boundary, adjust the\n    // start of the next buffer.\n    if (hdwrBugFlag) {\n        bufAdjusted -= 0x2000;\n    }\n    // Current buffer ends on an 0x2000 byte boundary, set flag to account for this in next buffer.\n    if ((((u32)buf + size) & 0x1FFF) == 0) {\n        hdwrBugFlag = true;\n    } else {\n        hdwrBugFlag = false;\n    }\n\n    // Originally a call to __osAiDeviceBusy\n    //! @bug The original __osAiDeviceBusy call was above the hardware bug workaround to ensure that it was only\n    //! performed when a transfer was guaranteed to start. If this condition passes and this function returns without\n    //! submitting a buffer for DMA, the code above will lose track of when to apply the workaround.\n#ifdef __3DS__\n    // 3DS: no N64 audio interface (reading AI_STATUS_REG at 0x0450000C faults on hardware). Hand\n    // the finished AI buffer (native s16 stereo, produced by port/src/audio_microcode.c) to ndsp.\n    {\n        extern void Port3ds_AudioSubmitAi(const s16* stereo, int nframes);\n\n        (void)status;\n        (void)bufAdjusted;\n        Port3ds_AudioSubmitAi((const s16*)buf, (int)(size / 4));\n        return 0;\n    }\n#endif\n    status = IO_READ(AI_STATUS_REG);\n    if (status & AI_STATUS_FIFO_FULL) {\n        return -1;\n    }\n\n    // OS_K0_TO_PHYSICAL replaces osVirtualToPhysical, this replacement assumes that only KSEG0 addresses are given.\n    IO_WRITE(AI_DRAM_ADDR_REG, OS_K0_TO_PHYSICAL(bufAdjusted));\n    IO_WRITE(AI_LEN_REG, size);\n    return 0;\n}",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__) && !defined(__3DS__)\ns32 osAiSetNextBuffer(void* buf,u32 size) {\n    extern s32 PortRgds_AudioSubmit(const s16*,u32);\n    /* Native PCM is signed 16-bit stereo; no N64 boundary workaround or\n     * AI register access. Backend must copy or consume before returning. */\n    if(buf==NULL || ((uintptr_t)buf&7u)!=0 || size==0 ||\n       (size&7u)!=0 || size>UINT32_C(0x40000) ||\n       size-1>UINTPTR_MAX-(uintptr_t)buf)return -1;\n    return PortRgds_AudioSubmit((const s16*)buf,size/4u)==0?0:-1;\n}\n#else\ns32 osAiSetNextBuffer(void* buf, u32 size) {\n    static u8 hdwrBugFlag = false;\n    u32 bufAdjusted = (u32)buf;\n    s32 status;\n\n    // Workaround for a hardware bug. If the end of the previous buffer was on an 0x2000 byte boundary, adjust the\n    // start of the next buffer.\n    if (hdwrBugFlag) {\n        bufAdjusted -= 0x2000;\n    }\n    // Current buffer ends on an 0x2000 byte boundary, set flag to account for this in next buffer.\n    if ((((u32)buf + size) & 0x1FFF) == 0) {\n        hdwrBugFlag = true;\n    } else {\n        hdwrBugFlag = false;\n    }\n\n    // Originally a call to __osAiDeviceBusy\n    //! @bug The original __osAiDeviceBusy call was above the hardware bug workaround to ensure that it was only\n    //! performed when a transfer was guaranteed to start. If this condition passes and this function returns without\n    //! submitting a buffer for DMA, the code above will lose track of when to apply the workaround.\n#ifdef __3DS__\n    // 3DS: no N64 audio interface (reading AI_STATUS_REG at 0x0450000C faults on hardware). Hand\n    // the finished AI buffer (native s16 stereo, produced by port/src/audio_microcode.c) to ndsp.\n    {\n        extern void Port3ds_AudioSubmitAi(const s16* stereo, int nframes);\n\n        (void)status;\n        (void)bufAdjusted;\n        Port3ds_AudioSubmitAi((const s16*)buf, (int)(size / 4));\n        return 0;\n    }\n#endif\n    status = IO_READ(AI_STATUS_REG);\n    if (status & AI_STATUS_FIFO_FULL) {\n        return -1;\n    }\n\n    // OS_K0_TO_PHYSICAL replaces osVirtualToPhysical, this replacement assumes that only KSEG0 addresses are given.\n    IO_WRITE(AI_DRAM_ADDR_REG, OS_K0_TO_PHYSICAL(bufAdjusted));\n    IO_WRITE(AI_LEN_REG, size);\n    return 0;\n}\n#endif"
+        }
+      ]
+    }
+  ],
+  "transform": "Validate native PCM span, alignment and frame count; preserve full pointer and propagate backend refusal instead of issuing N64 MMIO.",
+  "test": {
+    "positive": "Actual function with actual scalar headers, synthetic submit, high pointers and invalid buffer controls.",
+    "negative": "Original non-3DS function writes guest MMIO and uses narrowed pointers.",
+    "scope": "Actual submit function only; real PCM storage/backend and audio synthesis data ABI not accepted."
+  }
+}

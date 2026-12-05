@@ -344,7 +344,7 @@ def plan(r,rules,lock,source):
         try:
             require(all(k in lock["detected"]["capabilities"] for k in rule["requires"]),
                     "required capability missing")
-            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1","overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1","platform.cooperative-mesg@1","platform.monotonic-clock@1","platform.cooperative-timers@1","platform.native-sleep@1","platform.mm-sleep-header@1","platform.mm-sleep-stubs@1","platform.typed-scheduler@1"),"unimplemented rule")
+            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1","overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1","platform.cooperative-mesg@1","platform.monotonic-clock@1","platform.cooperative-timers@1","platform.native-sleep@1","platform.mm-sleep-header@1","platform.mm-sleep-stubs@1","platform.typed-scheduler@1","platform.pi-ai-boundary@1","platform.ai-native-submit@1"),"unimplemented rule")
             completed={x["rule"] for x in rows if x["status"] in ("applicable","already-adapted")}
             require(all(n in completed for n in rule.get("depends_on",[])),"rule dependency missing or blocked")
             choices=[c for c in rule["contexts"] if c["commit"]==r["source"]["commit"]]
@@ -369,7 +369,7 @@ def plan(r,rules,lock,source):
                 row["original_blob"]=blob(original)
             else:
                 require(path not in changes,"conflicting rule target")
-            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1","overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1","platform.cooperative-mesg@1","platform.monotonic-clock@1","platform.cooperative-timers@1","platform.native-sleep@1","platform.mm-sleep-header@1","platform.mm-sleep-stubs@1","platform.typed-scheduler@1")
+            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1","overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1","platform.cooperative-mesg@1","platform.monotonic-clock@1","platform.cooperative-timers@1","platform.native-sleep@1","platform.mm-sleep-header@1","platform.mm-sleep-stubs@1","platform.typed-scheduler@1","platform.pi-ai-boundary@1","platform.ai-native-submit@1")
                                   else texrect(current,active_context))
             row.update(status=status,before_blob=blob(current),after_blob=blob(after),
                        test_profile=ctx.get("layout","texrect-only"))
@@ -2236,7 +2236,164 @@ def platform_scheduler_test(scratch,tree,source,row):
             "scope":"actual typed scheduler TU, synthetic synchronous backend hooks and real queue functions"},text
 
 
+def platform_pi_fixture(tree,row,original=False):
+    mm=row["gbi_header"].startswith("include/PR/")
+    types=row["gbi_header"].replace("gbi.h","ultratypes.h")
+    pi="include/PR/os_pi.h" if mm else "include/ultra64/pi.h"
+    msg="include/PR/os_message.h" if mm else "include/ultra64/message.h"
+    intro=("#define PORT_RGDS_NATIVE 1\n#define _LANGUAGE_C 1\n"
+           "#include <stdint.h>\n#include <stddef.h>\n#include <stdlib.h>\n#include <stdio.h>\n#include <string.h>\n"
+           '#include "'+types+'"\n#include "'+msg+'"\n#include "'+pi+'"\n')
+    s=(tree/row["path"]).read_text()
+    if original:
+        region=exact_region(s,"s32 osEPiWriteIo(","\n").strip()
+        # The old write uses u32 even on MM. Test the original function's
+        # behavior under its original signature rather than masking it.
+        if mm:
+            return (intro+region+"\n").encode()
+        return (intro+region+r'''
+int main(void) { return osEPiWriteIo(NULL,0,0)!=0; }
+''').encode()
+    queue=exact_region((tree/"port/src/ultra_shims.c").read_text(),
+                        "/* RGDS native cooperative message queue.","\n#else").rsplit("\n#else",1)[0]
+    region=exact_region(s,"/* Native PI/AI: separate raw ROM offsets","\n#else").rsplit("\n#else",1)[0]
+    body=r'''
+static unsigned reads,dmas,saves,rates,fail;
+static uintptr_t last;
+void PortDma_ReadRomRaw(void* dst,u32 off,u32 size) {
+    if(size!=4)abort();
+    unsigned char bytes[4]={0x12,0x34,0x45,0x67};memcpy(dst,bytes,4);
+    last=off;++reads;
+}
+s32 DmaMgr_AudioDmaHandler(OSPiHandle* h,OSIoMesg* m,s32 dir) {
+    (void)h;if(dir!=OS_READ)abort();++dmas;last=(uintptr_t)m->devAddr;
+    if(fail)return -1;
+    return m->hdr.retQueue?osSendMesg(m->hdr.retQueue,NULL,0):0;
+}
+s32 PortRgds_SramTransfer(OSIoMesg* m,s32 dir) {
+    if((dir!=OS_READ&&dir!=OS_WRITE)||m->hdr.retQueue->validCount)abort();
+    ++saves;last=(uintptr_t)m->devAddr;return fail?-1:0;
+}
+s32 PortRgds_AudioSetRate(u32 rate) { ++rates;return fail?-1:(s32)(rate-1); }
+s32 PortRgds_AudioQueuedFrames(u32* frames) { *frames=fail?UINT32_MAX:123;return 0; }
+int main(void) {
+    u32 data=0;
+    if(osEPiReadIo(NULL,0x1000003c,&data)||last!=0x3c||
+       memcmp(&data,"\x12\x34\x45\x67",4))return 1;
+    if(osEPiReadIo(NULL,0x3c,&data)||last!=0x3c||reads!=2)return 2;
+    if(osEPiReadIo(NULL,0x07fffffd,&data)!=-1||
+       osEPiReadIo(NULL,0x08000000,&data)!=-1||
+       osEPiReadIo(NULL,0,NULL)!=-1||reads!=2||
+       osEPiWriteIo(NULL,0,0)!=-1)return 3;
+    OSMesgQueue q={0};OSMesg slot[1];osCreateMesgQueue(&q,slot,1);
+    OSIoMesg m={0};m.dramAddr=&data;m.size=4;m.devAddr=0x40;m.hdr.retQueue=&q;
+    if(osEPiStartDma(NULL,&m,OS_READ)||last!=0x40||dmas!=1||q.validCount!=1)return 4;
+    if(osEPiStartDma(NULL,&m,OS_READ)!=-1||dmas!=1||osRecvMesg(&q,NULL,0))return 5;
+    if(osEPiStartDma(NULL,&m,OS_WRITE)!=-1||dmas!=1)return 6;
+    m.devAddr=0x08007ffc;
+    if(osEPiStartDma(NULL,&m,OS_WRITE)||saves!=1||last!=0x08007ffc||osRecvMesg(&q,NULL,0))return 7;
+    m.size=5;
+    if(osEPiStartDma(NULL,&m,OS_READ)!=-1||saves!=1||q.validCount)return 8;
+    m.size=4;fail=1;
+    if(osEPiStartDma(NULL,&m,OS_READ)!=-1||saves!=2||q.validCount)return 9;
+    fail=0;m.devAddr=0x10000000;
+    if(osEPiStartDma(NULL,&m,OS_READ)!=-1||dmas!=1)return 10;
+    m.devAddr=0;m.size=SIZE_MAX;
+    if(osEPiStartDma(NULL,&m,OS_READ)!=-1||dmas!=1)return 11;
+    if(osAiSetFrequency(32000)!=31999||rates!=1||osAiGetLength()!=492)return 12;
+    if(osAiSetFrequency(0)!=-1||osAiSetFrequency(UINT32_MAX)!=-1||rates!=1)return 13;
+    fail=1;
+    if(osAiSetFrequency(32000)!=-1||rates!=2)return 14;
+'''
+    if mm:body+=r'''
+    if(osEPiReadIo(NULL,UINT64_C(0x10000003c),&data)!=-1||reads!=2)return 15;
+    m.devAddr=UINT64_C(0x100000040);m.size=4;
+    if(osEPiStartDma(NULL,&m,OS_READ)!=-1||dmas!=1)return 16;
+'''
+    return (intro+queue+"\n"+region+"\n"+body+"    return 0;\n}\n").encode()
+
+
+def platform_ai_fixture(tree,row,original=False):
+    s=(tree/row["path"]).read_text()
+    types=row["gbi_header"].replace("gbi.h","ultratypes.h")
+    intro=("#define PORT_RGDS_NATIVE 1\n#define _LANGUAGE_C 1\n"
+           "#include <stdint.h>\n#include <stddef.h>\n"
+           '#include "'+types+'"\n')
+    if original:
+        i=s.index("s32 osAiSetNextBuffer(void* buf, u32 size) {")
+        region=s[i:s.index("\n}",i)+2]
+        # Original N64 register path is compiled against a controlled MMIO
+        # recorder, never executed against real addresses.
+        adapter=r'''
+static unsigned reads,writes;
+#define AI_STATUS_REG 1
+#define AI_STATUS_FIFO_FULL 1
+#define AI_DRAM_ADDR_REG 2
+#define AI_LEN_REG 3
+#define IO_READ(reg) (++reads,0)
+#define IO_WRITE(reg,value) ((void)(value),++writes)
+#define OS_K0_TO_PHYSICAL(value) (value)
+#define false 0
+#define true 1
+'''
+        body=r'''
+int main(void) {
+    if(osAiSetNextBuffer((void*)(uintptr_t)0x100000050ULL,16)!=0)return 1;
+    return reads!=1||writes!=2;
+}
+'''
+        return (intro+adapter+region+"\n"+body).encode()
+    region=exact_region(s,"s32 osAiSetNextBuffer(void* buf,u32 size) {","\n}")
+    body=r'''
+static unsigned calls;
+static s32 result;
+s32 PortRgds_AudioSubmit(const s16* pcm,u32 frames) {
+    if((uintptr_t)pcm!=UINT64_C(0x100000050)||frames!=4)return -1;
+    ++calls;return result;
+}
+int main(void) {
+    void* ptr=(void*)(uintptr_t)UINT64_C(0x100000050);
+    if(osAiSetNextBuffer(ptr,16)||calls!=1)return 1;
+    result=-1;
+    if(osAiSetNextBuffer(ptr,16)!=-1||calls!=2)return 2;
+    if(osAiSetNextBuffer(NULL,16)!=-1||osAiSetNextBuffer(ptr,0)!=-1||
+       osAiSetNextBuffer((void*)((uintptr_t)ptr+2),16)!=-1||
+       osAiSetNextBuffer(ptr,12)!=-1||osAiSetNextBuffer(ptr,0x40008)!=-1||
+       osAiSetNextBuffer((void*)(UINTPTR_MAX-7),16)!=-1||calls!=2)return 3;
+    return 0;
+}
+'''
+    return (intro+region+"\n"+body).encode()
+
+
+def platform_pi_ai_test(scratch,tree,source,row):
+    pi=row["test_profile"]=="platform-pi-ai-boundary"
+    build=platform_pi_fixture if pi else platform_ai_fixture
+    text=build(tree,row)
+    p=scratch/"platform-pi-ai.c";exe=scratch/"platform-pi-ai"
+    flags=["-std=gnu11","-Werror","-O1","-fsanitize=undefined","-fno-sanitize-recover=undefined",
+           "-I",str(tree),"-I",str(tree/"include")]
+    p.write_bytes(text)
+    subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)
+    p.write_bytes(build(source,row,original=True))
+    if pi and row["gbi_header"].startswith("include/PR/"):
+        bad=subprocess.run(["cc",*flags,"-c",str(p),"-o",str(scratch/"old-pi.o")],
+                           capture_output=True,text=True)
+        require(bad.returncode!=0 and "conflicting types" in bad.stderr,"MM original narrow PI signature accepted")
+    else:
+        # Pointer narrowing is intentionally retained ONLY for old AI control.
+        subprocess.run(["cc",*flags,*(["-Wno-error=pointer-to-int-cast"] if not pi else []),
+                        str(p),"-o",str(exe)],check=True)
+        subprocess.run([str(exe)],check=True)
+    return {"host_lp64":"PASS","ubsan":"PASS","negative_original":"PASS",
+            "platform_contract":"PASS","runtime_scheduler":"NOT RUN",
+            "scope":"actual PI/AI source with typed synthetic backend callbacks; not real PCM or save persistence"},text
+
+
 def rule_test(typedef, scratch, tree, source, row):
+    if row["test_profile"] in ("platform-pi-ai-boundary","platform-ai-native-submit"):
+        return platform_pi_ai_test(scratch,tree,source,row)
     if row["test_profile"] in ("platform-native-sleep","platform-mm-sleep-header","platform-mm-sleep-stubs"):
         return platform_sleep_test(scratch,tree,source,row)
     if row["test_profile"]=="platform-typed-scheduler":

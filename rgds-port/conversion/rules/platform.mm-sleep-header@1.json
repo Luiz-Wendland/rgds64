@@ -27,6 +27,10 @@
       "gbi_header": "include/PR/gbi.h",
       "edits": [
         {
+          "before": "#include \"ultra64.h\"",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__) && !defined(__3DS__)\n#include \"PR/os_time.h\"\n#else\n#include \"ultra64.h\"\n#endif"
+        },
+        {
           "before": "void csleep(OSTime time);\nvoid nsleep(u32 nsec);\nvoid usleep(u32 usec);\nvoid msleep(u32 msec);\nvoid sleep(u32 sec);",
           "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__) && !defined(__3DS__)\n/* RGDS game-only sleep API. Import POSIX declarations first, then route\n * game call expressions to distinct native symbols; do not export void\n * usleep/sleep over the hosted libc ABI. Platform TUs must not include\n * this game header to call POSIX sleep directly. */\n#include <unistd.h>\nvoid Sleep_Cycles(OSTime cycles);\nvoid Sleep_Nsec(u32 nsec);\nvoid Sleep_Usec(u32 usec);\nvoid Sleep_Msec(u32 ms);\nvoid Sleep_Sec(u32 sec);\n#define csleep(v) Sleep_Cycles(v)\n#define nsleep(v) Sleep_Nsec(v)\n#define usleep(v) Sleep_Usec(v)\n#define msleep(v) Sleep_Msec(v)\n#define sleep(v) Sleep_Sec(v)\n#else\nvoid csleep(OSTime time);\nvoid nsleep(u32 nsec);\nvoid usleep(u32 usec);\nvoid msleep(u32 msec);\nvoid sleep(u32 sec);\n#endif"
         }
