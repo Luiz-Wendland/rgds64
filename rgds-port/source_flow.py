@@ -194,6 +194,8 @@ def evidence(tree):
         ("interpolation.tags","port/include/port_interp.h","PORT_INTERP_TAG"),
         ("abi.legacy-n64-scalars","include/PR/ultratypes.h","typedef unsigned long          u32;"),
         ("abi.legacy-n64-scalars","include/ultra64/ultratypes.h","typedef unsigned long          u32;"),
+        ("matrix.gu-pack","port/src/libultra_mgu/mtxutil.c","void guMtxF2L("),
+        ("matrix.gu-pack","src/libultra/gu/mtxutil.c","void guMtxF2L("),
         ("gbi.texrect","include/PR/gbi.h","} TexRect;"),
         ("gbi.texrect","include/ultra64/gbi.h","} TexRect;"),
     ]
@@ -334,7 +336,9 @@ def plan(r,rules,lock,source):
         try:
             require(all(k in lock["detected"]["capabilities"] for k in rule["requires"]),
                     "required capability missing")
-            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@1","abi.n64-scalars@1"),"unimplemented rule")
+            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@1","abi.n64-scalars@1","matrix.gu-fixed16@1"),"unimplemented rule")
+            completed={x["rule"] for x in rows if x["status"] in ("applicable","already-adapted")}
+            require(all(n in completed for n in rule.get("depends_on",[])),"rule dependency missing or blocked")
             choices=[c for c in rule["contexts"] if c["commit"]==r["source"]["commit"]]
             require(len(choices)==1,"donor revision not supported by rule")
             ctx=choices[0]
@@ -342,10 +346,12 @@ def plan(r,rules,lock,source):
             row["path"]=path
             require(path not in changes,"conflicting rule target")
             original=(source/path).read_bytes()
-            status,after,typedef=(contextual(original,ctx) if name=="abi.n64-scalars@1"
+            status,after,typedef=(contextual(original,ctx) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@1")
                                   else texrect(original,ctx))
             row.update(status=status,before_blob=blob(original),after_blob=blob(after),
                        test_profile=ctx.get("layout","texrect-only"))
+            if "headers" in ctx:
+                row["headers"]=ctx["headers"]
             changes[path]=(original,after,typedef)
         except (ValueError,OSError) as exc:
             row.update(status="blocked",reason=str(exc))
@@ -424,7 +430,88 @@ def scalar_fixture(header):
             "    free(p); return !ok;\n"
             "}\n").encode()
 
+def matrix_fixture(path, headers):
+    return (("#include <stddef.h>\n#include <stdint.h>\n#include <string.h>\n"
+             "#define _LANGUAGE_C 1\n#define F3DEX_GBI_2 1\n#define GBI_DOWHILE 1\n")
+            + ("#define F3DEX_GBI_PL 1\n" if headers=="PR" else "")
+            + "#include \""+path+"\"\n"
+            + r'''
+_Static_assert(sizeof(Mtx)==64 && _Alignof(Mtx)>=8,"N64 matrix ABI");
+_Static_assert(sizeof(s32)==4 && sizeof(u32)==4,"N64 scalar ABI");
+
+int main(void) {
+    const int32_t values[4][4] = {
+        {INT32_MIN, -65537, -65536, -32768},
+        {-1, 0, 1, 32768},
+        {65535, 65536, 98304, -98304},
+        {0x7fff8000, -0x123400, 0x123400, 0x10000}
+    };
+    /* Integer halves then fractional halves, two elements per native word. */
+    const uint32_t golden[16] = {
+        0x8000fffeu,0xffffffffu,0xffff0000u,0x00000000u,
+        0x00000001u,0x0001fffeu,0x7fffffedu,0x00120001u,
+        0x0000ffffu,0x00008000u,0xffff0000u,0x00018000u,
+        0xffff0000u,0x80008000u,0x8000cc00u,0x34000000u
+    };
+    struct { uint64_t before; Mtx matrix; uint64_t after; } guarded;
+    guarded.before=UINT64_C(0x0123456789abcdef);
+    guarded.after=UINT64_C(0xfedcba9876543210);
+    float input[4][4], output[4][4];
+    for(int i=0;i<4;i++)
+        for(int j=0;j<4;j++)
+            input[i][j]=(float)values[i][j]/65536.0f;
+    guMtxF2L(input,&guarded.matrix);
+    uint32_t packed[16];
+    memcpy(packed,&guarded.matrix,sizeof packed);
+    if(memcmp(packed,golden,sizeof golden)!=0)return 1;
+    if(guarded.before!=UINT64_C(0x0123456789abcdef) ||
+       guarded.after!=UINT64_C(0xfedcba9876543210))return 2;
+    guMtxL2F(output,&guarded.matrix);
+    for(int i=0;i<4;i++)
+        for(int j=0;j<4;j++)
+            if(output[i][j]!=input[i][j])return 3;
+    guMtxIdent(&guarded.matrix);
+    guMtxL2F(output,&guarded.matrix);
+    for(int i=0;i<4;i++)
+        for(int j=0;j<4;j++)
+            if(output[i][j]!=(i==j ? 1.0f : 0.0f))return 4;
+    return guarded.before!=UINT64_C(0x0123456789abcdef) ||
+           guarded.after!=UINT64_C(0xfedcba9876543210);
+}
+''').encode()
+
+def matrix_rule_test(scratch, tree, source, row):
+    p=scratch/"matrix-fixture.c"
+    text=matrix_fixture(row["path"],row["headers"])
+    p.write_bytes(text)
+    flags=["-std=gnu11","-Wall","-Wextra","-Werror","-Wno-missing-braces",
+           "-O1","-fsanitize=undefined","-fno-sanitize-recover=undefined",
+           "-I",str(tree),"-I",str(tree/"include")]
+    exe=scratch/"matrix-fixture"
+    subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)
+    # Use the original arithmetic with only its umbrella include narrowed to
+    # the same real converted scalar/GBI/gu headers. Negative is a runtime UB
+    # failure, not a missing header or the P1.1 type-width bug.
+    old=(source/row["path"]).read_bytes()
+    include=b'#include "ultra64.h"'
+    require(old.count(include)==1,"matrix negative include context differs")
+    prefix=("#include <stddef.h>\n"+
+            "".join('#include "%s/%s.h"\n'%(row["headers"],h)
+                    for h in ("ultratypes","gbi","gu"))).encode()
+    negative=scratch/"matrix-original.c"
+    negative.write_bytes(old.replace(include,prefix,1))
+    p.write_bytes(matrix_fixture(str(negative),row["headers"]))
+    subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+    bad=subprocess.run([str(exe)],capture_output=True,text=True)
+    require(bad.returncode!=0 and "left shift of negative value" in bad.stderr,
+            "original matrix pack must fail signed-shift UBSan control: "+bad.stderr)
+    return {"host_lp64":"PASS","negative_original":"PASS","ubsan":"PASS",
+            "scope":"actual gu pack/unpack, golden words, alignment, canaries, identity and roundtrip"},text
+
 def rule_test(typedef, scratch, tree, source, row):
+    if row["test_profile"]=="matrix-gu":
+        return matrix_rule_test(scratch,tree,source,row)
     p=scratch/"fixture.c"
     full=row["test_profile"]=="full-gbi"
     scalar=row["test_profile"]=="n64-scalars"

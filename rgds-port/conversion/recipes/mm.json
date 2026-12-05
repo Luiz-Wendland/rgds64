@@ -18,7 +18,8 @@
   },
   "rules": [
     "gbi.packet-layout@1",
-    "abi.n64-scalars@1"
+    "abi.n64-scalars@1",
+    "matrix.gu-fixed16@1"
   ],
   "dependencies": {
     "resolved": [],

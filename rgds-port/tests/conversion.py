@@ -105,7 +105,26 @@ def main():
                 pass
             else:
                 raise AssertionError("accepted divergent scalar header")
-            assert len(result["rule_probes"])==2
+            matrix_row=next(x for x in result["rules"] if x["rule"]=="matrix.gu-fixed16@1")
+            assert matrix_row["tests"]["host_lp64"]=="PASS"
+            assert matrix_row["tests"]["ubsan"]=="PASS" and matrix_row["tests"]["negative_original"]=="PASS"
+            _,matrix_rule,_=flow.read_rules(r)[2]
+            mc=next(x for x in matrix_rule["contexts"] if x["commit"]==r["source"]["commit"])
+            matrix_before=(work/"source"/mc["path"]).read_bytes()
+            status,matrix_after,_=flow.contextual(matrix_before,mc)
+            assert status=="applicable" and flow.contextual(matrix_after,mc)[0]=="already-adapted"
+            assert (work/"conversion/tree"/mc["path"]).read_bytes()==matrix_after
+            try:
+                flow.contextual(matrix_before+b"\n/* divergence */\n",mc)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("accepted divergent matrix source")
+            without_scalar=[rules[0],rules[2]]
+            blocked,_=flow.plan(r,without_scalar,lock,source_dir)
+            assert blocked["rules"][-1]["status"]=="blocked"
+            assert "dependency" in blocked["rules"][-1]["reason"]
+            assert len(result["rule_probes"])==3
             assert source.read_bytes()==before
             assert (work/"conversion/tree"/ctx["path"]).read_bytes()==after
             assert cli("convert",game,"--workspace",work)==result
