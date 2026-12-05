@@ -32,6 +32,7 @@ def main():
     subprocess.run([sys.executable,str(ROOT/"tests/source-link.py")],check=True)
     subprocess.run([sys.executable,str(ROOT/"tests/source-asset-headers.py")],check=True)
     subprocess.run([sys.executable,str(ROOT/"tests/source-geometry-headers.py")],check=True)
+    subprocess.run([sys.executable,str(ROOT/"tests/source-selection.py")],check=True)
     with tempfile.TemporaryDirectory(prefix="rgds-conversion-") as td:
         base=Path(td)
         for game,donor in (("mm",args.mm),("oot-reference",args.oot)):
@@ -299,6 +300,9 @@ def main():
                 assert prepared["title_link"]=="BLOCKED" and not prepared["release_allowed"]
                 assert set(prepared["included"])==set(detail["units"])
                 assert prepared["missing_generated"]==detail["missing_generated"]
+                assert set(prepared["selection_audit"]["source_units"])==set(graph["units"])
+                assert set(prepared["selection_audit"]["missing_asset_sources"])==set(detail["missing_generated"])
+                assert len(prepared["selection_audit"]["known_asset_declarations"])==(0 if game=="mm" else 630)
                 for name in ("build-report.json","renderer.log","vrom-map.log","source-build-graph.json",*(x["log"] for x in units.values())):
                     (args.report_dir/(game+"-"+name)).write_bytes((built_dir/name).read_bytes())
                 for name in built["rule_probes"]:

@@ -100,12 +100,16 @@ def prepare(conversion, build, diagnostic, diagnostic_sha, selection=None):
     duplicates = {name: rows for name, rows in sorted(providers.items()) if sum(r["role"] == "definition" and r["binding"] != "WEAK" for r in rows) > 1}
     unresolved = {}
     hooks = set(conversion["platform_audit"]["required_native_hooks"])
+    import source_selection
+    selection_audit = source_selection.audit(graph, diagnostic, included, excluded, providers, hooks)
     for name, refs in sorted(consumers.items()):
         if name in providers:
             continue
         original = diagnostic["symbols"].get(name, {})
         if name in hooks:
             kind = "runtime-hook"
+        elif name in selection_audit["known_asset_declarations"]:
+            kind = "missing-generated-asset"
         elif all(r["binding"] == "WEAK" for r in refs):
             kind = "weak-undefined-review"
         elif original.get("firmware_candidates"):
@@ -121,6 +125,7 @@ def prepare(conversion, build, diagnostic, diagnostic_sha, selection=None):
     return {"schema": 1, "game": build["game"], "source": build["source"], "converted_tree": tree,
             "sdk": build["sdk"], "diagnostic_sha256": diagnostic_sha,
             "selection": "CANDIDATE" if selection is None else "EXPLICIT_UNREVIEWED",
+            "selection_audit": selection_audit,
             "included": included, "excluded": excluded, "blocked_units": blocked,
             "missing_generated": missing, "duplicate_strong_symbols": duplicates,
             "unresolved": unresolved, "required_hooks_without_selected_definition": sorted(hooks - set(providers)),

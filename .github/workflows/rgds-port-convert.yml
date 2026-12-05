@@ -11,7 +11,7 @@ jobs:
     # This job must never consume private-repository Actions minutes.
     # Explicit marker supports development branches even if workflow_dispatch
     # is not yet registered on the default branch. Ordinary pushes skip it.
-    if: ${{ github.repository == 'Luiz-Wendland/rgds64' && github.event.repository.private == false && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rgds-port-ci]')) }}
+    if: ${{ github.repository == 'Luiz-Wendland/rgds64' && github.event.repository.private == false && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rgds-port-ci]') || contains(github.event.head_commit.message, '[rgds-port-host]')) }}
     concurrency:
       group: rgds-port-conversion-${{ github.ref }}
       cancel-in-progress: false
@@ -44,23 +44,26 @@ jobs:
         run: |
           python3 rgds-port/tests/conversion.py --mm "$PWD/donor/mm" --oot "$PWD/donor/oot" --report-dir "$RUNNER_TEMP/host-reports"
       - name: Restore pinned SDK archives
+        if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rgds-port-ci]') }}
         id: sdk-cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/downloads
           key: rgds-port-sdk-archives-v1-${{ runner.os }}-${{ hashFiles('rgds-port/tools/banana-sdk.sh') }}
       - name: Prepare registered release SDKs
+        if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rgds-port-ci]') }}
         run: |
           for version in 0.5.3.6 0.6.0; do
             bash rgds-port/tools/banana-sdk.sh "$RUNNER_TEMP/downloads" "$RUNNER_TEMP/sdk-$version" "$version"
           done
       - name: Save verified SDK archives before compilation
-        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        if: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rgds-port-ci]')) && steps.sdk-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/downloads
           key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
       - name: Cross-link with either SDK and audit each same ELF against both firmware rootfs
+        if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rgds-port-ci]') }}
         run: |
           for version in 0.5.3.6 0.6.0; do
             other=0.5.3.6

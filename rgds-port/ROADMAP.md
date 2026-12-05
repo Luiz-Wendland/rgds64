@@ -66,3 +66,5 @@ P1.7.3 geometry declaration generator implemented for five exact OoT object desc
 P1.7.2 additional pinned MM math and OoT sequence-channel identity rules: local exact-region positive/negative UBSan tests passed; full donor compile counts not yet measured.
 
 P1.7.3 object preparation strengthened with mandatory compiler-discovered dependency hash verification. Local ARM64 reproducibility and negative header provenance controls passed. Actual complete donor objects and generated asset storage remain open.
+
+P1.7.2 selection accounting and known generated provider attribution tested against all four P1.6 receipts. Startup and backend hook obligations remain blocked. P1.7.2 and P1.7.3 remain open until real donor coverage, native object selection and actual generated-asset preparation are accepted. Host-only public validation is now available to check donor transformations without SDK downloads.
