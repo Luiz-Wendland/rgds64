@@ -4,7 +4,8 @@
   "family_hint": "zelda3ds",
   "source": {
     "url": "https://github.com/Andresac90/OOT-64-3DS-Port.git",
-    "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94"
+    "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+    "tree": "45387fa3779ca9e606b74892da7cf55ba2db6da8"
   },
   "target": {
     "board": "rgds-plus",

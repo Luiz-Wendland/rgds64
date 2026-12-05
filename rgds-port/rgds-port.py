@@ -15,6 +15,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "tools"))
 from rgds_sdk import RELEASE_HASHES, sdk_paths, sdk_release
+import source_flow
 
 HEX = re.compile(r"[0-9a-f]{64}")
 NEEDED = re.compile(r"\(NEEDED\).*?\[([^\]]+)\]")
@@ -299,19 +300,27 @@ def zip_check(path, sdk, r, sdk_result):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+    source_flow.add_commands(sub)
     for name in ("check", "verify"):
         p = sub.add_parser(name)
         p.add_argument("game")
-        p.add_argument("--sdk", required=True, type=Path)
+        p.add_argument("--sdk", required=name=="verify", type=Path)
         p.add_argument("--downloads", type=Path)
         p.add_argument("--historical", action="store_true")
         p.add_argument("--zip", type=Path, required=name == "verify")
         if name == "check":
+            p.add_argument("--workspace", type=Path)
             p.add_argument("--elf", type=Path)
             p.add_argument("--kind", choices=KINDS)
         p.add_argument("--report", type=Path)
     args = parser.parse_args()
     try:
+        if args.command in ("import", "convert") or (args.command=="check" and args.workspace):
+            if args.command=="check":
+                require(not any((args.sdk,args.elf,args.zip,args.downloads,args.historical,args.kind,args.report)), "source check and SDK/ELF/ZIP check are separate modes")
+            print(json.dumps(source_flow.execute(args), indent=2, sort_keys=True))
+            return 0
+        require(args.sdk is not None, "provide --sdk for ABI/package check or --workspace for source check")
         r = recipe(args.game)
         sdk = sdk_check(args.sdk, r, args.historical, args.downloads)
         result = {"schema": 1, "game": r["game"], "source_commit": r["source"]["commit"],

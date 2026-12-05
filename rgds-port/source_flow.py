@@ -1,0 +1,374 @@
+"""Capability-driven source conversion. Only audited, revision-pinned rules execute."""
+import argparse
+import difflib
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import posixpath
+import re
+import shutil
+import stat
+import subprocess
+import tarfile
+import tempfile
+
+ROOT = Path(__file__).resolve().parent
+CAT = ROOT / "conversion"
+HEX40 = re.compile(r"[0-9a-f]{40}")
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+def canonical(value):
+    return (json.dumps(value, sort_keys=True, indent=2, ensure_ascii=True) + "\n").encode()
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+def blob(data):
+    return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+
+def run(*args, **kwargs):
+    return subprocess.check_output([str(a) for a in args], **kwargs)
+
+def load(path):
+    return json.loads(path.read_bytes())
+
+def read_recipe(game):
+    require(re.fullmatch(r"[a-z0-9-]+", game), "invalid game id")
+    path = CAT / "recipes" / (game + ".json")
+    r = load(path)
+    require(r["schema"] == 1 and r["game"] == game, "invalid conversion recipe")
+    require(HEX40.fullmatch(r["source"]["commit"]) and HEX40.fullmatch(r["source"]["tree"]),
+            "source revision and tree must be pinned")
+    require(re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\.git", r["source"]["url"]),
+            "unsupported donor URL")
+    return r, digest(path.read_bytes())
+
+def read_rules(r):
+    out = []
+    for name in r["rules"]:
+        require(re.fullmatch(r"[a-z0-9.-]+@[1-9][0-9]*", name), "invalid rule id")
+        path = CAT / "rules" / (name + ".json")
+        rule = load(path)
+        require(rule["schema"] == 1 and name == rule["id"] + "@" + str(rule["version"]),
+                "rule identity mismatch")
+        out.append((name, rule, digest(path.read_bytes())))
+    return out
+
+def safe_path(name):
+    require(name and not name.startswith("/") and "\\" not in name
+            and all(p not in ("", ".", "..", ".git") for p in name.split("/")),
+            "unsafe tracked path: " + repr(name))
+    return name
+
+def safe_link(name, target):
+    require(target and not target.startswith("/") and "\\" not in target,
+            "unsafe symlink: " + name)
+    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
+    safe_path(resolved)
+
+def entries(repo, commit):
+    raw = run("git", "-C", repo, "ls-tree", "-r", "-z", commit)
+    out = {}
+    for line in raw.split(b"\0"):
+        if not line:
+            continue
+        meta, name = line.split(b"\t", 1)
+        mode, typ, sha = meta.decode("ascii").split()
+        name = safe_path(name.decode("utf-8"))
+        require(mode in ("100644", "100755", "120000", "160000") and HEX40.fullmatch(sha),
+                "unsupported Git tree entry: " + name)
+        out[name] = {"mode": mode, "blob": sha}
+    return out
+
+def tree_oid(manifest):
+    """Reconstruct Git's tree identity, not a self-reported filesystem hash."""
+    root = {}
+    for name, record in manifest.items():
+        parts = safe_path(name).split("/")
+        d = root
+        for part in parts[:-1]:
+            d = d.setdefault(part, {})
+            require("mode" not in d, "tree path collision")
+        require(parts[-1] not in d, "duplicate tree path")
+        d[parts[-1]] = record
+    def encode(d):
+        items = []
+        for name, item in d.items():
+            if "mode" in item:
+                mode, sha = item["mode"], item["blob"]
+            else:
+                mode, sha = "40000", encode(item)
+            order = name.encode() + (b"/" if mode == "40000" else b"")
+            items.append((order, mode.encode() + b" " + name.encode() + b"\0" + bytes.fromhex(sha)))
+        data = b"".join(x[1] for x in sorted(items))
+        return hashlib.sha1(b"tree " + str(len(data)).encode() + b"\0" + data).hexdigest()
+    return encode(root)
+
+def snapshot(root):
+    out = {}
+    for base, dirs, files in os.walk(root, followlinks=False):
+        for name in dirs[:]:
+            if (Path(base)/name).is_symlink():
+                dirs.remove(name)
+                files.append(name)
+        for name in files:
+            p = Path(base)/name
+            relative = safe_path(p.relative_to(root).as_posix())
+            mode = p.lstat().st_mode
+            if stat.S_ISLNK(mode):
+                target = os.readlink(p)
+                safe_link(relative, target)
+                data = os.fsencode(target)
+                gitmode = "120000"
+            else:
+                require(stat.S_ISREG(mode), "nonregular source: " + relative)
+                data = p.read_bytes()
+                gitmode = "100755" if mode & stat.S_IXUSR else "100644"
+            out[relative] = {"mode": gitmode, "blob": blob(data)}
+    return out
+
+def unpack(repo, commit, expected, dest, scratch):
+    archive = scratch / "source.tar"
+    with archive.open("wb") as f:
+        subprocess.run(["git","-C",str(repo),"archive","--format=tar",commit],
+                       stdout=f,check=True)
+    dest.mkdir()
+    with tarfile.open(archive) as t:
+        seen = set()
+        for m in t:
+            name = safe_path(m.name.rstrip("/"))
+            require(name not in seen, "duplicate archive entry")
+            seen.add(name)
+            p = dest / name
+            require(not any(a.is_symlink() for a in p.parents if a != dest.parent),
+                    "archive path crosses symlink")
+            if m.isdir():
+                p.mkdir(parents=True, exist_ok=True)
+                continue
+            record = expected.get(name)
+            require(record is not None, "archive contains untracked entry: " + name)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            if m.issym():
+                require(record["mode"] == "120000", "symlink mode mismatch")
+                safe_link(name, m.linkname)
+                p.symlink_to(m.linkname)
+            else:
+                require(m.isfile() and record["mode"] in ("100644","100755"),
+                        "unsupported archive entry: " + name)
+                with t.extractfile(m) as src, p.open("xb") as dst:
+                    shutil.copyfileobj(src,dst)
+                p.chmod(0o755 if record["mode"]=="100755" else 0o644)
+    require(snapshot(dest) == expected, "archive differs from pinned Git tree (including export filters)")
+
+def evidence(tree):
+    checks = [
+        ("3ds.build","Makefile.3ds","-DTARGET_N3DS"),
+        ("citro3d","port/src/gfx3ds/gfx_citro3d.c","#include <citro3d.h>"),
+        ("fast3d.api","port/src/gfx/gfx_rendering_api.h","struct GfxRenderingAPI"),
+        ("fast3d.interpreter","port/src/gfx/gfx_pc.c","gfx_run_dl(Gfx* cmd)"),
+        ("sdl2","port/src/gfx/gfx_sdl2.c","#include <SDL2/SDL.h>"),
+        ("gles.headers","port/src/gfx/gfx_opengl.c","#include <SDL2/SDL_opengles2.h>"),
+        ("gbi.f3dex2","Makefile.3ds","-DF3DEX_GBI_2"),
+        ("gbi.positional-lighting","Makefile.3ds","-DF3DEX_GBI_PL"),
+        ("dma.vrom","port/src/dma_shim.c","VromMapEntry"),
+        ("audio.ndsp","port/src/audio_3ds.c","ndspWaveBuf"),
+        ("touch.3ds","port/src/3ds_main.c","hidTouchRead("),
+        ("save.flash","src/code/sys_flashrom.c","osFlashWriteArray("),
+        ("interpolation.tags","port/include/port_interp.h","PORT_INTERP_TAG"),
+        ("gbi.texrect","include/PR/gbi.h","} TexRect;"),
+        ("gbi.texrect","include/ultra64/gbi.h","} TexRect;"),
+    ]
+    found = {}
+    for key, path, token in checks:
+        p = tree / path
+        if p.is_file() and not p.is_symlink():
+            for no,line in enumerate(p.read_text(errors="replace").splitlines(),1):
+                if token in line:
+                    found.setdefault(key,[]).append({"path":path,"line":no,"marker":token})
+                    break
+    family = ("zelda3ds" if all(k in found for k in
+              ("3ds.build","fast3d.api","fast3d.interpreter","dma.vrom","gbi.texrect"))
+              else "unknown")
+    return {"family":family,"capabilities":found,
+            "scope":"positive source markers only; presence does not prove active build path or runtime support"}
+
+def normalize_url(s):
+    return s.rstrip("/").removesuffix(".git").lower()
+
+def import_source(game, workspace, donor=None):
+    r, rh = read_recipe(game)
+    rules = read_rules(r)
+    workspace = workspace.absolute()
+    require(not workspace.exists() and not workspace.is_symlink(), "workspace must be new")
+    require(not workspace.is_relative_to(ROOT.parent), "workspace must be outside platform checkout")
+    workspace.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".rgds-import-",dir=workspace.parent) as td:
+        scratch=Path(td)
+        if donor is None:
+            repo=scratch/"git"
+            subprocess.run(["git","init","--bare",str(repo)],check=True,stdout=subprocess.DEVNULL)
+            subprocess.run(["git","-C",str(repo),"fetch","--depth=1",r["source"]["url"],
+                            r["source"]["commit"]],check=True,stdout=subprocess.DEVNULL)
+        else:
+            repo=donor.resolve(strict=True)
+            actual=run("git","-C",repo,"remote","get-url","origin",text=True).strip()
+            require(normalize_url(actual)==normalize_url(r["source"]["url"]), "local donor remote differs from recipe")
+        commit=r["source"]["commit"]
+        require(run("git","-C",repo,"rev-parse",commit+"^{commit}",text=True).strip()==commit,
+                "pinned commit missing")
+        require(run("git","-C",repo,"rev-parse",commit+"^{tree}",text=True).strip()==r["source"]["tree"],
+                "pinned Git tree mismatch")
+        manifest=entries(repo,commit)
+        gitlinks={n:v["blob"] for n,v in manifest.items() if v["mode"]=="160000"}
+        require(not gitlinks, "submodule materialization unsupported in this first adapter: "+str(gitlinks))
+        require(tree_oid(manifest)==r["source"]["tree"], "source manifest tree identity mismatch")
+        stage=scratch/"publish"
+        stage.mkdir()
+        unpack(repo,commit,manifest,stage/"source",scratch)
+        detected=evidence(stage/"source")
+        lock={"schema":1,"game":game,"source":r["source"],"recipe_sha256":rh,
+              "rule_sha256":{n:h for n,_,h in rules},"detected":detected,
+              "dependencies":dict(r["dependencies"],gitlinks=gitlinks),"target":r["target"],
+              "source_manifest":manifest}
+        (stage/"lock.json").write_bytes(canonical(lock))
+        stage.rename(workspace)
+    return {k:v for k,v in lock.items() if k!="source_manifest"}
+
+def checked(game, workspace):
+    r,rh=read_recipe(game)
+    rules=read_rules(r)
+    require(workspace.is_dir() and not workspace.is_symlink(), "invalid workspace")
+    source=workspace/"source"
+    require(source.is_dir() and not source.is_symlink(), "missing original source")
+    lock=load(workspace/"lock.json")
+    require(lock["schema"]==1 and lock["game"]==game and lock["source"]==r["source"]
+            and lock["recipe_sha256"]==rh and lock["rule_sha256"]=={n:h for n,_,h in rules},
+            "recipe or rule lock mismatch; import into fresh workspace")
+    manifest=snapshot(source)
+    require(manifest==lock["source_manifest"] and tree_oid(manifest)==r["source"]["tree"],
+            "original source changed")
+    detected=evidence(source)
+    require(detected==lock["detected"], "detected source contract changed")
+    return r,rules,lock,source
+
+def texrect(original, context):
+    tag=context["tag"]
+    before=("typedef struct"+tag+" {\n"+"".join("    unsigned long w%d;\n"%i for i in range(4))
+            +"} TexRect;").encode()
+    after=before.replace(b"unsigned long",b"unsigned int")
+    pre=b"Textured rectangles are 128 bits not 64 bits"
+    if original.count(before)==1 and original.count(pre)==1 and blob(original)==context["blob"]:
+        return "applicable",original.replace(before,after,1),after
+    if original.count(after)==1 and blob(original.replace(after,before,1))==context["blob"]:
+        return "already-adapted",original,after
+    raise ValueError("TexRect field shape, context or exact header blob differs")
+
+def plan(r,rules,lock,source):
+    changes={}
+    rows=[]
+    for name,rule,rh in rules:
+        row={"rule":name,"rule_sha256":rh,"test_contract":rule["test"],"tests":"NOT RUN"}
+        try:
+            require(all(k in lock["detected"]["capabilities"] for k in rule["requires"]),
+                    "required capability missing")
+            require(name=="gbi.texrect-wire32@1","unimplemented rule")
+            choices=[c for c in rule["contexts"] if c["commit"]==r["source"]["commit"]]
+            require(len(choices)==1,"donor revision not supported by rule")
+            ctx=choices[0]
+            path=ctx["path"]
+            row["path"]=path
+            require(path not in changes,"conflicting rule target")
+            original=(source/path).read_bytes()
+            status,after,typedef=texrect(original,ctx)
+            row.update(status=status,before_blob=blob(original),after_blob=blob(after))
+            changes[path]=(original,after,typedef)
+        except (ValueError,OSError) as exc:
+            row.update(status="blocked",reason=str(exc))
+        rows.append(row)
+    report={"schema":1,"game":r["game"],"source":r["source"],"recipe_sha256":lock["recipe_sha256"],
+            "detected":lock["detected"],"target":r["target"],"dependencies":lock["dependencies"],
+            "rules":rows,"manual":r["manual"],"full_game_link":False,"release_allowed":False}
+    return report,changes
+
+def fixture(typedef):
+    return (b"#include <stddef.h>\n#include <stdint.h>\n"+typedef+b"\n"+
+        b'_Static_assert(sizeof(unsigned int)==4,"word");\n'
+        b'_Static_assert(sizeof(TexRect)==16,"wire width");\n'
+        b'_Static_assert(offsetof(TexRect,w0)==0 && offsetof(TexRect,w1)==4 && offsetof(TexRect,w2)==8 && offsetof(TexRect,w3)==12,"wire offsets");\n'
+        b'_Static_assert(sizeof(uintptr_t)==8,"LP64 probe");\n'
+        b'int main(void) { TexRect a={0x12345678u,0x89abcdefu,0u,0xffffffffu};\n'
+        b'uintptr_t native=UINT64_C(0x123456789a); const unsigned char *p=(const unsigned char*)&a;\n'
+        b'return !(a.w0==0x12345678u && a.w1==0x89abcdefu && a.w3==0xffffffffu && p[0]==0x78 && p[4]==0xef && native==UINT64_C(0x123456789a)); }\n')
+
+def rule_test(typedef, scratch):
+    p=scratch/"fixture.c"
+    p.write_bytes(fixture(typedef))
+    exe=scratch/"fixture"
+    subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror",str(p),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)
+    return {"host_lp64":"PASS","scope":"extracted actual converted TexRect declaration only"}
+
+def convert(game,workspace,dry_run=False):
+    r,rules,lock,source=checked(game,workspace)
+    report,changes=plan(r,rules,lock,source)
+    require(lock["detected"]["family"]==r["family_hint"], "source family unknown or differs from recipe")
+    if dry_run:
+        return report
+    require(all(x["status"]!="blocked" for x in report["rules"]),"blocked rules: "+json.dumps(report["rules"]))
+    dest=workspace/"conversion"
+    with tempfile.TemporaryDirectory(prefix=".rgds-convert-",dir=workspace) as td:
+        scratch=Path(td)
+        stage=scratch/"publish"
+        stage.mkdir()
+        tree=stage/"tree"
+        shutil.copytree(source,tree,symlinks=True)
+        diff=[]
+        fixture_text=None
+        for row in report["rules"]:
+            p=row["path"]
+            original,after,typedef=changes[p]
+            (tree/p).write_bytes(after)
+            row["tests"]=rule_test(typedef,scratch)
+            fixture_text=fixture(typedef)
+            diff.extend(difflib.unified_diff(original.decode().splitlines(True),after.decode().splitlines(True),
+                       "a/"+p,"b/"+p))
+        require(snapshot(source)==lock["source_manifest"],"original mutated during conversion")
+        expected=dict(lock["source_manifest"])
+        for path,(_,after,_) in changes.items():
+            expected[path]=dict(expected[path],blob=blob(after))
+        require(snapshot(tree)==expected,"converted tree contains unexpected changes")
+        report["converted_tree"]=tree_oid(expected)
+        (stage/"report.json").write_bytes(canonical(report))
+        (stage/"conversion.diff").write_text("".join(diff))
+        if fixture_text is not None:
+            (stage/"probe.c").write_bytes(fixture_text)
+        if dest.exists():
+            require(dest.is_dir() and not dest.is_symlink() and snapshot(dest/"tree")==expected,
+                    "existing converted tree differs")
+            for name in ("report.json","conversion.diff","probe.c"):
+                require((dest/name).read_bytes()==(stage/name).read_bytes(),"existing output differs: "+name)
+        else:
+            stage.rename(dest)
+    return report
+
+def add_commands(sub):
+    p=sub.add_parser("import",help="import pinned source into a new isolated workspace")
+    p.add_argument("game")
+    p.add_argument("--workspace",required=True,type=Path)
+    p.add_argument("--donor",type=Path,help="use an existing local Git object store; verify origin and exact revision")
+    p=sub.add_parser("convert",help="convert only reviewed source capabilities")
+    p.add_argument("game")
+    p.add_argument("--workspace",required=True,type=Path)
+    p.add_argument("--dry-run",action="store_true")
+
+def execute(args):
+    if args.command=="import":
+        return import_source(args.game,args.workspace,args.donor)
+    if args.command=="convert":
+        return convert(args.game,args.workspace,args.dry_run)
+    r,rules,lock,source=checked(args.game,args.workspace)
+    return plan(r,rules,lock,source)[0]
