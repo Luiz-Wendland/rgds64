@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "id": "gbi.packet-layout",
+  "version": 1,
+  "origin": {
+    "description": "Independent contextual implementation of the public donors' documented 128-bit TexRect wire contract; same class as OoT native GBI packet-width fix. No private source copied.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/include/PR/gbi.h",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/include/ultra64/gbi.h"
+    ]
+  },
+  "requires": [
+    "gbi.texrect"
+  ],
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "include/PR/gbi.h",
+      "blob": "058fcb3cd2d2afa1a562b8d70ee48338c64ae193",
+      "tag": "",
+      "layout": "full-gbi"
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "include/ultra64/gbi.h",
+      "blob": "fe248cdf69e242f1f54d3a87804c75be3f37ab7f",
+      "tag": " TexRect",
+      "layout": "full-gbi"
+    }
+  ],
+  "transform": "Four TexRect words, packed RGBA color, Gnoop's wire operands and packed Mtx words use 32-bit int fields. Keep host pointers outside these exact packet structs unchanged. Independent contextual implementation scoped to pinned public headers; no pointer-use or renderer fix claimed.",
+  "conflicts": [
+    "unknown header revision",
+    "changed TexRect field layout",
+    "multiple matching definitions"
+  ],
+  "test": {
+    "positive": "Compile and execute a fixture including the actual converted donor headers, assert Gfx/Gnoop/Gsetcolor/TexRect/Mtx sizes and field offsets, and check actual GBI command macros and command stride; cross-link identical fixture for ARM64 and audit with existing SDK verifier.",
+    "negative": "Reject divergent revision/blob and changed field shape; original unconverted donor header must fail ABI assertions on LP64.",
+    "scope": "Layout and selected GBI macro encoding only; does not prove full decoder, pointer transport, positional lighting, endian conversion, assets, or game link."
+  }
+}

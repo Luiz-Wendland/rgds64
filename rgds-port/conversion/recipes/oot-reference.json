@@ -17,7 +17,7 @@
     "verified_firmware": []
   },
   "rules": [
-    "gbi.texrect-wire32@1"
+    "gbi.packet-layout@1"
   ],
   "dependencies": {
     "resolved": [],

@@ -260,12 +260,37 @@ def texrect(original, context):
     before=("typedef struct"+tag+" {\n"+"".join("    unsigned long w%d;\n"%i for i in range(4))
             +"} TexRect;").encode()
     after=before.replace(b"unsigned long",b"unsigned int")
+    pairs=[(before,after)]
+    if context.get("layout")=="full-gbi":
+        noop=(b"        void       (*callback)();\n"
+              b"        const char*  str;\n"
+              b"        unsigned int u32;\n"
+              b"        float        f32;\n"
+              b"        void*        addr;\n"
+              b"    } value;\n} Gnoop;")
+        fixed=(b"        unsigned int callback;\n"
+               b"        unsigned int str;\n"
+               b"        unsigned int u32;\n"
+               b"        float        f32;\n"
+               b"        unsigned int addr;\n"
+               b"    } value;\n} Gnoop;")
+        pairs.extend([(noop,fixed),
+            (b"        unsigned long color;\n        struct {",b"        unsigned int color;\n        struct {"),
+            (b"typedef long int Mtx_t[4][4];",b"typedef signed int Mtx_t[4][4];")])
     pre=b"Textured rectangles are 128 bits not 64 bits"
-    if original.count(before)==1 and original.count(pre)==1 and blob(original)==context["blob"]:
-        return "applicable",original.replace(before,after,1),after
-    if original.count(after)==1 and blob(original.replace(after,before,1))==context["blob"]:
+    if original.count(pre)==1 and blob(original)==context["blob"]:
+        converted=original
+        for a,b in pairs:
+            require(converted.count(a)==1,"exact GBI field context missing or ambiguous")
+            converted=converted.replace(a,b,1)
+        return "applicable",converted,after
+    restored=original
+    for a,b in reversed(pairs):
+        require(restored.count(b)==1,"GBI field shape or exact header blob differs")
+        restored=restored.replace(b,a,1)
+    if blob(restored)==context["blob"]:
         return "already-adapted",original,after
-    raise ValueError("TexRect field shape, context or exact header blob differs")
+    raise ValueError("GBI field shape, context or exact header blob differs")
 
 def plan(r,rules,lock,source):
     changes={}
@@ -275,7 +300,7 @@ def plan(r,rules,lock,source):
         try:
             require(all(k in lock["detected"]["capabilities"] for k in rule["requires"]),
                     "required capability missing")
-            require(name=="gbi.texrect-wire32@1","unimplemented rule")
+            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@1"),"unimplemented rule")
             choices=[c for c in rule["contexts"] if c["commit"]==r["source"]["commit"]]
             require(len(choices)==1,"donor revision not supported by rule")
             ctx=choices[0]
@@ -284,7 +309,8 @@ def plan(r,rules,lock,source):
             require(path not in changes,"conflicting rule target")
             original=(source/path).read_bytes()
             status,after,typedef=texrect(original,ctx)
-            row.update(status=status,before_blob=blob(original),after_blob=blob(after))
+            row.update(status=status,before_blob=blob(original),after_blob=blob(after),
+                       test_profile=ctx.get("layout","texrect-only"))
             changes[path]=(original,after,typedef)
         except (ValueError,OSError) as exc:
             row.update(status="blocked",reason=str(exc))
@@ -304,13 +330,50 @@ def fixture(typedef):
         b'uintptr_t native=UINT64_C(0x123456789a); const unsigned char *p=(const unsigned char*)&a;\n'
         b'return !(a.w0==0x12345678u && a.w1==0x89abcdefu && a.w3==0xffffffffu && p[0]==0x78 && p[4]==0xef && native==UINT64_C(0x123456789a)); }\n')
 
-def rule_test(typedef, scratch):
+def full_fixture(header):
+    # Use the real public donor header, not a reconstructed typedef. The PR
+    # header expects its own types first; do not import its legacy size_t.
+    types=header.replace("gbi.h","ultratypes.h")
+    return ("#include <stddef.h>\n#include <stdint.h>\n"
+            "#define _LANGUAGE_C 1\n#define _SIZE_T 1\n#define F3DEX_GBI_2 1\n"
+            + ("#define F3DEX_GBI_PL 1\n" if header.startswith("include/PR/") else "")
+            + "#define GBI_DOWHILE 1\n#include \""+types+"\"\n#include \""+header+"\"\n"
+            + '_Static_assert(sizeof(Gfx)==8,"Gfx packet stride");\n'
+            '_Static_assert(sizeof(Gnoop)==8 && offsetof(Gnoop,value)==4,"Gnoop wire operand");\n'
+            '_Static_assert(sizeof(Gsetcolor)==8 && offsetof(Gsetcolor,color)==4,"RGBA wire word");\n'
+            '_Static_assert(sizeof(TexRect)==16 && offsetof(TexRect,w3)==12,"TexRect width");\n'
+            '_Static_assert(sizeof(Mtx)==64 && sizeof(Mtx_t)==64,"packed matrix width");\n'
+            '_Static_assert(sizeof(uintptr_t)==8,"native pointer width");\n'
+            'int main(void) {\n'
+            '  Gfx commands[2]; Gfx* cmd=commands; TexRect rect={1u,2u,3u,4u};\n'
+            '  gDPPipeSync(cmd++); gSPEndDisplayList(cmd++);\n'
+            '  Gnoop noop={0}; noop.value.addr=0x89abcdefu;\n'
+            '  Mtx m={0}; m.m[0][0]=0x00010002;\n'
+            '  uintptr_t host=UINT64_C(0x123456789a);\n'
+            '  return !(cmd==commands+2 && (unsigned char*)cmd-(unsigned char*)commands==16 &&\n'
+            '      commands[0].words.w0==((uint32_t)G_RDPPIPESYNC<<24) && commands[0].words.w1==0 &&\n'
+            '      commands[1].words.w0==((uint32_t)G_ENDDL<<24) && commands[1].words.w1==0 &&\n'
+            '      noop.value.addr==0x89abcdefu && rect.w3==4u && m.m[0][0]==0x00010002 &&\n'
+            '      host==UINT64_C(0x123456789a));\n}\n').encode()
+
+def rule_test(typedef, scratch, tree, source, row):
     p=scratch/"fixture.c"
-    p.write_bytes(fixture(typedef))
+    full=row["test_profile"]=="full-gbi"
+    text=full_fixture(row["path"]) if full else fixture(typedef)
+    p.write_bytes(text)
     exe=scratch/"fixture"
-    subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror",str(p),"-o",str(exe)],check=True)
+    flags=["-std=gnu11","-Wall","-Wextra","-Werror"]
+    if full:
+        flags+=["-Wno-unused-parameter","-Wno-missing-braces"]
+        bad=subprocess.run(["cc",*flags,"-I",str(source),"-c",str(p),"-o",str(scratch/"bad.o")],
+                           text=True,capture_output=True)
+        require(bad.returncode!=0 and "Gfx packet stride" in bad.stderr,
+                "original donor must fail Gfx stride assertion, not only an unrelated compile error")
+    subprocess.run(["cc",*flags,"-I",str(tree),str(p),"-o",str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
-    return {"host_lp64":"PASS","scope":"extracted actual converted TexRect declaration only"}
+    return {"host_lp64":"PASS","negative_original":"PASS" if full else "NOT RUN",
+            "scope":"actual complete GBI header and selected command macros" if full else
+            "extracted actual converted TexRect declaration only"},text
 
 def convert(game,workspace,dry_run=False):
     r,rules,lock,source=checked(game,workspace)
@@ -332,8 +395,7 @@ def convert(game,workspace,dry_run=False):
             p=row["path"]
             original,after,typedef=changes[p]
             (tree/p).write_bytes(after)
-            row["tests"]=rule_test(typedef,scratch)
-            fixture_text=fixture(typedef)
+            row["tests"],fixture_text=rule_test(typedef,scratch,tree,source,row)
             diff.extend(difflib.unified_diff(original.decode().splitlines(True),after.decode().splitlines(True),
                        "a/"+p,"b/"+p))
         require(snapshot(source)==lock["source_manifest"],"original mutated during conversion")

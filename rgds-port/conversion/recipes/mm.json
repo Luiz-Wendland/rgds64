@@ -17,7 +17,7 @@
     "verified_firmware": []
   },
   "rules": [
-    "gbi.texrect-wire32@1"
+    "gbi.packet-layout@1"
   ],
   "dependencies": {
     "resolved": [],
@@ -27,7 +27,7 @@
     ]
   },
   "manual": [
-    "native Gfx packet/pointer boundary beyond TexRect",
+    "native Gfx operand pointer transport, full scalar ABI, decoder and matrix packing beyond verified layout",
     "DMA/VROM and overlays",
     "F3DEX_GBI_PL positional lighting and black world baseline",
     "audio mixer and runtime",

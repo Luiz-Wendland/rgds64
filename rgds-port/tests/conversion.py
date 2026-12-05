@@ -62,6 +62,8 @@ def main():
             assert failed.returncode!=0 and "wire width" in failed.stderr
             result=cli("convert",game,"--workspace",work)
             assert result["rules"][0]["tests"]["host_lp64"]=="PASS"
+            assert result["rules"][0]["tests"]["negative_original"]=="PASS"
+            assert "actual complete GBI header" in result["rules"][0]["tests"]["scope"]
             assert source.read_bytes()==before
             assert (work/"conversion/tree"/ctx["path"]).read_bytes()==after
             assert cli("convert",game,"--workspace",work)==result
@@ -79,7 +81,7 @@ def main():
                 cc=sdk_paths(sdk,("CMAKE_C_COMPILER",))["CMAKE_C_COMPILER"]
                 elf=base/(game+"-probe")
                 subprocess.run([str(cc),"-mcpu=cortex-a55","-std=c11","-Werror",
-                                str(work/"conversion/probe.c"),"-o",str(elf)],check=True)
+                                "-I",str(work/"conversion/tree"),str(work/"conversion/probe.c"),"-o",str(elf)],check=True)
                 report=cli("check",game,"--sdk",sdk,"--elf",elf,"--kind","probe",
                            *(["--downloads",args.downloads] if args.downloads else []))
                 assert report["build_kind"]=="probe" and not report["rom_free_proven"]
