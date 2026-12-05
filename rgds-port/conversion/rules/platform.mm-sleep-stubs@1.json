@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "id": "platform.mm-sleep-stubs",
+  "version": 1,
+  "requires": [
+    "platform.libultra-mesg"
+  ],
+  "depends_on": [
+    "platform.mm-sleep-header@1"
+  ],
+  "conflicts": [
+    "unsupported pinned source",
+    "missing prerequisite"
+  ],
+  "origin": {
+    "description": "Exclude duplicate/truncating MM donor sleep stubs on native target.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/port/src/mm_stubs.c"
+    ]
+  },
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "port/src/mm_stubs.c",
+      "blob": "cffd7921640585e9c5cdcf5630d045c8cea2a416",
+      "layout": "platform-mm-sleep-stubs",
+      "gbi_header": "include/PR/gbi.h",
+      "edits": [
+        {
+          "before": "/* usleep: the C library's (declared by libc64/sleep.h with MM's prototype) */\n\nvoid csleep(OSTime time) { usleep((u32)OS_CYCLES_TO_USEC(time)); }\nvoid nsleep(u32 nsec) { usleep(nsec / 1000); }\nvoid msleep(u32 msec) { usleep(msec * 1000); }",
+          "after": "#if !defined(PORT_RGDS_NATIVE) || !defined(__LP64__) || defined(__3DS__)\n/* usleep: the C library's (declared by libc64/sleep.h with MM's prototype) */\n\nvoid csleep(OSTime time) { usleep((u32)OS_CYCLES_TO_USEC(time)); }\nvoid nsleep(u32 nsec) { usleep(nsec / 1000); }\nvoid msleep(u32 msec) { usleep(msec * 1000); }\n#endif"
+        }
+      ]
+    }
+  ],
+  "transform": "Exclude duplicate/truncating MM donor sleep stubs on native target.",
+  "test": {
+    "positive": "Actual converted donor source and headers, host deterministic fixture, UBSan and both SDK link probes.",
+    "negative": "Original has truncating duration or conflicting hosted declarations; native route preserves wide intervals and pumps timer owner.",
+    "scope": "Native sleep API and deterministic clock fixture; real platform scheduling/audio pumping and MM mixed-header call-site audit remain runtime obligations."
+  }
+}

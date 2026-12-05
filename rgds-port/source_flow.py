@@ -344,7 +344,7 @@ def plan(r,rules,lock,source):
         try:
             require(all(k in lock["detected"]["capabilities"] for k in rule["requires"]),
                     "required capability missing")
-            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1","overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1","platform.cooperative-mesg@1","platform.monotonic-clock@1","platform.cooperative-timers@1"),"unimplemented rule")
+            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1","overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1","platform.cooperative-mesg@1","platform.monotonic-clock@1","platform.cooperative-timers@1","platform.native-sleep@1","platform.mm-sleep-header@1","platform.mm-sleep-stubs@1","platform.typed-scheduler@1"),"unimplemented rule")
             completed={x["rule"] for x in rows if x["status"] in ("applicable","already-adapted")}
             require(all(n in completed for n in rule.get("depends_on",[])),"rule dependency missing or blocked")
             choices=[c for c in rule["contexts"] if c["commit"]==r["source"]["commit"]]
@@ -369,7 +369,7 @@ def plan(r,rules,lock,source):
                 row["original_blob"]=blob(original)
             else:
                 require(path not in changes,"conflicting rule target")
-            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1","overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1","platform.cooperative-mesg@1","platform.monotonic-clock@1","platform.cooperative-timers@1")
+            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1","overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1","platform.cooperative-mesg@1","platform.monotonic-clock@1","platform.cooperative-timers@1","platform.native-sleep@1","platform.mm-sleep-header@1","platform.mm-sleep-stubs@1","platform.typed-scheduler@1")
                                   else texrect(current,active_context))
             row.update(status=status,before_blob=blob(current),after_blob=blob(after),
                        test_profile=ctx.get("layout","texrect-only"))
@@ -2033,7 +2033,214 @@ def platform_timer_test(scratch,tree,source,row):
             "scope":"real timer/event/queue regions with deterministic raw-clock injection"},text
 
 
+def platform_sleep_fixture(tree,row,original=False):
+    mm=row["gbi_header"].startswith("include/PR/")
+    if original:
+        old=(tree/"port/src/sleep_shim.c").read_text()
+        return (r'''
+#include <stdint.h>
+typedef uint64_t u64;
+typedef uint32_t u32;
+static u32 last;
+static int legacy_sleep(u32 us){last=us;return 0;}
+#define usleep legacy_sleep
+'''+old.replace('#include "ultra64.h"',"") + r'''
+int main(void) {
+    Sleep_Msec(UINT32_MAX);
+    if(last!=(uint32_t)(UINT32_MAX*1000u))return 1;
+    Sleep_Nsec(1);
+    return last!=0;
+}
+''').encode()
+    prefix=r'''
+#define PORT_RGDS_NATIVE 1
+#define _LANGUAGE_C 1
+#define F3DEX_GBI_2 1
+#define GBI_DOWHILE 1
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include <errno.h>
+static struct timespec fake_now;
+static unsigned waits,pumps,interrupt_once;
+static int fake_gettime(clockid_t clk,struct timespec* ts) {
+    if(clk!=CLOCK_MONOTONIC)return -1;
+    *ts=fake_now;return 0;
+}
+static int fake_nanosleep(clockid_t clk,int flags,const struct timespec* end,struct timespec* rem) {
+    if(clk!=CLOCK_MONOTONIC||flags!=TIMER_ABSTIME||rem!=NULL)abort();
+    ++waits;
+    if(interrupt_once){interrupt_once=0;return EINTR;}
+    fake_now=*end;return 0;
+}
+void PortShim_PumpTimers(void){++pumps;}
+#define clock_gettime fake_gettime
+#define clock_nanosleep fake_nanosleep
+#include "port/src/sleep_shim.c"
+#undef clock_gettime
+#undef clock_nanosleep
+'''
+    if mm:prefix=prefix.replace("#define GBI_DOWHILE 1","#define GBI_DOWHILE 1\n#define F3DEX_GBI_PL 1")
+    if mm:prefix+='#include "libc64/sleep.h"\n'
+    if row["test_profile"]=="platform-mm-sleep-stubs":
+        s=(tree/row["path"]).read_text()
+        marker="#if !defined(PORT_RGDS_NATIVE) || !defined(__LP64__) || defined(__3DS__)\n/* usleep: the C library's"
+        prefix+=exact_region(s,marker,"\n#endif")+"\n"
+    body=r'''
+int main(void) {
+    uint64_t sec,ns;
+    PortSleep_CycleParts(UINT64_MAX,&sec,&ns);
+    if(sec!=UINT64_MAX/46875000ULL||ns>=1000000000ULL)return 1;
+    PortSleep_CycleParts(46875001,&sec,&ns);
+    if(sec!=1||ns!=22)return 2;
+    struct timespec wide=PortSleep_Add((struct timespec){1,999999999},0,(uint64_t)UINT32_MAX*1000000u);
+    if(wide.tv_sec!=4294969||wide.tv_nsec!=294999999)return 3;
+    fake_now=(struct timespec){10,999000000};interrupt_once=1;
+    Sleep_Msec(5);
+    if(fake_now.tv_sec!=11||fake_now.tv_nsec!=4000000||waits!=4||pumps!=5)return 4;
+    Sleep_Nsec(1);
+    if(fake_now.tv_nsec!=4000001)return 5;
+    Sleep_Cycles(1);
+    if(fake_now.tv_nsec!=4000023)return 6;
+    Sleep_Usec(0);
+    if(fake_now.tv_nsec!=4000023)return 7;
+'''
+    if mm:body+=r'''
+    csleep(1);nsleep(1);usleep(1);msleep(1);sleep(0);
+    if(fake_now.tv_nsec!=5001046)return 8;
+'''
+    return (prefix+body+"    return 0;\n}\n").encode()
+
+
+def platform_sleep_test(scratch,tree,source,row):
+    text=platform_sleep_fixture(tree,row)
+    p=scratch/"platform-sleep.c";exe=scratch/"platform-sleep"
+    flags=["-std=gnu11","-Werror","-O1","-fsanitize=undefined","-fno-sanitize-recover=undefined",
+           "-I",str(tree),"-I",str(tree/"include")]
+    p.write_bytes(text)
+    subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)
+    if row["test_profile"]=="platform-mm-sleep-header":
+        s=(source/row["path"]).read_text()
+        old=exact_region(s,"void csleep(OSTime time);","void sleep(u32 sec);")
+        p.write_text("#include <unistd.h>\n#include <stdint.h>\ntypedef uint64_t OSTime;typedef uint32_t u32;\n"+old)
+        bad=subprocess.run(["cc",*flags,"-c",str(p),"-o",str(scratch/"old-sleep.o")],
+                           capture_output=True,text=True)
+        require(bad.returncode!=0 and "conflicting types" in bad.stderr,"original MM sleep ABI conflict not detected")
+    elif row["test_profile"]=="platform-mm-sleep-stubs":
+        old=(source/row["path"]).read_text()
+        old=old[old.index("/* usleep: the C library's"):old.index("\n\nArena malloc_arena;")]
+        original=text.decode().replace("int main(void) {",old+"\nint main(void) {",1)
+        p.write_text(original)
+        bad=subprocess.run(["cc",*flags,str(p),"-o",str(exe)],capture_output=True,text=True)
+        require(bad.returncode!=0 and "redefinition" in bad.stderr,"duplicate MM sleep implementations not rejected")
+    else:
+        p.write_bytes(platform_sleep_fixture(source,row,original=True))
+        subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+        subprocess.run([str(exe)],check=True)
+    return {"host_lp64":"PASS","ubsan":"PASS","negative_original":"PASS",
+            "platform_contract":"PASS","runtime_scheduler":"NOT RUN",
+            "scope":"actual sleep API, wide duration arithmetic and deterministic monotonic/EINTR controls"},text
+
+
+def platform_scheduler_fixture(tree,row,original=False):
+    mm=row["gbi_header"].startswith("include/PR/")
+    field="msgQ" if mm else "msgQueue"
+    prefix=("#define PORT_RGDS_NATIVE 1\n#define _LANGUAGE_C 1\n#define F3DEX_GBI_2 1\n#define GBI_DOWHILE 1\n"+
+            ("#define F3DEX_GBI_PL 1\n" if mm else "#define OOT_VERSION 1\n")+
+            "#include <stddef.h>\n#include <stdint.h>\n#include <stdlib.h>\n#include <stdio.h>\n")
+    if original:
+        s=(tree/row["path"]).read_text()
+        assertion=exact_region(s,'_Static_assert(sizeof(OSTask) == 64,',';')
+        return (prefix+'#include "'+row["gbi_header"].replace("gbi.h","sptask.h")+'"\n'+assertion+"\n").encode()
+    s=(tree/"port/src/ultra_shims.c").read_text()
+    queue=exact_region(s,"/* RGDS native cooperative message queue.","\n#else").rsplit("\n#else",1)[0]
+    return (prefix+r'''
+#include "port/src/sched_shim.c"
+'''+queue+r'''
+Scheduler gScheduler;
+static unsigned gfx,audio,swaps,pumps;
+static int fail_backend;
+static OSTask* expected;
+static OSMesgQueue* completion;
+static void* expected_frame;
+s32 PortRgds_RunGraphicsTask(OSTask* t) {
+    if(t!=expected||completion->validCount!=0||
+       (uintptr_t)t->t.data_ptr!=UINT64_C(0x100000050))abort();
+    ++gfx;
+    return fail_backend?-1:0;
+}
+s32 PortRgds_RunAudioTask(OSTask* t) {
+    if(t!=expected||completion->validCount!=0||
+       (uintptr_t)t->t.data_ptr!=UINT64_C(0x100000050))abort();
+    ++audio;
+    return fail_backend?-1:0;
+}
+void osViSwapBuffer(void* frame) {
+    if(frame!=expected_frame||!gfx||completion->validCount)abort();
+    ++swaps;
+}
+void PortShim_PumpTimers(void){++pumps;}
+_Static_assert(sizeof(OSTask)>64,"native OSTask must not use 32-bit opaque copy");
+_Static_assert(sizeof(((OSTask*)0)->t.data_ptr)==8,"native pointer width");
+int main(void) {
+    OSMesgQueue q={0};OSMesg slot[1];OSMesg m=NULL;
+    completion=&q;osCreateMesgQueue(&q,slot,1);
+    Sched_Init(&gScheduler,NULL,0,0,0,NULL);
+    if(gScheduler.cmdQueue.msgCount!=8||
+       gScheduler.interruptQueue.msgCount!=(s32)(sizeof(gScheduler.interruptMsgBuf)/sizeof(OSMesg)))return 1;
+    OSScTask task={0};CfbInfo cfb={0};u16 pixel=0;
+    cfb.swapBuffer=&pixel;expected_frame=&pixel;
+    task.framebuffer=&cfb;task.flags=OS_SC_SWAPBUFFER;
+    task.list.t.type=M_GFXTASK;
+    task.list.t.data_ptr=(u64*)(uintptr_t)UINT64_C(0x100000050);
+    expected=&task.list;task.'''+field+r'''=&q;task.msg=(void*)(uintptr_t)UINT64_C(0x100000123);
+    if(osSendMesg(&gScheduler.cmdQueue,&task,OS_MESG_NOBLOCK))return 2;
+    Sched_FlushTaskQueue();
+    if(gfx!=1||swaps!=1||audio||pumps!=2||gScheduler.cmdQueue.validCount||
+       osRecvMesg(&q,&m,OS_MESG_NOBLOCK)||m!=task.msg)return 3;
+    task.flags=0;task.list.t.type=M_AUDTASK;
+    if(PortSched_RunTask(&task)||audio!=1||
+       osRecvMesg(&q,&m,OS_MESG_NOBLOCK)||m!=task.msg)return 4;
+    if(osSendMesg(&q,NULL,0)||PortSched_RunTask(&task)!=-1||audio!=1||
+       osRecvMesg(&q,NULL,0))return 5;
+    fail_backend=1;
+    if(PortSched_RunTask(&task)!=-1||audio!=2||q.validCount)return 6;
+    task.list.t.type=99;
+    if(PortSched_RunTask(&task)!=-1||PortSched_RunTask(NULL)!=-1||q.validCount)return 7;
+    task.list.t.type=M_NULTASK;
+    if(PortSched_RunTask(&task)||osRecvMesg(&q,&m,0)||m!=task.msg)return 8;
+    task.list.t.type=M_GFXTASK;task.flags=OS_SC_SWAPBUFFER;task.framebuffer=NULL;
+    if(PortSched_RunTask(&task)!=-1||gfx!=1||swaps!=1||q.validCount)return 9;
+    return 0;
+}
+''').encode()
+
+
+def platform_scheduler_test(scratch,tree,source,row):
+    text=platform_scheduler_fixture(tree,row)
+    p=scratch/"platform-scheduler.c";exe=scratch/"platform-scheduler"
+    flags=["-std=gnu11","-Werror","-O1","-fsanitize=undefined","-fno-sanitize-recover=undefined",
+           "-I",str(tree),"-I",str(tree/"include")]
+    p.write_bytes(text)
+    subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)
+    p.write_bytes(platform_scheduler_fixture(source,row,original=True))
+    bad=subprocess.run(["cc",*flags,"-c",str(p),"-o",str(scratch/"old-sched.o")],
+                       capture_output=True,text=True)
+    require(bad.returncode!=0 and "audio_3ds.c copies OSTask" in bad.stderr,"original task width constraint not detected")
+    return {"host_lp64":"PASS","ubsan":"PASS","negative_original":"PASS",
+            "platform_contract":"PASS","runtime_scheduler":"NOT RUN",
+            "scope":"actual typed scheduler TU, synthetic synchronous backend hooks and real queue functions"},text
+
+
 def rule_test(typedef, scratch, tree, source, row):
+    if row["test_profile"] in ("platform-native-sleep","platform-mm-sleep-header","platform-mm-sleep-stubs"):
+        return platform_sleep_test(scratch,tree,source,row)
+    if row["test_profile"]=="platform-typed-scheduler":
+        return platform_scheduler_test(scratch,tree,source,row)
     if row["test_profile"]=="platform-cooperative-timers":
         return platform_timer_test(scratch,tree,source,row)
     if row["test_profile"] in ("platform-cooperative-mesg","platform-monotonic-clock"):

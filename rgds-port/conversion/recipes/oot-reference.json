@@ -46,7 +46,9 @@
     "wire.yaz0-bounded@1",
     "platform.cooperative-mesg@1",
     "platform.monotonic-clock@1",
-    "platform.cooperative-timers@1"
+    "platform.cooperative-timers@1",
+    "platform.native-sleep@1",
+    "platform.typed-scheduler@1"
   ],
   "dependencies": {
     "resolved": [],
@@ -65,6 +67,7 @@
     "P1.4 fourth lot: checked native overlay reset and load ABI. Final native section generation and weak-pair completeness, actor/profile/pause/transition call sites, initialization ordering and actual game link remain blocked; no MIPS relocation is allowed in the native shim.",
     "P1.4 fifth lot: native profile identity, pause/player overlay reset and bounded Yaz0 decoder. Full-title build must select bounded preparer API and exclude legacy compressed-ROM callers; linked native extents and asset-specific wire layouts remain unverified.",
     "P1.5 platform API first lot: cooperative native queue and monotonic clock; real timer delivery, blocking scheduler/thread contracts, PI/AI, platform API selection and full runtime remain open.",
-    "P1.5 timer/event service uses explicit native owner pump; audit lifetime and BLOCK call sites, integrate pump into scheduler and sleep; no concurrent accesses allowed."
+    "P1.5 timer/event service uses explicit native owner pump; audit lifetime and BLOCK call sites, integrate pump into scheduler and sleep; no concurrent accesses allowed.",
+    "P1.5 native sleep and typed scheduler: supply actual PortRgds_RunGraphicsTask/PortRgds_RunAudioTask hooks, audit MM sleep macro call sites, thread entry/wait/cancel policies, full game audio and timer ownership before runtime acceptance."
   ]
 }

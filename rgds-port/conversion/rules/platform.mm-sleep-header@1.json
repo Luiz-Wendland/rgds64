@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "id": "platform.mm-sleep-header",
+  "version": 1,
+  "requires": [
+    "platform.libultra-mesg"
+  ],
+  "depends_on": [
+    "platform.native-sleep@1"
+  ],
+  "conflicts": [
+    "unsupported pinned source",
+    "missing prerequisite"
+  ],
+  "origin": {
+    "description": "MM game sleep header routes game-only calls to unique native sleep symbols; POSIX declarations retain hosted ABI.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/include/libc64/sleep.h"
+    ]
+  },
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "include/libc64/sleep.h",
+      "blob": "0dca485be2681441d7274524ea08853fea858161",
+      "layout": "platform-mm-sleep-header",
+      "gbi_header": "include/PR/gbi.h",
+      "edits": [
+        {
+          "before": "void csleep(OSTime time);\nvoid nsleep(u32 nsec);\nvoid usleep(u32 usec);\nvoid msleep(u32 msec);\nvoid sleep(u32 sec);",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__) && !defined(__3DS__)\n/* RGDS game-only sleep API. Import POSIX declarations first, then route\n * game call expressions to distinct native symbols; do not export void\n * usleep/sleep over the hosted libc ABI. Platform TUs must not include\n * this game header to call POSIX sleep directly. */\n#include <unistd.h>\nvoid Sleep_Cycles(OSTime cycles);\nvoid Sleep_Nsec(u32 nsec);\nvoid Sleep_Usec(u32 usec);\nvoid Sleep_Msec(u32 ms);\nvoid Sleep_Sec(u32 sec);\n#define csleep(v) Sleep_Cycles(v)\n#define nsleep(v) Sleep_Nsec(v)\n#define usleep(v) Sleep_Usec(v)\n#define msleep(v) Sleep_Msec(v)\n#define sleep(v) Sleep_Sec(v)\n#else\nvoid csleep(OSTime time);\nvoid nsleep(u32 nsec);\nvoid usleep(u32 usec);\nvoid msleep(u32 msec);\nvoid sleep(u32 sec);\n#endif"
+        }
+      ]
+    }
+  ],
+  "transform": "MM game sleep header routes game-only calls to unique native sleep symbols; POSIX declarations retain hosted ABI.",
+  "test": {
+    "positive": "Actual converted donor source and headers, host deterministic fixture, UBSan and both SDK link probes.",
+    "negative": "Original has truncating duration or conflicting hosted declarations; native route preserves wide intervals and pumps timer owner.",
+    "scope": "Native sleep API and deterministic clock fixture; real platform scheduling/audio pumping and MM mixed-header call-site audit remain runtime obligations."
+  }
+}
