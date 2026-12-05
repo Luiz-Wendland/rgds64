@@ -1,0 +1,30 @@
+name: RGDS-Port SDK and package verifier
+on:
+  push:
+    branches: ['feat/rgds-port-verifier']
+    paths: ['rgds-port/**', '.github/workflows/rgds-port-verifier.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y clang lld binutils
+      - run: python3 rgds-port/tests/native-sdk.py
+      - run: python3 rgds-port/tests/verifier.py
+  bananaos-060:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y squashfs-tools curl xz-utils binutils
+      - name: Pin and assemble release-derived SDK
+        run: bash rgds-port/tools/banana-sdk.sh "$RUNNER_TEMP/downloads" "$RUNNER_TEMP/sdk" 0.6.0
+      - name: Cross-link and audit actual SDK fixture, never run the ELF
+        run: python3 rgds-port/tests/verifier.py --sdk "$RUNNER_TEMP/sdk" --downloads "$RUNNER_TEMP/downloads"
