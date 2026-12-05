@@ -29,6 +29,7 @@ def main():
     subprocess.run([sys.executable,str(ROOT/"tests/platform-census.py")],check=True)
     subprocess.run([sys.executable,str(ROOT/"tests/source-graph.py")],check=True)
     subprocess.run([sys.executable,str(ROOT/"tests/source-prepare.py")],check=True)
+    subprocess.run([sys.executable,str(ROOT/"tests/source-link.py")],check=True)
     with tempfile.TemporaryDirectory(prefix="rgds-conversion-") as td:
         base=Path(td)
         for game,donor in (("mm",args.mm),("oot-reference",args.oot)):
