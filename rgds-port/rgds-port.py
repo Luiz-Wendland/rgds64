@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 from rgds_sdk import RELEASE_HASHES, sdk_paths, sdk_release
 import source_flow
+import source_build
 
 HEX = re.compile(r"[0-9a-f]{64}")
 NEEDED = re.compile(r"\(NEEDED\).*?\[([^\]]+)\]")
@@ -302,6 +303,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     source_flow.add_commands(sub)
+    p=sub.add_parser("build",help="explicitly link an ABI probe and diagnose a donor translation unit")
+    p.add_argument("game")
+    p.add_argument("--workspace",required=True,type=Path)
+    p.add_argument("--sdk",required=True,type=Path)
+    p.add_argument("--downloads",type=Path)
+    p.add_argument("--probe",required=True,action="store_true",help="first milestone only; no full game link")
     for name in ("check", "verify"):
         p = sub.add_parser(name)
         p.add_argument("game")
@@ -316,6 +323,11 @@ def main():
         p.add_argument("--report", type=Path)
     args = parser.parse_args()
     try:
+        if args.command=="build":
+            result=source_build.build(args.game,args.workspace.resolve(strict=True),
+                                      args.sdk.resolve(strict=True),elf_check,sdk_check,args.downloads)
+            print(json.dumps(result,indent=2,sort_keys=True))
+            return 0
         if args.command in ("import", "convert") or (args.command=="check" and args.workspace):
             if args.command=="check":
                 require(not any((args.sdk,args.elf,args.zip,args.downloads,args.historical,args.kind,args.report)), "source check and SDK/ELF/ZIP check are separate modes")

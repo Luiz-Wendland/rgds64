@@ -9,8 +9,11 @@ python3 rgds-port/rgds-port.py import mm --workspace /tmp/mm-rgds-work
 python3 rgds-port/rgds-port.py check mm --workspace /tmp/mm-rgds-work
 python3 rgds-port/rgds-port.py convert mm --workspace /tmp/mm-rgds-work --dry-run
 python3 rgds-port/rgds-port.py convert mm --workspace /tmp/mm-rgds-work
+python3 rgds-port/rgds-port.py build mm --workspace /tmp/mm-rgds-work --sdk /tmp/banana-sdk --probe
 ```
 
 For an existing donor clone, pass --donor /path/to/clone; the exact commit tree is used, not dirty checkout state. Outputs: lock.json, original source snapshot, conversion/tree, conversion.diff, report.json and actual donor-header ABI probe source. A repeat must yield identical converted Git tree identity and report. No execution of donor code. CI cross-links the isolated ABI probe and checks the same verifier used by SM64. This is not an MM game build or installable package.
 
 Next: expand only rules proven against actual donor revisions and decoder/translation-unit fixtures, then demonstrate the same conversion machinery on a Miyoo64 rule. Full ROM-free native link, game-specific runtime, package acceptance and hardware tests remain gates. Single ZIP ARM64 for explicitly tested BananaOS releases, not "multiplatform".
+
+The explicit build --probe stage links and audits the actual-header ABI fixture and attempts one actual donor gfx_pc.c translation unit with the pinned SDK. The report records PASS or BLOCKED and the compiler log; a blocked renderer does not turn the probe into a game build. No runtime backend, full link or package is claimed. Build outputs remain local; CI publishes reports/logs only.

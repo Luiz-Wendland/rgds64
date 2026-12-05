@@ -1,0 +1,82 @@
+"""First explicit build stage: audited ABI probe and actual renderer compile diagnostic.
+
+No game link or installable ZIP is implied. Never runs donor code on the build host.
+"""
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import source_flow as flow
+from rgds_sdk import sdk_paths
+
+def sha(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f,"sha256").hexdigest()
+
+def command(argv,cwd=None):
+    p=subprocess.run([str(x) for x in argv],cwd=cwd,stdout=subprocess.PIPE,
+                     stderr=subprocess.STDOUT,text=True)
+    return p.returncode,p.stdout
+
+def build(game,workspace,sdk,verify_elf,verify_sdk,downloads=None):
+    r,_,lock,_=flow.checked(game,workspace)
+    report=flow.convert(game,workspace)
+    tree=workspace/"conversion/tree"
+    flow.require(report["converted_tree"]==flow.tree_oid(flow.snapshot(tree)),
+                 "converted tree identity mismatch")
+    gate_recipe={"sdk":{"target":"0.6.0","historical":["0.5.3.6"]}}
+    sdk_receipt=verify_sdk(sdk,gate_recipe,False,downloads)
+    paths=sdk_paths(sdk,("CMAKE_C_COMPILER",),make_safe=True)
+    cc=paths["CMAKE_C_COMPILER"]
+    out=workspace/"build-probe"
+    # Build in an isolated directory; publish only a complete diagnostic receipt.
+    flow.require(not out.exists() and not out.is_symlink(),"build-probe already exists; use a fresh workspace")
+    with tempfile.TemporaryDirectory(prefix=".rgds-build-",dir=workspace) as td:
+        stage=Path(td)
+        probe=stage/"abi-probe"
+        flags=["-mcpu=cortex-a55","-std=gnu11","-Werror","-I",str(tree)]
+        rc,log=command([cc,*flags,workspace/"conversion/probe.c","-o",probe])
+        flow.require(rc==0,"ABI probe link failed:\n"+log)
+        elf=verify_elf(probe,sdk,())
+        renderer="port/src/gfx/gfx_pc.c"
+        target=tree/renderer
+        # Select flags from detected GBI dialect; do not pretend to be 3DS.
+        caps=lock["detected"]["capabilities"]
+        defines=["-D_LANGUAGE_C","-D_SIZE_T","-DGBI_DOWHILE","-DF3DEX_GBI_2"]
+        if "gbi.positional-lighting" in caps:
+            defines.append("-DF3DEX_GBI_PL")
+        includes=["port/src/gfx","port/include","port/src","include","src"]
+        options=["-mcpu=cortex-a55","-std=gnu11","-O2","-fno-strict-aliasing",
+                 "-Werror=implicit-function-declaration","-Werror=incompatible-pointer-types",
+                 "-Werror=int-conversion","-Werror=pointer-to-int-cast"]
+        for i in includes:
+            options.extend(["-I",i])
+        obj=stage/"gfx_pc.o"
+        rc,diagnostics=command([cc,*options,*defines,"-c",renderer,"-o",obj],cwd=tree)
+        # Keep compiler diagnostics, never hide blockers behind a fake object.
+        (stage/"renderer.log").write_text(diagnostics)
+        actual={"status":"PASS" if rc==0 else "BLOCKED","source":renderer,
+                "source_blob":flow.blob(target.read_bytes()),"flags":options+defines,
+                "compiler_exit":rc,"log_sha256":sha(stage/"renderer.log"),
+                "scope":"one actual converted donor translation unit, not a game link"}
+        if rc==0:
+            header=command(["readelf","-hW",obj])
+            flow.require(header[0]==0 and "AArch64" in header[1] and "REL (" in header[1],
+                         "renderer object is not relocatable AArch64")
+            actual["object_sha256"]=sha(obj)
+        elif obj.exists():
+            obj.unlink()
+        receipt={"schema":1,"game":game,"source":r["source"],"converted_tree":report["converted_tree"],
+                 "sdk":sdk_receipt,"kind":"probe","probe_elf":elf,
+                 "renderer_translation_unit":actual,"full_game_link":False,
+                 "rom_free_proven":False,"release_allowed":False}
+        (stage/"build-report.json").write_bytes(flow.canonical(receipt))
+        publish=stage/"publish"
+        publish.mkdir()
+        for name in ("abi-probe","renderer.log","gfx_pc.o","build-report.json"):
+            if (stage/name).exists():
+                (stage/name).rename(publish/name)
+        publish.rename(out)
+    return receipt

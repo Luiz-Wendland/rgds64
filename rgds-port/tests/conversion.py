@@ -91,6 +91,13 @@ def main():
                            *(["--downloads",args.downloads] if args.downloads else []))
                 assert report["build_kind"]=="probe" and not report["rom_free_proven"]
                 (args.report_dir/(game+"-probe-abi.json")).write_text(json.dumps(report,indent=2)+"\n")
+                built=cli("build",game,"--workspace",work,"--sdk",sdk,"--probe",
+                          *(["--downloads",args.downloads] if args.downloads else []))
+                assert built["kind"]=="probe" and built["full_game_link"] is False
+                assert built["renderer_translation_unit"]["status"] in ("PASS","BLOCKED")
+                for name in ("build-report.json","renderer.log"):
+                    (args.report_dir/(game+"-"+name)).write_bytes((work/"build-probe"/name).read_bytes())
+                print(game+": actual gfx_pc.c compile diagnostic "+built["renderer_translation_unit"]["status"])
             # Reports only; no donor source archive, game executable or ROM data.
             for name in ("report.json","conversion.diff"):
                 (args.report_dir/(game+"-"+name)).write_bytes((work/"conversion"/name).read_bytes())
