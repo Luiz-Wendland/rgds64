@@ -33,7 +33,9 @@ def engine_identity():
     return {"schema": ENGINE_SCHEMA, "source_flow_sha256": digest(Path(__file__).read_bytes()),
             "source_static_sha256": digest(Path(__file__).with_name("source_static.py").read_bytes()),
             "source_vrom_sha256": digest(Path(__file__).with_name("source_vrom.py").read_bytes()),
-            "source_platform_sha256": digest(Path(__file__).with_name("source_platform.py").read_bytes())}
+            "source_platform_sha256": digest(Path(__file__).with_name("source_platform.py").read_bytes()),
+            "source_graph_sha256": digest(Path(__file__).with_name("source_graph.py").read_bytes()),
+            "source_diagnose_sha256": digest(Path(__file__).with_name("source_diagnose.py").read_bytes())}
 
 def blob(data):
     return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
@@ -2665,6 +2667,9 @@ def convert(game,workspace,dry_run=False):
             expected[path]=dict(expected[path],blob=blob(after))
         require(snapshot(tree)==expected,"converted tree contains unexpected changes")
         report["converted_tree"]=tree_oid(expected)
+        if "source_graph" in r:
+            import source_graph
+            report["source_graph"]=source_graph.make_graph(tree,expected,r,report["rules"])
         report["conversion_status"]="converted"
         report["diff_sha256"]=digest("".join(diff).encode())
         report["probe_source_sha256"]=digest(fixture_text) if fixture_text is not None else None

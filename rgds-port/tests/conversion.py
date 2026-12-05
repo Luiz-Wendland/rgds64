@@ -27,6 +27,7 @@ def main():
     args=p.parse_args()
     args.report_dir.mkdir(parents=True,exist_ok=True)
     subprocess.run([sys.executable,str(ROOT/"tests/platform-census.py")],check=True)
+    subprocess.run([sys.executable,str(ROOT/"tests/source-graph.py")],check=True)
     with tempfile.TemporaryDirectory(prefix="rgds-conversion-") as td:
         base=Path(td)
         for game,donor in (("mm",args.mm),("oot-reference",args.oot)):
@@ -198,6 +199,13 @@ def main():
             assert audit["source_files_scanned"]>0 and audit["full_build_selection"]=="NOT RUN"
             assert not audit["release_allowed"] and audit["counts"]["blocking-queue"]["native-candidate"]+audit["counts"]["blocking-queue"]["native-possible"]>0
             assert len(audit["required_native_hooks"])==(12 if game=="mm" else 8)
+            graph=result["source_graph"]
+            assert graph["source_selection"]=="PASS" and graph["counts"]["candidate"]>100
+            assert graph["counts"]["missing-generated"]>100 and graph["counts"]["excluded-native"]>=3
+            assert graph["units"]["port/src/3ds_main.c"]["state"]=="excluded-native"
+            assert graph["units"]["port/src/dma_shim.c"]["state"]=="candidate"
+            assert "-D__3DS__" not in graph["defines"] and "-DPORT_RGDS_NATIVE" in graph["defines"]
+            assert graph["linker_symbol_candidates"] and not graph["release_allowed"]
             assert any(x["id"]=="raw-flash-driver-selection" for x in audit["obligations"])==(game=="mm")
             assert source.read_bytes()==before
             assert result["rules"][0]["after_blob"]==flow.blob(after)
@@ -251,7 +259,13 @@ def main():
                            and x["elf"]["sha256"]==compat["elf_sha256"] for x in compat["firmware_results"].values())
                 assert not compat["release_allowed"]
                 (args.report_dir/(game+"-compat.json")).write_text(json.dumps(compat,indent=2)+"\n")
-                for name in ("build-report.json","renderer.log","vrom-map.log",*(x["log"] for x in units.values())):
+                diag=built["source_graph_diagnostic"]
+                detail=json.loads((built_dir/"source-build-graph.json").read_bytes())
+                assert diag["status"]=="PASS" and diag["report_sha256"]==flow.digest((built_dir/"source-build-graph.json").read_bytes())
+                assert set(detail["units"])=={p for p,v in graph["units"].items() if v["state"]=="candidate"}
+                assert diag["candidate_units"]==graph["counts"]["candidate"]==sum(detail["counts"].values())
+                assert detail["counts"].get("PASS",0)>0 and detail["symbols"] and not detail["full_game_link"]
+                for name in ("build-report.json","renderer.log","vrom-map.log","source-build-graph.json",*(x["log"] for x in units.values())):
                     (args.report_dir/(game+"-"+name)).write_bytes((built_dir/name).read_bytes())
                 for name in built["rule_probes"]:
                     rule_args=list(compat_args)

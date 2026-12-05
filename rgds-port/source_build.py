@@ -137,15 +137,26 @@ def build(game,workspace,sdk,verify_elf,verify_sdk,downloads=None):
                 if obj.exists():obj.unlink()
                 platform_units[path]=row
                 flow.require(rc==0 or path not in must_compile,"required platform TU blocked "+path+":\n"+diagnostics)
+        source_graph_receipt={"status":"NOT RUN"}
+        if "source_graph" in report:
+            import source_diagnose
+            result=source_diagnose.diagnose(cc,tree,stage,report["source_graph"],report["platform_audit"]["required_native_hooks"])
+            (stage/"source-build-graph.json").write_bytes(flow.canonical(result))
+            source_graph_receipt={"status":result["coverage"],"candidate_units":result["candidate_units"],
+                                  "counts":result["counts"],"symbol_counts":result["symbol_counts"],
+                                  "missing_generated":len(result["missing_generated"]),
+                                  "static_markers_observed":result["static_markers_observed"],
+                                  "static_marker_unknown_candidate_units":result["static_marker_unknown_candidate_units"],
+                                  "report_sha256":sha(stage/"source-build-graph.json")}
         receipt={"schema":1,"game":game,"source":r["source"],"converted_tree":report["converted_tree"],
                  "sdk":sdk_receipt,"kind":"probe","probe_elf":elf,"rule_probes":rule_probes,
                  "renderer_translation_unit":actual,"vrom_map_translation_unit":vrom_actual,
-                 "platform_translation_units":platform_units,"full_game_link":False,
+                 "platform_translation_units":platform_units,"source_graph_diagnostic":source_graph_receipt,"full_game_link":False,
                  "rom_free_proven":False,"release_allowed":False}
         (stage/"build-report.json").write_bytes(flow.canonical(receipt))
         publish=stage/"publish"
         publish.mkdir()
-        for name in ("abi-probe","renderer.log","gfx_pc.o","vrom-map.log","vrom-map.o","build-report.json",*(Path(n).stem for n in rule_probes),"abi.n64-scalars-1-libc-first",*platform_logs):
+        for name in ("abi-probe","renderer.log","gfx_pc.o","vrom-map.log","vrom-map.o","build-report.json",*(Path(n).stem for n in rule_probes),"abi.n64-scalars-1-libc-first","source-build-graph.json",*platform_logs):
             if (stage/name).exists():
                 (stage/name).rename(publish/name)
         publish.rename(out)

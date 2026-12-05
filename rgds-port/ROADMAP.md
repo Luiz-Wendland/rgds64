@@ -37,3 +37,7 @@ The two SDKs are registered candidates, not an exclusive version whitelist. Phys
 - PI/AI, SRAM and MM FlashRAM: checked structural APIs with required native backend hooks. No storage/audio device acceptance.
 - Source census and actual TU checks: implemented; unknown guards and mixed legacy compile failures reported, not hidden. Final game build selection and link remain blocked until those obligations are solved.
 - Structural acceptance requires cumulative host and both registered SDK runs on the final candidate. No P2 implementation or change to the RGDS64 renderer is part of this phase.
+
+### P1.6 acceptance (structural diagnostics)
+
+P1.5 structurally accepted on 34aa24bc / CI 47521830302. P1.6 must identify every donor-selected source and declared generated asset, explicitly reject legacy backend selection, diagnose every present candidate C TU under both registered SDKs, record actual preprocessing dependencies, static-marker coverage and object-level undefined/duplicate symbol attribution. Missing/generated or blocked sources remain visible; no claim of successful whole-title compilation. Verify the graph and diagnostics with positive/negative controls and cumulative CI. P1.7 remains responsible for closing the reproducible native title preparation/link path. No renderer changes or P2 backend implementation here.

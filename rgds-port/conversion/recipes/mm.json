@@ -82,6 +82,21 @@
     "P1.5 timer/event service uses explicit native owner pump; audit lifetime and BLOCK call sites, integrate pump into scheduler and sleep; no concurrent accesses allowed.",
     "P1.5 native sleep and typed scheduler: supply actual PortRgds_RunGraphicsTask/PortRgds_RunAudioTask hooks, audit MM sleep macro call sites, thread entry/wait/cancel policies, full game audio and timer ownership before runtime acceptance.",
     "P1.5 PI/AI: typed raw ROM byte reads, explicit SRAM transfer and PCM set-rate/queue/submit contracts, conservative offset routing; audit real PI call sites and FlashRAM separately. P2 must supply actual storage and audio callbacks.",
-    "P1.5 thread lifecycle requires explicit owner/backend acceptance for each guest entry and transition; original blocking call sites and runtime roles remain a build/owner audit. MM SysFlashrom uses synchronous native storage hooks with actual result completion; exclude raw osFlash.c from native build and audit direct callers, save format, persistence and runtime behavior."
-  ]
+    "P1.5 thread lifecycle requires explicit owner/backend acceptance for each guest entry and transition; original blocking call sites and runtime roles remain a build/owner audit. MM SysFlashrom uses synchronous native storage hooks with actual result completion; exclude raw osFlash.c from native build and audit direct callers, save format, persistence and runtime behavior.",
+    "P1.6: revision-pinned donor source selection, generated-asset census and whole-candidate native TU diagnostics. Candidate definitions and linker metadata are not final symbol resolution. No donor make execution, ROM-generated input, fake object or runtime backend. Resolve reported blockers in reviewed conversions and final build selection."
+  ],
+  "source_graph": {
+    "version": "n64-us",
+    "make_blob": "6684bfb7278ac5f8836372e725e1f62bc2a75a66",
+    "asset_list_blob": "d7994fdbfc2f92a6347a7ab43bca98f637c511db",
+    "native_exclude": {
+      "port/src/3ds_main.c": "3DS executable entrypoint",
+      "port/src/3ds_compat.c": "3DS-only compatibility layer",
+      "port/src/audio_3ds.c": "3DS audio backend",
+      "src/code/osFlash.c": "physical FlashRAM driver replaced by native SysFlashrom"
+    },
+    "missing_generated": [
+      "port/src_gen/sequence_font_table_data.c"
+    ]
+  }
 }
