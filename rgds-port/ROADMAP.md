@@ -29,3 +29,11 @@ P1.4 structural CI: [47519237789](https://github.com/Luiz-Wendland/rgds64/action
 5. Source capability and build-selection census. Distinguish supported structural transformations from unresolved hardware, guest threads, timers, audio/assets, save and platform dependencies. Bind source revisions and rules; report blocked call sites/build units. Keep all previous regressions, actual renderer and VROM map TU, host UBSan and both registered SDK links/audits mandatory. Require actual relevant native TUs where their complete dependency closure is available; report any blocked units rather than substituting probes.
 
 The two SDKs are registered candidates, not an exclusive version whitelist. Physical compatibility, dual-screen interaction, gameplay, real 60 FPS with original logic cadence, ALSA output and actual save persistence remain later runtime gates. No global __3DS__, PICA200, Vulkan or kernel changes. No release before ROM-free ELF/ZIP audits and physical acceptance.
+
+### P1.5 closure checklist (implementation candidate)
+
+- Native queue, clock, timer/event, sleep and typed task boundaries: rules and tests implemented.
+- Thread lifecycle: explicit native owner/backend contract; no silent no-op or arbitrary guest entry execution. Actual role classification and BLOCK call-site progress are runtime obligations.
+- PI/AI, SRAM and MM FlashRAM: checked structural APIs with required native backend hooks. No storage/audio device acceptance.
+- Source census and actual TU checks: implemented; unknown guards and mixed legacy compile failures reported, not hidden. Final game build selection and link remain blocked until those obligations are solved.
+- Structural acceptance requires cumulative host and both registered SDK runs on the final candidate. No P2 implementation or change to the RGDS64 renderer is part of this phase.

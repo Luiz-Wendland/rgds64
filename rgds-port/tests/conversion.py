@@ -26,6 +26,7 @@ def main():
     p.add_argument("--report-dir",required=True,type=Path)
     args=p.parse_args()
     args.report_dir.mkdir(parents=True,exist_ok=True)
+    subprocess.run([sys.executable,str(ROOT/"tests/platform-census.py")],check=True)
     with tempfile.TemporaryDirectory(prefix="rgds-conversion-") as td:
         base=Path(td)
         for game,donor in (("mm",args.mm),("oot-reference",args.oot)):
@@ -192,6 +193,12 @@ def main():
             static_row=next(x for x in result["rules"] if x["rule"]=="address.gbi-static@2")
             assert static_row["tests"]["static_records"]==10
             assert len(result["rule_probes"])==len(r["rules"])
+            audit=result["platform_audit"]
+            assert audit["source_census"]=="PASS" and audit["hook_source_presence"]=="PASS"
+            assert audit["source_files_scanned"]>0 and audit["full_build_selection"]=="NOT RUN"
+            assert not audit["release_allowed"] and audit["counts"]["blocking-queue"]["native-candidate"]+audit["counts"]["blocking-queue"]["native-possible"]>0
+            assert len(audit["required_native_hooks"])==(12 if game=="mm" else 8)
+            assert any(x["id"]=="raw-flash-driver-selection" for x in audit["obligations"])==(game=="mm")
             assert source.read_bytes()==before
             assert result["rules"][0]["after_blob"]==flow.blob(after)
             _,final_changes=flow.plan(r,rules,lock,source_dir)
@@ -224,6 +231,10 @@ def main():
                 assert built["renderer_translation_unit"]["status"]=="PASS", (built, (work/"build-probe"/sdk_release(sdk)/"renderer.log").read_text())
                 if "dma.vrom-map-count@1" in r["rules"]:
                     assert built["vrom_map_translation_unit"]["status"]=="PASS"
+                units=built["platform_translation_units"]
+                assert units and all(x["status"]=="PASS" for x in units.values() if x["required"])
+                assert units["port/src/sleep_shim.c"]["required"] and units["port/src/sched_shim.c"]["required"]
+                if game=="mm":assert units["src/code/sys_flashrom.c"]["required"]
                 release=sdk_release(sdk)
                 built_dir=work/"build-probe"/release
                 assert built["sdk"]["release"]==release and built["sdk"]["selection"]=="registered"
@@ -240,7 +251,7 @@ def main():
                            and x["elf"]["sha256"]==compat["elf_sha256"] for x in compat["firmware_results"].values())
                 assert not compat["release_allowed"]
                 (args.report_dir/(game+"-compat.json")).write_text(json.dumps(compat,indent=2)+"\n")
-                for name in ("build-report.json","renderer.log","vrom-map.log"):
+                for name in ("build-report.json","renderer.log","vrom-map.log",*(x["log"] for x in units.values())):
                     (args.report_dir/(game+"-"+name)).write_bytes((built_dir/name).read_bytes())
                 for name in built["rule_probes"]:
                     rule_args=list(compat_args)

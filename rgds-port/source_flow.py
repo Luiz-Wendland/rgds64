@@ -32,7 +32,8 @@ def engine_identity():
     # Rules and recipe hashes alone cannot identify changes in the executor.
     return {"schema": ENGINE_SCHEMA, "source_flow_sha256": digest(Path(__file__).read_bytes()),
             "source_static_sha256": digest(Path(__file__).with_name("source_static.py").read_bytes()),
-            "source_vrom_sha256": digest(Path(__file__).with_name("source_vrom.py").read_bytes())}
+            "source_vrom_sha256": digest(Path(__file__).with_name("source_vrom.py").read_bytes()),
+            "source_platform_sha256": digest(Path(__file__).with_name("source_platform.py").read_bytes())}
 
 def blob(data):
     return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
@@ -2655,6 +2656,9 @@ def convert(game,workspace,dry_run=False):
         for name,probe in probes.items():
             (stage/"probes"/name).write_bytes(probe)
         report["rule_probes"]={name:digest(probe) for name,probe in probes.items()}
+        if "platform.thread-boundary@1" in report["rule_order"]:
+            import source_platform
+            report["platform_audit"]=source_platform.audit(tree,report["rule_order"])
         require(snapshot(source)==lock["source_manifest"],"original mutated during conversion")
         expected=dict(lock["source_manifest"])
         for path,(_,after,_) in changes.items():

@@ -105,14 +105,47 @@ def build(game,workspace,sdk,verify_elf,verify_sdk,downloads=None):
             vrom_actual={"status":"PASS","source":vrom_source,"source_blob":flow.blob((tree/vrom_source).read_bytes()),
                          "object_sha256":sha(vrom_obj),"log_sha256":sha(stage/"vrom-map.log"),
                          "scope":"actual converted VROM map object; final native storage extent NOT RUN"}
+        platform_units={}
+        platform_logs=[]
+        if "platform_audit" in report:
+            # Compile actual transformed TUs separately from fixture hooks.
+            # The minimal self-contained units must compile. Remaining large
+            # mixed legacy units are diagnostics until their dependency
+            # selection is solved; do not mask a failure with a fake object.
+            must_compile={"port/src/sleep_shim.c","port/src/sched_shim.c"}
+            if game=="mm":must_compile.add("src/code/sys_flashrom.c")
+            unit_paths=sorted({x["path"] for x in report["rules"]
+                               if x["rule"].startswith("platform.") and x["path"].endswith(".c")})
+            unit_flags=flags+defines+["-DOOT_VERSION=1","-O2",
+                                     "-Werror=implicit-function-declaration",
+                                     "-Werror=incompatible-pointer-types","-Werror=int-conversion"]
+            for n,path in enumerate(unit_paths):
+                obj=stage/("platform-unit-%02d.o"%n)
+                log=stage/("platform-unit-%02d.log"%n)
+                rc,diagnostics=command([cc,*unit_flags,"-c",tree/path,"-o",obj])
+                log.write_text(diagnostics)
+                platform_logs.append(log.name)
+                row={"source_blob":flow.blob((tree/path).read_bytes()),
+                     "status":"PASS" if rc==0 else "BLOCKED","compiler_exit":rc,
+                     "required":path in must_compile,"log":log.name,"log_sha256":sha(log),
+                     "scope":"actual native TU compile; no title link or runtime proof"}
+                if rc==0:
+                    hdr=command(["readelf","-hW",obj])
+                    flow.require(hdr[0]==0 and "AArch64" in hdr[1] and "REL (" in hdr[1],
+                                 "platform unit not relocatable AArch64")
+                    row["object_sha256"]=sha(obj)
+                if obj.exists():obj.unlink()
+                platform_units[path]=row
+                flow.require(rc==0 or path not in must_compile,"required platform TU blocked "+path+":\n"+diagnostics)
         receipt={"schema":1,"game":game,"source":r["source"],"converted_tree":report["converted_tree"],
                  "sdk":sdk_receipt,"kind":"probe","probe_elf":elf,"rule_probes":rule_probes,
-                 "renderer_translation_unit":actual,"vrom_map_translation_unit":vrom_actual,"full_game_link":False,
+                 "renderer_translation_unit":actual,"vrom_map_translation_unit":vrom_actual,
+                 "platform_translation_units":platform_units,"full_game_link":False,
                  "rom_free_proven":False,"release_allowed":False}
         (stage/"build-report.json").write_bytes(flow.canonical(receipt))
         publish=stage/"publish"
         publish.mkdir()
-        for name in ("abi-probe","renderer.log","gfx_pc.o","vrom-map.log","vrom-map.o","build-report.json",*(Path(n).stem for n in rule_probes),"abi.n64-scalars-1-libc-first"):
+        for name in ("abi-probe","renderer.log","gfx_pc.o","vrom-map.log","vrom-map.o","build-report.json",*(Path(n).stem for n in rule_probes),"abi.n64-scalars-1-libc-first",*platform_logs):
             if (stage/name).exists():
                 (stage/name).rename(publish/name)
         publish.rename(out)
