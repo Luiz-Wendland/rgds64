@@ -21,36 +21,7 @@ extern "C" {
 #define RGDS_AUDIO_DEFAULT_MARGIN     256
 #define RGDS_AUDIO_MAX_TASK_CMDS      8192u
 
-#ifndef M_AUDTASK
-#define M_AUDTASK 2u
-#endif
-
-#if !defined(PR_SPTASK_H) && !defined(ULTRA64_SPTASK_H) && !defined(RGDS_OSTASK_DEFINED)
-#define RGDS_OSTASK_DEFINED
-typedef struct rgds_ostask_t_s {
-    uint32_t type;
-    uint32_t flags;
-    uint64_t* ucode_boot;
-    uint32_t ucode_boot_size;
-    uint64_t* ucode;
-    uint32_t ucode_size;
-    uint64_t* ucode_data;
-    uint32_t ucode_data_size;
-    uint64_t* dram_stack;
-    uint32_t dram_stack_size;
-    uint64_t* output_buff;
-    uint64_t* output_buff_size;
-    uint64_t* data_ptr;
-    uint32_t data_size;
-    uint64_t* yield_data_ptr;
-    uint32_t yield_data_size;
-} rgds_ostask_t;
-
-struct OSTask {
-    rgds_ostask_t t;
-    long long int force_structure_alignment;
-};
-#endif
+#include "rgds_ostask.h"
 
 /*
  * Pluggable audio output sink (SDL2 / ALSA / test device).

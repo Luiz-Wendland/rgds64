@@ -13,45 +13,7 @@
 extern "C" {
 #endif
 
-/*
- * Standalone-safe OSTask / M_GFXTASK layout matching N64/LP64 donor headers
- * when PR_SPTASK_H / ULTRA64_SPTASK_H have not already been included.
- */
-#if !defined(PR_SPTASK_H) && !defined(ULTRA64_SPTASK_H)
-#ifndef M_NULTASK
-#define M_NULTASK 0u
-#endif
-#ifndef M_GFXTASK
-#define M_GFXTASK 1u
-#endif
-#ifndef M_AUDTASK
-#define M_AUDTASK 2u
-#endif
-
-typedef struct rgds_ostask_t_s {
-    uint32_t type;
-    uint32_t flags;
-    uint64_t* ucode_boot;
-    uint32_t ucode_boot_size;
-    uint64_t* ucode;
-    uint32_t ucode_size;
-    uint64_t* ucode_data;
-    uint32_t ucode_data_size;
-    uint64_t* dram_stack;
-    uint32_t dram_stack_size;
-    uint64_t* output_buff;
-    uint64_t* output_buff_size;
-    uint64_t* data_ptr;
-    uint32_t data_size;
-    uint64_t* yield_data_ptr;
-    uint32_t yield_data_size;
-} rgds_ostask_t_t;
-
-struct OSTask {
-    rgds_ostask_t_t t;
-    long long int force_structure_alignment;
-};
-#endif
+#include "rgds_ostask.h"
 
 #define RGDS_VIDEO_DEFAULT_WIDTH  320
 #define RGDS_VIDEO_DEFAULT_HEIGHT 240

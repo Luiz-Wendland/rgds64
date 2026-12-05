@@ -18,6 +18,7 @@ REQUIRED_HEADERS = (
     "include/rgds_runtime_abi.h",
     "include/rgds_runtime.h",
     "include/rgds_port_hooks.h",
+    "include/rgds_ostask.h",
     "include/rgds_memory.h",
     "include/rgds_dma_vrom.h",
     "include/rgds_events.h",

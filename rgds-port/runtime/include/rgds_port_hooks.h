@@ -28,7 +28,7 @@ typedef struct OSThread OSThread;
 #endif
 
 #if !defined(PR_SPTASK_H) && !defined(ULTRA64_SPTASK_H)
-typedef struct OSTask OSTask;
+typedef union OSTask OSTask;
 #endif
 
 #if !defined(PR_OS_PI_H) && !defined(ULTRA64_PI_H)
