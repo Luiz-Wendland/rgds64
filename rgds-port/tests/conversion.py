@@ -31,6 +31,7 @@ def main():
     subprocess.run([sys.executable,str(ROOT/"tests/source-prepare.py")],check=True)
     subprocess.run([sys.executable,str(ROOT/"tests/source-link.py")],check=True)
     subprocess.run([sys.executable,str(ROOT/"tests/source-asset-headers.py")],check=True)
+    subprocess.run([sys.executable,str(ROOT/"tests/source-geometry-headers.py")],check=True)
     with tempfile.TemporaryDirectory(prefix="rgds-conversion-") as td:
         base=Path(td)
         for game,donor in (("mm",args.mm),("oot-reference",args.oot)):
@@ -220,9 +221,10 @@ def main():
             assert graph["asset_wire_metadata"]["row_count"]==(10 if game=="mm" else 86)
             import source_asset_headers
             header_root, header_receipts = source_asset_headers.generate(work/"conversion/tree",work,graph)
-            assert len(header_receipts)==(0 if game=="mm" else 7)
+            assert len(header_receipts)==(0 if game=="mm" else 12)
             if game!="mm":
-                assert sum(len(x["rows"]) for x in header_receipts.values())==297
+                assert sum(len(x["rows"]) for x in header_receipts.values())==630
+                assert sum(r["kind"]=="DList" and r["count"] is None for x in header_receipts.values() for r in x["rows"] if "kind" in r)==92
                 assert all(x["payload"]=="BLOCKED" and flow.digest((header_root/path).read_bytes())==x["header_sha256"] for path,x in header_receipts.items())
             assert any(x["id"]=="raw-flash-driver-selection" for x in audit["obligations"])==(game=="mm")
             assert source.read_bytes()==before

@@ -124,6 +124,10 @@ def generate(tree, stage, graph):
         plans[header] = (data, {"xml": xml, "xml_blob": expected, "generator_blobs": GENERATOR_PINS,
                                 "header_sha256": hashlib.sha256(data).hexdigest(), "rows": rows,
                                 "missing_source": unit, "payload": "BLOCKED", "scope": "public declarations only"})
+    import source_geometry_headers
+    objects = source_geometry_headers.plans(tree, graph)
+    need(not set(plans) & set(objects), "duplicate declaration header")
+    plans.update(objects)
     for header, (data, _) in plans.items():
         out = root / header
         out.parent.mkdir(parents=True, exist_ok=True)
