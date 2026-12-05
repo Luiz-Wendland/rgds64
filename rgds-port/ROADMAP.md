@@ -58,3 +58,5 @@ P1.7.2 first source closure lot: exact OoT hosted math/assertion and icon VROM h
 P1.7.4 combined nonzero-marker AArch64 fixture passed on host with the exact existing static lowering/sealing implementation. Actual title link and VROM/asset provenance still blocked; no new SDK CI, no full-game claim.
 
 P1.7.2 MM message type/payload split implemented (two exact donor rules), host positive/negative/UBSan controls passed. No generated text was copied or invented. Full candidate coverage after the split and actual title link remain pending.
+
+P1.7.3 public declaration-only asset overlay: seven exact OoT XML profiles, 297 texture declarations, with pinned extractor/type metadata and local ARM64 positive/negative controls. No payloads and no game link. Actual donor/SDK coverage and remaining generated headers still pending.

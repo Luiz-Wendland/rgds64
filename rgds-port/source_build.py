@@ -148,6 +148,7 @@ def build(game,workspace,sdk,verify_elf,verify_sdk,downloads=None):
                                   "static_markers_observed":result["static_markers_observed"],
                                   "static_marker_unknown_candidate_units":result["static_marker_unknown_candidate_units"],
                                   "asset_table_native_abi":result["asset_wire_receipt"]["table_native_abi"],
+                                  "public_declaration_headers":len(result["public_declaration_headers"]),
                                   "firmware_export_libraries":len(result["firmware_export_libraries"]),
                                   "report_sha256":sha(stage/"source-build-graph.json")}
         receipt={"schema":1,"game":game,"source":r["source"],"converted_tree":report["converted_tree"],

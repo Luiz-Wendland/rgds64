@@ -127,6 +127,7 @@ def prepare(conversion, build, diagnostic, diagnostic_sha, selection=None):
             "static_records_observed": sum(units[p]["static_markers"] for p in included if p not in blocked),
             "unknown_marker_units": sorted(set(blocked) | set(missing)),
             "asset_wire_table": wire["table_native_abi"], "asset_spans": wire["asset_spans"],
+            "public_declaration_headers": diagnostic.get("public_declaration_headers", {}),
             "asset_provenance": "NOT RUN", "linked_asset_extents": "NOT RUN",
             "title_link": "BLOCKED", "rom_free_proven": False, "release_allowed": False,
             "scope": "offline consistency and selected-object dependency planning; no object reuse, final link, asset generation or hardware proof"}

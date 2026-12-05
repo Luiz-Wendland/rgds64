@@ -37,7 +37,8 @@ def engine_identity():
             "source_graph_sha256": digest(Path(__file__).with_name("source_graph.py").read_bytes()),
             "source_diagnose_sha256": digest(Path(__file__).with_name("source_diagnose.py").read_bytes()),
             "source_title_abi_sha256": digest(Path(__file__).with_name("source_title_abi.py").read_bytes()),
-            "source_message_sha256": digest(Path(__file__).with_name("source_message.py").read_bytes())}
+            "source_message_sha256": digest(Path(__file__).with_name("source_message.py").read_bytes()),
+            "source_asset_headers_sha256": digest(Path(__file__).with_name("source_asset_headers.py").read_bytes())}
 
 def blob(data):
     return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()

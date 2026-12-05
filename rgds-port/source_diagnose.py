@@ -248,13 +248,20 @@ def diagnose(cc,tree,stage,graph,required,sdk):
            "-Werror=int-conversion","-Werror=pointer-to-int-cast","-Werror=int-to-pointer-cast"]
     flags+=graph["defines"]
     for path in graph["include_dirs"]:flags+=["-I",path]
+    import source_asset_headers
+    header_root, header_receipts = source_asset_headers.generate(tree,stage,graph)
+    if header_root is not None:flags+=["-I",str(header_root.resolve())]
     # SDK directories were already verified by the caller. These are the
     # release-derived headers, never workstation libraries.
     for path in (Path(sdk)/"headers",Path(sdk)/"headers/SDL2"):flags+=["-isystem",str(path.resolve())]
     libraries,sdk_index,absent_libraries=sdk_exports(sdk)
     def task(item):
         p,r=item
-        return p,analyze_unit(cc,tree,stage,p,r,flags)
+        row=analyze_unit(cc,tree,stage,p,r,flags)
+        if header_root is not None:
+            prefix=str(header_root.resolve())+"/"
+            row["public_declaration_dependencies"]=sorted(x[len(prefix):] for x in row.get("outside_dependencies",[]) if x.startswith(prefix))
+        return p,row
     with ThreadPoolExecutor(max_workers=min(4,os.cpu_count() or 1)) as pool:
         units=dict(pool.map(task,work))
     if set(units)!=set(p for p,_ in work):raise ValueError("incomplete diagnostic coverage")
@@ -278,5 +285,6 @@ def diagnose(cc,tree,stage,graph,required,sdk):
             "symbols":attributed,"symbol_counts":symbol_counts,"duplicate_strong_candidates":duplicates,
             "firmware_export_libraries":libraries,"optional_firmware_libraries_not_found":absent_libraries,
             "missing_header_candidates":missing_headers,"asset_wire_receipt":wire,
+            "public_declaration_headers":header_receipts,
             "full_game_link":False,"release_allowed":False,
             "scope":"actual native SDK preprocessing and compilation of all present candidate C units; no ROM generation, final symbol resolution, or game link"}

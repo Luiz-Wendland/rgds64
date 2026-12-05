@@ -30,6 +30,7 @@ def main():
     subprocess.run([sys.executable,str(ROOT/"tests/source-graph.py")],check=True)
     subprocess.run([sys.executable,str(ROOT/"tests/source-prepare.py")],check=True)
     subprocess.run([sys.executable,str(ROOT/"tests/source-link.py")],check=True)
+    subprocess.run([sys.executable,str(ROOT/"tests/source-asset-headers.py")],check=True)
     with tempfile.TemporaryDirectory(prefix="rgds-conversion-") as td:
         base=Path(td)
         for game,donor in (("mm",args.mm),("oot-reference",args.oot)):
@@ -217,6 +218,12 @@ def main():
             assert "-D__3DS__" not in graph["defines"] and "-DPORT_RGDS_NATIVE" in graph["defines"]
             assert graph["linker_symbol_candidates"] and not graph["release_allowed"]
             assert graph["asset_wire_metadata"]["row_count"]==(10 if game=="mm" else 86)
+            import source_asset_headers
+            header_root, header_receipts = source_asset_headers.generate(work/"conversion/tree",work,graph)
+            assert len(header_receipts)==(0 if game=="mm" else 7)
+            if game!="mm":
+                assert sum(len(x["rows"]) for x in header_receipts.values())==297
+                assert all(x["payload"]=="BLOCKED" and flow.digest((header_root/path).read_bytes())==x["header_sha256"] for path,x in header_receipts.items())
             assert any(x["id"]=="raw-flash-driver-selection" for x in audit["obligations"])==(game=="mm")
             assert source.read_bytes()==before
             assert result["rules"][0]["after_blob"]==flow.blob(after)
@@ -278,6 +285,8 @@ def main():
                 assert detail["counts"].get("PASS",0)>0 and detail["symbols"] and not detail["full_game_link"]
                 assert diag["asset_table_native_abi"]=="PASS" and diag["firmware_export_libraries"]>=4
                 assert detail["asset_wire_receipt"]["rows"]==graph["asset_wire_metadata"]["row_count"]
+                assert detail["public_declaration_headers"]==header_receipts
+                assert diag["public_declaration_headers"]==len(header_receipts)
                 preparation=args.report_dir/(game+"-title-preparation.json")
                 subprocess.run([sys.executable,str(ROOT/"source_prepare.py"),
                                 "--conversion",str(work/"conversion/report.json"),
