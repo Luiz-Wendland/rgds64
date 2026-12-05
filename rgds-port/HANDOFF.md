@@ -28,7 +28,8 @@
 | P1.7.2 | Lot complete | 13 rules in `9bd270e`; MM 233/849, OoT 332/818 |
 | P1.7.3 (Assets & Objects) | Lot complete | `source_assets.py` + incremental `ET_REL` cache (`prepare-objects`) in `58a8cf1` |
 | P1.7.4 (Link, LP64 & VROM) | Structural lot complete (title link P2-blocked) | 0 `pointer-width` errors (MM 244/849, OoT 343/818); non-PIE `ET_EXEC`, `PT_LOAD <= 0x100000000`, static GBI seal, VROM/first-boot ELF audit, SDK provenance & binary reproducibility verified |
-| P2 | Open | Native `main` CRT/startup, 12 MM / 8 OoT `p2_deferred_hooks` (SDL2/GLES/ALSA/input/save/thread), and first-boot/generated asset headers |
+| P2.1 (Shared Runtime & CRT) | **Complete** | Versioned ABI (`v2.1.0`), native `main` CRT -> `Main`, lifecycle/DAG init/rollback, LIFO resource cleanup, fail-closed 12 `PortRgds_*` dispatchers, incremental `prepare-runtime`/`prepare-objects`, strict `[0x10000000, 0x80000000)` `PT_LOAD` non-PIE `ET_EXEC` verified on host + ARM64 (`qemu-aarch64`) |
+| P2.2 – P2.10 | Open | Real P2.2–P2.7 backends (`PortRgds_*`), `Main()`/`Graph_ThreadEntry` cooperative boundary, first-boot/generated asset headers (605 MM / 475 OoT `missing-header`), RGDS64/GLES3, ALSA/SDL2 audio, dual-screen/touch, save persistence, and BananaOS `0.6.0` SDK |
 
 ## Verified Diagnostic Coverage (P1.7.4, Buildroot GCC 14.3.0)
 
@@ -43,7 +44,7 @@
   - `startup_provider_candidates` (`main`): `[]` (`port/src/3ds_main.c` is `excluded-native`) | `game_entry_provider_candidates` (`Main`): `['src/code/main.c']`
   - `p2_deferred_hooks` (8): `PortRgds_AudioQueuedFrames`, `PortRgds_AudioSetRate`, `PortRgds_AudioSubmit`, `PortRgds_CurrentThread`, `PortRgds_RunAudioTask`, `PortRgds_RunGraphicsTask`, `PortRgds_SramTransfer`, `PortRgds_ThreadTransition`
 
-## Test & Verification Results (14/14 PASS + `rgds-port.py check`)
+## Test & Verification Results (16/16 PASS + `rgds-port.py check` + Host/ARM64 C Lifecycle)
 
 - `python3 rgds-port/tests/native-sdk.py` -> PASS
 - `python3 rgds-port/tests/verifier.py` -> PASS
@@ -59,11 +60,13 @@
 - `python3 rgds-port/tests/source-prepare.py` -> PASS
 - `python3 rgds-port/tests/source-selection.py` -> PASS
 - `python3 rgds-port/tests/conversion.py --mm /home/luiz/dev/mm-3ds-reference --oot /home/luiz/dev/oot-3ds-reference` -> PASS
+- `python3 rgds-port/tests/runtime-p2_1.py` -> PASS (incremental `prepare-runtime`/`prepare-objects`, GBI static seal, strict `[0x10000000, 0x80000000)` `PT_LOAD` non-PIE `ET_EXEC` link, negative controls, `qemu-aarch64` donor-style `Main` execution)
+- `rgds-port/runtime/tests/test_runtime_lifecycle.c` (Host GCC ASan/UBSan + Buildroot AArch64 GCC `14.3.0` `-no-pie -Wl,-Ttext-segment=0x10000000` via `qemu-aarch64`) -> PASS (0 warnings, all positive & negative lifecycle/DAG/rollback/fail-closed controls passed)
 - `python3 rgds-port/rgds-port.py check sm64 --sdk /home/luiz/.local/state/oot-arm64-59350/sdk/ --downloads /home/luiz/.local/state/oot-arm64-59350/downloads/ --historical` -> PASS (`archive_hashes_checked=true`, 3 DSO digests verified)
 - Buildroot GCC `14.3.0` independent-environment incremental compile + non-PIE `ET_EXEC` link + static GBI seal + `rgds-port.py compat` -> PASS (`elf_sha256: 83c8b041a05598f31f52055361b638fe64b75d1733024f38e272197cd5f98ece`).
 
-## Resume Instructions for P2
+## Resume Instructions for P2.2
 
-1. **Implement P2 native runtime backend (`p2_deferred_hooks` + `main` CRT/startup):** provide real BananaOS SDL2/GLES/ALSA/input/thread/FlashRAM/SRAM implementations for the 12 MM / 8 OoT `PortRgds_*` hooks and native `main` entry point calling `Main`.
-2. **Generate XML-backed asset headers & first-boot layout:** wire `source_assets.py` declaration/storage-reservation outputs into generated headers and `.rgds.asset.<segment>` linker sections so `missing-header` (605 MM / 475 OoT) and `GENERATED_SOURCE_BLOCKED` (900 MM / 975 OoT) resolve without embedding proprietary ROM payloads.
-3. **Full title link & cross-SDK verification:** compile via `rgds-port.py prepare-objects`, link via `rgds-port.py link-objects`, audit via `source_assets.audit_first_boot_elf` + `source_vrom.py` + `rgds-port.py compat` against both `0.5.3.6` and `0.6.0` SDKs, and validate on physical BananaOS hardware.
+1. **P2.2 Memory, DMA, VROM, Threads, Timers & Events:** implement `PortRgds_CurrentThread`, `PortRgds_ThreadTransition`, `PortOverlayStatics_Init`, `Locale_Init` (OoT + MM `PORT MM TODO` gap), `PortGame_SystemHeapRegion`/`arena_shim` low-address arena, and `CLOCK_MONOTONIC` timer pump; resolve `Main()` `osDestroyThread(&gGraphThread)` vs `Graph_ThreadEntry(0)` under cooperative `osRecvMesg` (`OS_MESG_BLOCK` returns `-1` when empty).
+2. **P2.3 First-Boot Asset Reconstruction & Headers:** wire `source_assets.py` declaration/storage-reservation outputs into generated headers and `.rgds.asset.<segment>` linker sections so `missing-header` (605 MM / 475 OoT) and `GENERATED_SOURCE_BLOCKED` (900 MM / 975 OoT) resolve from user-supplied ROMs without embedding proprietary payloads.
+3. **P2.4–P2.10 Backends & Cross-SDK Verification:** implement `rgds64`/GLES3 graphics (`PortRgds_RunGraphicsTask`), ALSA/SDL2 audio (`PortRgds_RunAudioTask`, `AudioSetRate`, `AudioQueuedFrames`, `AudioSubmit`), dual-screen/touch (`PadMgr`), SRAM/MM FlashRAM (`PortRgds_SramTransfer`, 4 `PortRgds_Flash*`), menu/overlay, 320×240@60 FPS pacing, and validate on both `0.5.3.6` and `0.6.0` SDKs (note `0.6.0` SDK is not present locally).
