@@ -17,6 +17,12 @@ Scope: selected pinned trees, public recipes, code contracts, documented CI and 
 
 A separate 3DS donor line is under active development; its private source and detailed receipts stay private. Do not interrupt it or add QEMU to its roadmap. No source from that line is copied here. Its integration must use an explicit donor adapter.
 
+### 3DS donor status update — 2026-12-05
+
+The connected private OoT line now has an independently verified complete ROM-free AArch64 link on the BananaOS 0.6.0 SDK, not merely a compilation census or a platform probe. This is evidence for the source-only full-link gate at its tested revision, not public source availability, distribution approval or a playable ZIP. A newer source-only sealing/archive-audit run was still executing when inspected. Real-ROM reconstruction and physical acceptance of that exact package are separate outstanding gates. Detailed private source, contract inventories, logs and receipts remain in the OoT repository.
+
+For the common platform, reuse the architecture rather than copying donor-specific code: immutable source/SDK inputs, structural asset contracts, symbolic native relocation and independently bound package identity; game-specific reconstruction adapters; atomic verified cache preparation; and separate source-link, package-audit, local-ROM and physical acceptance receipts. SM64 and MK64 must prove their own asset boundaries and reconstruction formats. Never make their build depend on the private OoT repository or its ROM, ELF or generated data.
+
 ## Mandatory acceptance
 
 The canonical agent prompt and binding delivery contract is [AGENT.md](AGENT.md). It extends this initial snapshot with mandatory ROM-independent public full builds, exact CI ZIP hardware acceptance, BananaOS 0.6.0 integration, native audio and real GPU diagnostics. A clean ROM-assisted ZIP is an intermediate milestone only. Historical SDK 0.5.3.6 rows above describe evidence, not the new target. No implementation or physical gate is passed by this documentation change.
