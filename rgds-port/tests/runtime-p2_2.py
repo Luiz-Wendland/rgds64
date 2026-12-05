@@ -71,7 +71,7 @@ assert acct["port_hooks"]["backends_implemented"] == [
     "PortRgds_ThreadTransition",
 ]
 assert "P2.2" not in acct["port_hooks"]["backends_unimplemented"]
-for stage in ("P2.3", "P2.4", "P2.5", "P2.6", "P2.7"):
+for stage in ("P2.4", "P2.5", "P2.6", "P2.7"):
     assert stage in acct["port_hooks"]["backends_unimplemented"]
 
 # 2. Verify donor main.c exists in both local donor trees (read-only check).

@@ -23,6 +23,9 @@ REQUIRED_HEADERS = (
     "include/rgds_events.h",
     "include/rgds_scheduler.h",
     "include/rgds_core_subsystem.h",
+    "include/rgds_recon_gfx.h",
+    "include/rgds_recon_game.h",
+    "include/rgds_firstboot.h",
 )
 REQUIRED_SOURCES = (
     "src/rgds_runtime.c",
@@ -33,6 +36,9 @@ REQUIRED_SOURCES = (
     "src/rgds_events.c",
     "src/rgds_scheduler.c",
     "src/rgds_core_subsystem.c",
+    "src/rgds_recon_gfx.c",
+    "src/rgds_recon_game.c",
+    "src/rgds_firstboot.c",
 )
 CORE_BOUND_HOOKS = (
     "PortRgds_CurrentThread",
@@ -66,7 +72,15 @@ SUBSYSTEM_STATUS = {
             "src/rgds_core_subsystem.c",
         ],
     },
-    "P2.3": {"name": "asset-recon", "state": "UNIMPLEMENTED", "status_code": "RGDS_ERR_UNIMPLEMENTED"},
+    "P2.3": {
+        "name": "asset-recon",
+        "state": "IMPLEMENTED",
+        "providers": [
+            "src/rgds_recon_gfx.c",
+            "src/rgds_recon_game.c",
+            "src/rgds_firstboot.c",
+        ],
+    },
     "P2.4": {"name": "video-rgds64", "state": "UNIMPLEMENTED", "status_code": "RGDS_ERR_UNIMPLEMENTED"},
     "P2.5": {"name": "audio", "state": "UNIMPLEMENTED", "status_code": "RGDS_ERR_UNIMPLEMENTED"},
     "P2.6": {"name": "input-dual-screen-touch", "state": "UNIMPLEMENTED", "status_code": "RGDS_ERR_UNIMPLEMENTED"},
@@ -144,7 +158,7 @@ def provider_accounting(included_units=None, rules=None, include_runtime=True):
             "dispatcher_provider": "runtime/src/rgds_hooks_dispatch.c" if include_runtime else None,
             "backends_implemented": sorted(h for h in CORE_BOUND_HOOKS if h in required_hooks) if include_runtime else [],
             "dispatch_mode": "core-bound-plus-fail-closed" if include_runtime else "missing",
-            "backends_unimplemented": ["P2.3", "P2.4", "P2.5", "P2.6", "P2.7"],
+            "backends_unimplemented": ["P2.4", "P2.5", "P2.6", "P2.7"],
         },
         "subsystems": SUBSYSTEM_STATUS,
     }
