@@ -320,9 +320,13 @@ def link_objects(cc, objects, rows, destination, link_flags, audit=None):
              *inputs, *link_flags, "-o", original], stage)
         data = original.read_bytes()
         elf_type(data, 2)
-        before = sha(data)
+        dyn = run(["readelf", "-dW", original], stage)
+        need(not re.search(rb"\bPIE\b", dyn), "unexpected PIE flag in linked ELF")
         import source_static
-        source_static.Image(data, 183)  # require low PT_LOAD placement even without markers
+        img = source_static.Image(data, 183)  # require non-PIE ET_EXEC and low PT_LOAD placement
+        need(all(0 < va and end <= 0x100000000 for va, end, _, _, _ in img.loads),
+             "PT_LOAD exceeds 32-bit GBI address space")
+        before = sha(data)
         if total:
             data, seal = source_static.patch_bytes(data, 183, total)
         else:
@@ -338,6 +342,21 @@ def link_objects(cc, objects, rows, destination, link_flags, audit=None):
         need(final.read_bytes() == data, "ELF changed during audit")
         final.rename(destination)
     return {"schema": 1, "object_count": len(inputs), "static_records": total,
+            "elf_type": "ET_EXEC", "pie": False, "gbi_32bit_address_compatible": True,
             "unsealed_sha256": before, "elf_sha256": sha(data), "seal": seal,
             "audit": checked, "rom_free_proven": False, "release_allowed": False,
             "scope": "native link primitive, not a title or release acceptance"}
+
+
+def link_from_preparation(cc, preparation_path, destination, link_flags, audit=None):
+    """Link an approved object-preparation.json receipt using link_objects."""
+    prep_file = Path(preparation_path).resolve(strict=True)
+    need(prep_file.is_file() and not prep_file.is_symlink(), "missing or symlinked preparation receipt")
+    prep = json.loads(prep_file.read_bytes())
+    need(isinstance(prep, dict) and prep.get("schema") == 1, "unsupported preparation receipt schema")
+    need(prep.get("kind") == "approved-objects" and prep.get("object_class") == "approved",
+         "preparation receipt is not approved objects")
+    need(prep.get("diagnostic_objects_separated") is True, "diagnostic separation not attested")
+    objects_dir = Path(prep["objects_dir"]).resolve(strict=True)
+    need("build-probe" not in objects_dir.parts, "refusing to link from diagnostic build-probe directory")
+    return link_objects(cc, objects_dir, prep["units"], destination, link_flags, audit=audit)

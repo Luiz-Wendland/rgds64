@@ -166,7 +166,7 @@ class Image:
         need(len(maps)==1,"fixup site does not match file-backed non-executable PT_LOAD")
         return offset
 
-def patch_bytes(data,machine=183,expected=None):
+def _collect_fixups(data,machine=183,expected=None):
     img=Image(data,machine)
     rows=[s for s in img.sections if s[0]==SECTION]
     need(len(rows)==1,"expected exactly one static address record section")
@@ -197,7 +197,6 @@ def patch_bytes(data,machine=183,expected=None):
             need(value<=0xffffffff or value>=0xffffffff80000000,"static scalar exceeds 32 bits")
         else:raise ValueError("unknown static address kind")
         dest=img.file_word(site)
-        need(img.slice(dest,4)==b"\0"*4,"static address placeholder already changed")
         patch.append((dest,value&0xffffffff))
     # The dynamic loader must not overwrite a fixup or resolve the sidecar
     # after we consumed its link-time values.
@@ -211,9 +210,23 @@ def patch_bytes(data,machine=183,expected=None):
             target=struct.unpack_from("<Q",data,off+k)[0]
             need(not (va-7<=target<va+size) and all(not (s-7<=target<s+4) for s in targets),
                  "dynamic relocation overlaps a static fixup")
+    return img,count,patch
+
+def patch_bytes(data,machine=183,expected=None):
+    img,count,patch=_collect_fixups(data,machine,expected)
     out=bytearray(data)
-    for offset,value in patch:struct.pack_into("<I",out,offset,value)
+    for dest,value in patch:
+        need(img.slice(dest,4)==b"\0"*4,"static address placeholder already changed")
+        struct.pack_into("<I",out,dest,value)
     return bytes(out),{"records":count,"placement":"non-PIE low PT_LOAD; static word-1 fixups only"}
+
+def verify_sealed(data,machine=183,expected=None):
+    """Independently verify that all static GBI fixups in a linked ELF are sealed."""
+    img,count,patch=_collect_fixups(data,machine,expected)
+    for dest,value in patch:
+        actual=struct.unpack_from("<I",img.slice(dest,4),0)[0]
+        need(actual==value,"static address fixup not sealed or tampered")
+    return {"records":count,"sealed":True,"placement":"non-PIE low PT_LOAD; static word-1 fixups only"}
     
 def build_probe(cc,flags,source,out,work,machine=183):
     work=Path(work)

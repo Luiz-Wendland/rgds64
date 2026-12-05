@@ -152,6 +152,19 @@ with tempfile.TemporaryDirectory(prefix="rgds-obj-pipe-") as td:
         for unit_name, row in r1["units"].items():
             obj_name = row["object"]
             assert (root / "out1" / "objects" / obj_name).read_bytes() == (root / "out2" / "objects" / obj_name).read_bytes() == (root / "out3" / "objects" / obj_name).read_bytes()
+
+        # Link from approved object-preparation.json receipts across independent builds -> identical ET_EXEC ELF!
+        ldflags = ["-nostdlib", "-static", "-fuse-ld=lld", "-Wl,-e,fn_a,--image-base=0x20000000"]
+        l1 = link.link_from_preparation([clang, "--target=aarch64-linux-gnu"], root / "out1" / "object-preparation.json", root / "cand1.elf", ldflags)
+        l3 = link.link_from_preparation([clang, "--target=aarch64-linux-gnu"], root / "out3" / "object-preparation.json", root / "cand3.elf", ldflags)
+        assert l1["elf_sha256"] == l3["elf_sha256"]
+        assert l1["elf_type"] == "ET_EXEC" and l1["pie"] is False and l1["gbi_32bit_address_compatible"] is True
+        assert l1["static_records"] == l1["seal"]["records"] == 1
+
+        # Reject linking from a diagnostic-probe receipt.
+        diag_prep = root / "diag-prep.json"
+        diag_prep.write_text(json.dumps({"schema": 1, "kind": "probe", "object_class": "diagnostic-probe", "diagnostic_objects_separated": False}))
+        rejected(lambda: link.link_from_preparation([clang, "--target=aarch64-linux-gnu"], diag_prep, root / "bad-cand.elf", ldflags))
     finally:
         flow.checked = orig_checked
         flow.convert = orig_convert

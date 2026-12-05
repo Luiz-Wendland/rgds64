@@ -108,6 +108,10 @@ with tempfile.TemporaryDirectory() as tmp:
     e1 = link.link_objects(cc, root / "inc-1", r1, root / "inc-1.elf", ldflags)
     e2 = link.link_objects(cc, root / "inc-2", r2, root / "inc-2.elf", ldflags)
     assert e1["elf_sha256"] == e2["elf_sha256"]
+    assert e1["elf_type"] == "ET_EXEC" and e1["pie"] is False and e1["gbi_32bit_address_compatible"] is True
+    # Reject PIE and >32-bit GBI image bases.
+    rejected(lambda: link.link_objects(cc, root / "inc-1", r1, root / "pie.elf", ["-pie", "-nostdlib", "-fuse-ld=lld", "-Wl,-e,entry"]))
+    rejected(lambda: link.link_objects(cc, root / "inc-1", r1, root / "high.elf", ["-nostdlib", "-static", "-fuse-ld=lld", "-Wl,-e,entry,--image-base=0x100000000"]))
 
     # Any change in flags, SDK, rules or compiler must miss the cache.
     st_flags = {}

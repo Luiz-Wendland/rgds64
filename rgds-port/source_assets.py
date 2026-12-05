@@ -1002,6 +1002,117 @@ def plan_missing_inventory(missing_paths):
     return {"total": len(items), "by_category": counts, "items": items}
 
 
+def bind_vrom_storage(entries, vrom_rows):
+    """Bind prepared asset entries to VROM map rows and validate segment bounds."""
+    by_seg = {}
+    for row in vrom_rows:
+        seg = row["segment"]
+        need(seg not in by_seg, "duplicate VROM segment: " + seg)
+        need(0 <= row["start"] < row["end"] <= 0xffffffff, "invalid VROM interval: " + seg)
+        by_seg[seg] = row
+
+    bound = []
+    for entry in entries:
+        updated = json.loads(json.dumps(entry))
+        decl = updated["declaration"]
+        stor = updated["storage_reservation"]
+        rec = updated["reconstructed_content"]["reconstruction_recipe"]
+        seg = stor["segment"]
+        need(seg in by_seg, "asset segment missing from VROM map: " + seg)
+        vrow = by_seg[seg]
+        span = vrow["end"] - vrow["start"]
+        if decl["offset"] is not None and decl["wire_bytes"] is not None:
+            need(decl["offset"] + decl["wire_bytes"] <= span,
+                 f"asset {decl['symbol']} exceeds VROM segment {seg} span ({span} bytes)")
+        stor.update(
+            storage_strategy="vrom-section-reservation",
+            distributable_embeds_payload=False,
+            section_name=".rgds.asset." + seg,
+            vrom_start=vrow["start"],
+            vrom_end=vrow["end"],
+            native_symbol=vrow["native_symbol"],
+            base_subtract=vrow["base_subtract"],
+        )
+        rec["vrom_start"] = vrow["start"]
+        rec["vrom_end"] = vrow["end"]
+        updated["final_validation"] = validate_prepared_asset(
+            updated, require_reconstructed=(updated["reconstructed_content"]["content_state"] == "RECONSTRUCTED")
+        )
+        bound.append(updated)
+    return bound
+
+
+def summarize_vrom_reservations(entries, vrom_rows):
+    """Summarize VROM segment reservations without embedding proprietary data."""
+    bound = bind_vrom_storage(entries, vrom_rows)
+    segments = {}
+    for row in vrom_rows:
+        segments[row["segment"]] = {
+            "section": ".rgds.asset." + row["segment"],
+            "vrom_start": row["start"],
+            "vrom_end": row["end"],
+            "vrom_bytes": row["end"] - row["start"],
+            "asset_count": 0,
+            "known_native_bytes": 0,
+            "unknown_length_assets": [],
+        }
+    for e in bound:
+        need(e["storage_reservation"]["distributable_embeds_payload"] is False,
+             "distributable reservation cannot embed payload")
+        seg = e["storage_reservation"]["segment"]
+        s = segments[seg]
+        s["asset_count"] += 1
+        nb = e["declaration"]["native_bytes"]
+        if nb is None:
+            s["unknown_length_assets"].append(e["declaration"]["symbol"])
+        else:
+            s["known_native_bytes"] += nb
+    return {"schema": 1, "distributable_clean": True, "segments": segments, "entries": bound}
+
+
+def audit_first_boot_elf(elf_bytes, vrom_rows, entries, expected_static_records=None, machine=183):
+    """P1.7.4 combined ELF audit: VROM sections, static GBI relocations, alignment & symbols."""
+    import source_static
+    import source_vrom
+
+    vrom_report = source_vrom.audit(elf_bytes, vrom_rows, machine=machine)
+    image = source_vrom.LinkedMap(elf_bytes, machine)
+
+    has_fixups = any(s[0] == source_static.SECTION for s in image.sections)
+    static_report = None
+    if expected_static_records is not None or has_fixups:
+        static_report = source_static.verify_sealed(elf_bytes, machine=machine, expected=expected_static_records)
+
+    checked_symbols = []
+    for e in entries:
+        decl = e["declaration"]
+        stor = e["storage_reservation"]
+        need(stor["distributable_embeds_payload"] is False,
+             "distributable ELF audit rejected embedded payload: " + decl["symbol"])
+        sym = decl["symbol"]
+        if sym in image.symbols:
+            idx, addr, sym_size, _kind = image.symbol(sym)
+            sec = image.sections[idx]
+            need(sec[1] in (1, 8) and sec[2] & 2 and not (sec[2] & 4),
+                 "asset symbol not in non-executable allocated data/bss: " + sym)
+            need(addr % decl["native_align"] == 0,
+                 f"asset symbol {sym} misaligned (addr={hex(addr)}, align={decl['native_align']})")
+            if decl["native_bytes"] is not None:
+                need(sym_size >= decl["native_bytes"],
+                     f"asset symbol {sym} size {sym_size} < declared native_bytes {decl['native_bytes']}")
+            checked_symbols.append({"symbol": sym, "section": sec[0], "addr": hex(addr), "size": sym_size})
+
+    return {
+        "schema": 1,
+        "elf_sha256": sha256_hex(elf_bytes),
+        "vrom_audit": vrom_report,
+        "static_gbi_audit": static_report,
+        "checked_asset_symbols": checked_symbols,
+        "distributable_clean": True,
+        "release_allowed": False,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)

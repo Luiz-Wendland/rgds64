@@ -325,6 +325,13 @@ def main():
     p.add_argument("--cache-dir",type=Path)
     p.add_argument("--downloads",type=Path)
     p.add_argument("--jobs",type=int)
+    p=sub.add_parser("link-objects",help="link approved prepared objects into a non-PIE AArch64 ET_EXEC ELF")
+    p.add_argument("game")
+    p.add_argument("--workspace",required=True,type=Path)
+    p.add_argument("--sdk",required=True,type=Path)
+    p.add_argument("--preparation",required=True,type=Path)
+    p.add_argument("--output",type=Path)
+    p.add_argument("--downloads",type=Path)
     p=sub.add_parser("compat",help="audit the same ELF against one or more registered firmware SDKs")
     p.add_argument("game")
     p.add_argument("--elf",required=True,type=Path)
@@ -390,6 +397,13 @@ def main():
                 args.sdk.resolve(strict=True),args.selection.resolve(strict=True),
                 sdk_check,destination=args.output,cache_dir=args.cache_dir,
                 downloads=args.downloads,jobs=args.jobs)
+            print(json.dumps(result,indent=2,sort_keys=True))
+            return 0
+        if args.command=="link-objects":
+            result=source_build.link_candidate(
+                args.game,args.workspace.resolve(strict=True),
+                args.sdk.resolve(strict=True),args.preparation.resolve(strict=True),
+                elf_check,sdk_check,destination=args.output,downloads=args.downloads)
             print(json.dumps(result,indent=2,sort_keys=True))
             return 0
         if args.command in ("import", "convert") or (args.command=="check" and args.workspace):

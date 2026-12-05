@@ -252,4 +252,91 @@ bridged = sa.plan_from_header_receipts(receipts)
 assert len(bridged) == 1 and bridged[0]["storage_reservation"]["storage_strategy"] == "extern-declaration-only"
 assert bridged[0]["final_validation"]["distributable_clean"] is True
 
-print("P1.7.3 source_assets classification, 4-stage separation, first-boot reconstruction and negative controls PASS")
+# 7. P1.7.4 VROM storage reservation, static GBI lowering/sealing, and combined AArch64 ELF audit
+import source_static as st
+
+vrom_rows = [
+    {"segment": "synth_obj", "start": 0x1000, "end": 0x1200, "native_symbol": "gSynthObjSegment", "base_subtract": 0},
+]
+obj_entries = [entries[s] for s in ("gSynthVtx", "gSynthMtx", "gSynthCol", "gSynthDl")]
+res_summary = sa.summarize_vrom_reservations(obj_entries, vrom_rows)
+assert res_summary["distributable_clean"] is True
+assert res_summary["segments"]["synth_obj"]["vrom_bytes"] == 0x200
+assert "gSynthDl" in res_summary["segments"]["synth_obj"]["unknown_length_assets"]
+
+# Negative control: asset exceeding VROM segment span must fail
+try:
+    sa.bind_vrom_storage(obj_entries, [{"segment": "synth_obj", "start": 0x1000, "end": 0x1010, "native_symbol": "gSynthObjSegment", "base_subtract": 0}])
+except ValueError as exc:
+    assert "exceeds VROM segment" in str(exc)
+else:
+    raise AssertionError("accepted asset exceeding VROM segment span")
+
+lld = shutil.which("lld") or shutil.which("ld.lld")
+assert lld, "lld required for AArch64 P1.7.4 ELF audit test"
+with tempfile.TemporaryDirectory(prefix="rgds-p174-assets-") as tmp:
+    work = Path(tmp)
+    c_src = work / "p174_assets.c"
+    c_src.write_text("""
+#include <stdint.h>
+typedef struct { uint32_t w0, w1; } GfxWord;
+typedef union { GfxWord words; uint64_t raw; } Gfx;
+typedef struct { void *start; void *end; void *native; } VromEntry;
+
+char gSynthObjSegment[0x200] __attribute__((section(".rgds.asset.synth_obj"), used, aligned(8))) = {0};
+char gSynthVtx[32] __attribute__((used, aligned(8))) = {0};
+char gSynthMtx[64] __attribute__((used, aligned(8))) = {0};
+char gSynthCol[72] __attribute__((used, aligned(8))) = {0};
+
+Gfx gSynthDl[] __attribute__((used, aligned(8))) = {
+    { 0x01002000u, rgds_static_word_record((unsigned long)gSynthVtx, 0u) },
+    { 0xDF000000u, 0x00000000u },
+};
+
+VromEntry gVromMap[] __attribute__((used, aligned(8))) = {
+    { (void *)0x1000, (void *)0x1200, gSynthObjSegment }
+};
+uint32_t gVromMapCount __attribute__((used, aligned(4))) = 1;
+
+void _start(void) {}
+""")
+    pre = subprocess.check_output([cc, "--target=aarch64-linux-gnu", "-ffreestanding", "-E", "-P", str(c_src)], text=True)
+    lowered, rec_count = st.lower(pre)
+    assert rec_count == 1
+    lowered_c = work / "p174_assets.lowered.c"
+    lowered_c.write_text(lowered)
+    unpatched = work / "unpatched.elf"
+    subprocess.run([
+        cc, "--target=aarch64-linux-gnu", "-ffreestanding", "-nostdlib",
+        "-fno-lto", "-fno-pie", "-no-pie", "-fuse-ld=lld",
+        "-Wl,--image-base=0x20000000", "-Wl,-e,_start",
+        str(lowered_c), "-o", str(unpatched),
+    ], check=True)
+
+    # Unsealed ELF must fail audit_first_boot_elf
+    try:
+        sa.audit_first_boot_elf(unpatched.read_bytes(), vrom_rows, res_summary["entries"], expected_static_records=1)
+    except ValueError as exc:
+        assert "not sealed" in str(exc)
+    else:
+        raise AssertionError("accepted unsealed ELF")
+
+    # Seal and audit
+    sealed_bytes, _ = st.patch_bytes(unpatched.read_bytes(), machine=183, expected=1)
+    elf_audit = sa.audit_first_boot_elf(sealed_bytes, vrom_rows, res_summary["entries"], expected_static_records=1)
+    assert elf_audit["distributable_clean"] is True
+    assert elf_audit["static_gbi_audit"]["sealed"] is True
+    assert elf_audit["vrom_audit"]["linked_native_extent"] == "PASS"
+    assert len(elf_audit["checked_asset_symbols"]) == 4
+
+    # Negative control: undersized symbol rejected
+    bad_entries = sa.bind_vrom_storage([entries["gSynthVtx"]], vrom_rows)
+    bad_entries[0]["declaration"]["native_bytes"] = 64  # actual symbol is 32 bytes
+    try:
+        sa.audit_first_boot_elf(sealed_bytes, vrom_rows, bad_entries, expected_static_records=1)
+    except ValueError as exc:
+        assert "declared native_bytes" in str(exc)
+    else:
+        raise AssertionError("accepted undersized asset symbol")
+
+print("P1.7.3 & P1.7.4 source_assets classification, VROM/static GBI ELF audit and negative controls PASS")

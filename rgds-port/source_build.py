@@ -275,3 +275,59 @@ def prepare_objects(game,workspace,sdk,selection_path,verify_sdk,destination=Non
     }
     receipt_path.write_bytes(flow.canonical(receipt))
     return receipt
+
+
+def link_candidate(game,workspace,sdk,preparation_path,verify_elf,verify_sdk,destination=None,downloads=None):
+    """Link approved prepared objects into a non-PIE AArch64 ET_EXEC candidate ELF."""
+    import source_link
+    r,_,_,_=flow.checked(game,workspace)
+    report=flow.convert(game,workspace)
+    sdk=sdk.resolve(strict=True)
+    sdk_receipt=verify_sdk(sdk,{"sdk":{"selection":"registered"}},False,downloads)
+    paths=sdk_paths(sdk,("CMAKE_C_COMPILER",),make_safe=True)
+    cc=paths["CMAKE_C_COMPILER"]
+
+    prep_file=Path(preparation_path).resolve(strict=True)
+    flow.require(prep_file.is_file() and not prep_file.is_symlink(),"invalid object preparation receipt")
+    prep=json.loads(prep_file.read_bytes())
+    flow.require(prep.get("schema")==1 and prep.get("kind")=="approved-objects","invalid preparation receipt kind")
+    flow.require(prep.get("game")==game,"preparation game mismatch")
+    flow.require(prep.get("converted_tree")==report["converted_tree"],"preparation converted_tree mismatch")
+    flow.require(prep.get("sdk",{}).get("release")==sdk_receipt["release"],"preparation SDK release mismatch")
+    flow.require(prep.get("sdk",{}).get("provenance_sha256")==sdk_receipt["provenance_sha256"],
+                 "preparation SDK provenance mismatch")
+
+    out_elf=(workspace/"build-objects"/sdk_receipt["release"]/"candidate.elf") if destination is None else Path(destination).absolute()
+    probe_dir=(workspace/"build-probe").resolve()
+    flow.require(not out_elf.is_relative_to(probe_dir),
+                 "linked candidate must be separated from diagnostic build-probe directory")
+    out_elf.parent.mkdir(parents=True,exist_ok=True)
+    receipt_path=out_elf.parent/"link-receipt.json"
+    flow.require(not receipt_path.exists() and not receipt_path.is_symlink(),
+                 "link receipt already exists at destination")
+
+    link_flags=[
+        "-Wl,-Ttext-segment=0x20000000",
+        "-Wl,-rpath-link,"+str((sdk/"rootfs/lib").resolve()),
+        "-Wl,-rpath-link,"+str((sdk/"rootfs/usr/lib").resolve()),
+    ]
+    linked=source_link.link_from_preparation(
+        [cc],prep_file,out_elf,link_flags,
+        audit=lambda elf:verify_elf(elf,sdk,()),
+    )
+    receipt={
+        "schema":1,
+        "kind":"candidate-link",
+        "game":game,
+        "source":r["source"],
+        "converted_tree":report["converted_tree"],
+        "sdk":sdk_receipt,
+        "preparation_sha256":sha(prep_file),
+        "elf_path":str(out_elf),
+        "link":linked,
+        "full_game_link":False,
+        "rom_free_proven":False,
+        "release_allowed":False,
+    }
+    receipt_path.write_bytes(flow.canonical(receipt))
+    return receipt
