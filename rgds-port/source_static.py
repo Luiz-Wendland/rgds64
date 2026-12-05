@@ -114,7 +114,7 @@ def lower(source):
     need(MARK not in source,"unconsumed static address marker")
     for n,(name,index,value,kind) in enumerate(records):
         source+=(
-          "\nstatic const struct { unsigned long site, value; unsigned int kind, reserved; } "
+          "\nstatic struct { unsigned long site, value; unsigned int kind, reserved; } "
           "__rgds_addr_record_%d __attribute__((used,section(\"%s\"),aligned(8))) = "
           "{ (unsigned long)&%s[%d].words.w1, (unsigned long)(%s), (unsigned int)(%s), 0u };\n"
           %(n,SECTION,name,index,value,kind))
@@ -171,10 +171,14 @@ def patch_bytes(data,machine=183,expected=None):
     rows=[s for s in img.sections if s[0]==SECTION]
     need(len(rows)==1,"expected exactly one static address record section")
     name,typ,flags,va,off,size,entsize=rows[0]
-    need(typ==1 and flags&2 and not flags&4 and size and size%24==0 and va%8==0,
-         "invalid static address record section")
-    need(any(a<=va and va+size<=a+n and o+va-a==off and not fl&1
-             for a,z,o,n,fl in img.loads),"record section is not file-backed data")
+    # Keep compiler relocation records in writable data. Some AArch64
+    # linker defaults combine read-only data with executable PT_LOAD.
+    # Never relax the no-executable-patch-site rule for that layout.
+    need(typ==1 and flags&1 and flags&2 and not flags&4 and size and size%24==0 and va%8==0,
+         "invalid writable static address record section")
+    need(any(a<=va and va+size<=a+n and o+va-a==off and fl&2 and not fl&1
+             for a,z,o,n,fl in img.loads),
+         "record section is not file-backed writable non-executable data: "+repr((va,off,size,img.loads)))
     count=size//24
     need(expected is None or count==expected,"static record count differs from lowering")
     patch=[]
