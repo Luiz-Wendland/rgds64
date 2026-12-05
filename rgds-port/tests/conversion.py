@@ -34,9 +34,14 @@ def main():
             ctx=next(x for x in rule["contexts"] if x["commit"]==r["source"]["commit"])
             original=cli("import",game,"--workspace",work,"--donor",donor)
             assert original["detected"]["family"]=="zelda3ds"
-            assert {"sdl2","citro3d","fast3d.api","dma.vrom"}.issubset(original["detected"]["capabilities"])
+            caps=original["detected"]["capabilities"]
+            assert {"citro3d","fast3d.api","dma.vrom"}.issubset(caps),caps
             if game=="mm":
-                assert "gbi.positional-lighting" in original["detected"]["capabilities"]
+                assert "sdl2" in caps, caps
+                assert "gbi.positional-lighting" in caps
+            else:
+                assert "sdl2" not in caps, caps
+            if game=="mm":
                 assert "save.flash" in original["detected"]["capabilities"]
             check=cli("check",game,"--workspace",work)
             assert check["rules"][0]["status"]=="applicable"
