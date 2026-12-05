@@ -17,3 +17,7 @@ For an existing donor clone, pass --donor /path/to/clone; the exact commit tree 
 Next: expand only rules proven against actual donor revisions and decoder/translation-unit fixtures, then demonstrate the same conversion machinery on a Miyoo64 rule. Full ROM-free native link, game-specific runtime, package acceptance and hardware tests remain gates. Single ZIP ARM64 for explicitly tested BananaOS releases, not "multiplatform".
 
 The explicit build --probe stage links and audits the actual-header ABI fixture and attempts one actual donor gfx_pc.c translation unit with the pinned SDK. The report records PASS or BLOCKED and the compiler log; a blocked renderer does not turn the probe into a game build. No runtime backend, full link or package is claimed. Build outputs remain local; CI publishes reports/logs only.
+
+### P0 reproducibility contract
+
+The import lock binds the full source Git tree, ordered rule IDs and content hashes, recipe, conversion executor digest, target and dependency declarations. An engine or recipe change requires a fresh import rather than silently reusing a stale workspace. Check is read-only and reports blocked rules/revision mismatches; convert rejects them. Output reports bind converted tree, diff and probe-source hashes. CI injects stale/tampered locks and unsupported revision contexts. A host fixture pass is not the AArch64 probe or game acceptance.

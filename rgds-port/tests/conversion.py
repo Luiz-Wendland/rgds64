@@ -45,6 +45,23 @@ def main():
                 assert "save.flash" in original["detected"]["capabilities"]
             check=cli("check",game,"--workspace",work)
             assert check["rules"][0]["status"]=="applicable"
+            assert check["conversion_status"]=="ready" and check["family_status"]=="matched"
+            assert check["engine"]==flow.engine_identity()
+            locked=work/"lock.json"
+            baseline=locked.read_bytes()
+            for field in ("engine","target","dependencies","rule_order"):
+                modified=json.loads(baseline)
+                modified[field]={} if field!="rule_order" else []
+                locked.write_text(json.dumps(modified))
+                assert "lock mismatch" in cli("check",game,"--workspace",work,ok=False)
+            locked.write_bytes(baseline)
+            # A valid context for one revision is not transferable by family name alone.
+            _,rules,lock,source_dir=flow.checked(game,work)
+            wrong=dict(r,source=dict(r["source"],commit="0"*40))
+            blocked,_=flow.plan(wrong,rules,lock,source_dir)
+            assert blocked["conversion_status"]=="blocked"
+            assert blocked["rules"][0]["status"]=="blocked"
+            assert "revision" in blocked["rules"][0]["reason"]
             assert check["manual"] and not check["release_allowed"]
             assert cli("convert",game,"--workspace",work,"--dry-run")==check
             assert not (work/"conversion").exists()
@@ -67,6 +84,9 @@ def main():
             assert failed.returncode!=0 and "wire width" in failed.stderr
             result=cli("convert",game,"--workspace",work)
             assert result["rules"][0]["tests"]["host_lp64"]=="PASS"
+            assert result["conversion_status"]=="converted"
+            assert result["diff_sha256"]==flow.digest((work/"conversion/conversion.diff").read_bytes())
+            assert result["probe_source_sha256"]==flow.digest((work/"conversion/probe.c").read_bytes())
             assert result["rules"][0]["tests"]["negative_original"]=="PASS"
             assert "actual complete GBI header" in result["rules"][0]["tests"]["scope"]
             assert source.read_bytes()==before

@@ -16,6 +16,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parent
 CAT = ROOT / "conversion"
 HEX40 = re.compile(r"[0-9a-f]{40}")
+ENGINE_SCHEMA = 1
 
 def require(ok, message):
     if not ok:
@@ -26,6 +27,10 @@ def canonical(value):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+def engine_identity():
+    # Rules and recipe hashes alone cannot identify changes in the executor.
+    return {"schema": ENGINE_SCHEMA, "source_flow_sha256": digest(Path(__file__).read_bytes())}
 
 def blob(data):
     return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
@@ -49,12 +54,20 @@ def read_recipe(game):
 
 def read_rules(r):
     out = []
+    require(isinstance(r["rules"],list) and len(r["rules"])==len(set(r["rules"])),
+            "invalid or duplicate rule sequence")
     for name in r["rules"]:
         require(re.fullmatch(r"[a-z0-9.-]+@[1-9][0-9]*", name), "invalid rule id")
         path = CAT / "rules" / (name + ".json")
         rule = load(path)
         require(rule["schema"] == 1 and name == rule["id"] + "@" + str(rule["version"]),
                 "rule identity mismatch")
+        require(isinstance(rule["requires"],list) and isinstance(rule["contexts"],list)
+                and isinstance(rule["test"],dict), "incomplete rule contract")
+        for ctx in rule["contexts"]:
+            require(HEX40.fullmatch(ctx["commit"]) and HEX40.fullmatch(ctx["blob"]),
+                    "invalid rule precondition hash")
+            safe_path(ctx["path"])
         out.append((name, rule, digest(path.read_bytes())))
     return out
 
@@ -231,7 +244,8 @@ def import_source(game, workspace, donor=None):
         unpack(repo,commit,manifest,stage/"source",scratch)
         detected=evidence(stage/"source")
         lock={"schema":1,"game":game,"source":r["source"],"recipe_sha256":rh,
-              "rule_sha256":{n:h for n,_,h in rules},"detected":detected,
+              "rule_sha256":{n:h for n,_,h in rules},"rule_order":[n for n,_,_ in rules],
+              "engine":engine_identity(),"detected":detected,
               "dependencies":dict(r["dependencies"],gitlinks=gitlinks),"target":r["target"],
               "source_manifest":manifest}
         (stage/"lock.json").write_bytes(canonical(lock))
@@ -246,8 +260,11 @@ def checked(game, workspace):
     require(source.is_dir() and not source.is_symlink(), "missing original source")
     lock=load(workspace/"lock.json")
     require(lock["schema"]==1 and lock["game"]==game and lock["source"]==r["source"]
-            and lock["recipe_sha256"]==rh and lock["rule_sha256"]=={n:h for n,_,h in rules},
-            "recipe or rule lock mismatch; import into fresh workspace")
+            and lock["recipe_sha256"]==rh and lock["rule_sha256"]=={n:h for n,_,h in rules}
+            and lock["rule_order"]==[n for n,_,_ in rules] and lock["engine"]==engine_identity(),
+            "recipe, rule or engine lock mismatch; import into fresh workspace")
+    require(lock["target"]==r["target"] and lock["dependencies"]==dict(r["dependencies"],gitlinks={}),
+            "target or dependency lock mismatch")
     manifest=snapshot(source)
     require(manifest==lock["source_manifest"] and tree_oid(manifest)==r["source"]["tree"],
             "original source changed")
@@ -316,8 +333,13 @@ def plan(r,rules,lock,source):
             row.update(status="blocked",reason=str(exc))
         rows.append(row)
     report={"schema":1,"game":r["game"],"source":r["source"],"recipe_sha256":lock["recipe_sha256"],
+            "engine":lock["engine"],"rule_order":lock["rule_order"],
             "detected":lock["detected"],"target":r["target"],"dependencies":lock["dependencies"],
+            "family_status":"matched" if lock["detected"]["family"]==r["family_hint"] else "blocked",
             "rules":rows,"manual":r["manual"],"full_game_link":False,"release_allowed":False}
+    report["conversion_status"]=("blocked" if report["family_status"]=="blocked"
+                                 or any(x["status"]=="blocked" for x in rows) else
+                                 "ready" if rows else "no-rules")
     return report,changes
 
 def fixture(typedef):
@@ -404,6 +426,9 @@ def convert(game,workspace,dry_run=False):
             expected[path]=dict(expected[path],blob=blob(after))
         require(snapshot(tree)==expected,"converted tree contains unexpected changes")
         report["converted_tree"]=tree_oid(expected)
+        report["conversion_status"]="converted"
+        report["diff_sha256"]=digest("".join(diff).encode())
+        report["probe_source_sha256"]=digest(fixture_text) if fixture_text is not None else None
         (stage/"report.json").write_bytes(canonical(report))
         (stage/"conversion.diff").write_text("".join(diff))
         if fixture_text is not None:
@@ -412,7 +437,12 @@ def convert(game,workspace,dry_run=False):
             require(dest.is_dir() and not dest.is_symlink() and snapshot(dest/"tree")==expected,
                     "existing converted tree differs")
             for name in ("report.json","conversion.diff","probe.c"):
-                require((dest/name).read_bytes()==(stage/name).read_bytes(),"existing output differs: "+name)
+                expected_file=stage/name
+                actual_file=dest/name
+                require(expected_file.exists()==actual_file.exists() and
+                        (not expected_file.exists() or (actual_file.is_file() and not actual_file.is_symlink()
+                        and actual_file.read_bytes()==expected_file.read_bytes())),
+                        "existing output differs: "+name)
         else:
             stage.rename(dest)
     return report
