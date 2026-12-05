@@ -17,7 +17,8 @@
     "verified_firmware": []
   },
   "rules": [
-    "gbi.packet-layout@1"
+    "gbi.packet-layout@1",
+    "abi.n64-scalars@1"
   ],
   "dependencies": {
     "resolved": [],
@@ -28,6 +29,6 @@
   },
   "manual": [
     "reference only: no change to oot-rgds-native",
-    "remaining full GBI/DMA/renderer/runtime and ROM-free integration outside this rule"
+    "remaining GBI operand transport, scalar use-site audit, DMA/renderer/runtime and ROM-free integration outside this rule"
   ]
 }

@@ -192,6 +192,8 @@ def evidence(tree):
         ("touch.3ds","port/src/3ds_main.c","hidTouchRead("),
         ("save.flash","src/code/sys_flashrom.c","osFlashWriteArray("),
         ("interpolation.tags","port/include/port_interp.h","PORT_INTERP_TAG"),
+        ("abi.legacy-n64-scalars","include/PR/ultratypes.h","typedef unsigned long          u32;"),
+        ("abi.legacy-n64-scalars","include/ultra64/ultratypes.h","typedef unsigned long          u32;"),
         ("gbi.texrect","include/PR/gbi.h","} TexRect;"),
         ("gbi.texrect","include/ultra64/gbi.h","} TexRect;"),
     ]
@@ -309,6 +311,21 @@ def texrect(original, context):
         return "already-adapted",original,after
     raise ValueError("GBI field shape, context or exact header blob differs")
 
+def contextual(original, context):
+    """Exact, reversible data-driven edits. Never widen/narrow unrelated casts."""
+    pairs=[(e["before"].encode(),e["after"].encode()) for e in context["edits"]]
+    require(pairs and all(a and b and a!=b for a,b in pairs),"invalid contextual edits")
+    def rewrite(data, edits):
+        for a,b in edits:
+            require(data.count(a)==1,"contextual edit missing or ambiguous")
+            data=data.replace(a,b,1)
+        return data
+    if blob(original)==context["blob"]:
+        return "applicable",rewrite(original,pairs),None
+    restored=rewrite(original,[(b,a) for a,b in reversed(pairs)])
+    require(blob(restored)==context["blob"],"contextual edit does not match pinned blob")
+    return "already-adapted",original,None
+
 def plan(r,rules,lock,source):
     changes={}
     rows=[]
@@ -317,7 +334,7 @@ def plan(r,rules,lock,source):
         try:
             require(all(k in lock["detected"]["capabilities"] for k in rule["requires"]),
                     "required capability missing")
-            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@1"),"unimplemented rule")
+            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@1","abi.n64-scalars@1"),"unimplemented rule")
             choices=[c for c in rule["contexts"] if c["commit"]==r["source"]["commit"]]
             require(len(choices)==1,"donor revision not supported by rule")
             ctx=choices[0]
@@ -325,7 +342,8 @@ def plan(r,rules,lock,source):
             row["path"]=path
             require(path not in changes,"conflicting rule target")
             original=(source/path).read_bytes()
-            status,after,typedef=texrect(original,ctx)
+            status,after,typedef=(contextual(original,ctx) if name=="abi.n64-scalars@1"
+                                  else texrect(original,ctx))
             row.update(status=status,before_blob=blob(original),after_blob=blob(after),
                        test_profile=ctx.get("layout","texrect-only"))
             changes[path]=(original,after,typedef)
@@ -378,23 +396,41 @@ def full_fixture(header):
             '      noop.value.addr==0x89abcdefu && rect.w3==4u && m.m[0][0]==0x00010002 &&\n'
             '      host==UINT64_C(0x123456789a));\n}\n').encode()
 
+def scalar_fixture(header):
+    return ("#define _LANGUAGE_C 1\n#include \""+header+"\"\n"
+            "#include <stddef.h>\n#include <stdint.h>\n#include <limits.h>\n"
+            "_Static_assert(sizeof(s32)==4 && sizeof(u32)==4,\"N64 scalar width\");\n"
+            "_Static_assert(sizeof(vs32)==4 && sizeof(vu32)==4,\"volatile scalar width\");\n"
+            "_Static_assert(sizeof(u8)==1 && sizeof(u16)==2 && sizeof(u64)==8,\"other scalar widths\");\n"
+            "_Static_assert((s32)-1<0 && (u32)-1>0,\"scalar signedness\");\n"
+            "_Static_assert(sizeof(size_t)==8 && sizeof(uintptr_t)==8 && sizeof(void*)==8,\"host LP64\");\n"
+            "int main(void){u32 word=(u32)UINT32_MAX; word++; uintptr_t p=UINT64_C(0x123456789a);"
+            "return !(word==0 && p==UINT64_C(0x123456789a));}\n").encode()
+
 def rule_test(typedef, scratch, tree, source, row):
     p=scratch/"fixture.c"
     full=row["test_profile"]=="full-gbi"
-    text=full_fixture(row["path"]) if full else fixture(typedef)
+    scalar=row["test_profile"]=="n64-scalars"
+    text=scalar_fixture(row["path"]) if scalar else full_fixture(row["path"]) if full else fixture(typedef)
     p.write_bytes(text)
     exe=scratch/"fixture"
     flags=["-std=gnu11","-Wall","-Wextra","-Werror"]
-    if full:
+    if full or scalar:
         flags+=["-Wno-unused-parameter","-Wno-missing-braces"]
+        # For the negative control only, load the host size_t before the legacy MM header.
+        if scalar:
+            p.write_bytes(b"#include <stddef.h>\n"+text)
         bad=subprocess.run(["cc",*flags,"-I",str(source),"-I",str(source/"include"),"-c",str(p),"-o",str(scratch/"bad.o")],
                            text=True,capture_output=True)
-        require(bad.returncode!=0 and "Gfx packet stride" in bad.stderr,
-                "original donor must fail Gfx stride assertion; compiler exit %d:\n%s" % (bad.returncode,bad.stderr))
+        marker="N64 scalar width" if scalar else "Gfx packet stride"
+        require(bad.returncode!=0 and marker in bad.stderr,
+                "original donor must fail "+marker+"; compiler exit %d:\n%s" % (bad.returncode,bad.stderr))
+        p.write_bytes(text)
     subprocess.run(["cc",*flags,"-I",str(tree),"-I",str(tree/"include"),str(p),"-o",str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
-    return {"host_lp64":"PASS","negative_original":"PASS" if full else "NOT RUN",
-            "scope":"actual complete GBI header and selected command macros" if full else
+    return {"host_lp64":"PASS","negative_original":"PASS" if full or scalar else "NOT RUN",
+            "scope":"actual N64 scalar header with hosted LP64 types" if scalar else
+            "actual complete GBI header and selected command macros" if full else
             "extracted actual converted TexRect declaration only"},text
 
 def convert(game,workspace,dry_run=False):
@@ -413,13 +449,26 @@ def convert(game,workspace,dry_run=False):
         shutil.copytree(source,tree,symlinks=True)
         diff=[]
         fixture_text=None
+        probes={}
         for row in report["rules"]:
             p=row["path"]
             original,after,typedef=changes[p]
             (tree/p).write_bytes(after)
-            row["tests"],fixture_text=rule_test(typedef,scratch,tree,source,row)
             diff.extend(difflib.unified_diff(original.decode().splitlines(True),after.decode().splitlines(True),
                        "a/"+p,"b/"+p))
+        # Test the final tree, not a succession of partially converted trees.
+        for row in report["rules"]:
+            _,_,typedef=changes[row["path"]]
+            row["tests"],probe=rule_test(typedef,scratch,tree,source,row)
+            name=row["rule"].replace("@","-")+".c"
+            probes[name]=probe
+            row["probe_source_sha256"]=digest(probe)
+            if fixture_text is None:
+                fixture_text=probe
+        (stage/"probes").mkdir()
+        for name,probe in probes.items():
+            (stage/"probes"/name).write_bytes(probe)
+        report["rule_probes"]={name:digest(probe) for name,probe in probes.items()}
         require(snapshot(source)==lock["source_manifest"],"original mutated during conversion")
         expected=dict(lock["source_manifest"])
         for path,(_,after,_) in changes.items():
@@ -436,7 +485,10 @@ def convert(game,workspace,dry_run=False):
         if dest.exists():
             require(dest.is_dir() and not dest.is_symlink() and snapshot(dest/"tree")==expected,
                     "existing converted tree differs")
-            for name in ("report.json","conversion.diff","probe.c"):
+            require((dest/"probes").is_dir() and not (dest/"probes").is_symlink()
+                    and set(p.name for p in (dest/"probes").iterdir())==set(probes),
+                    "existing rule probes differ")
+            for name in ("report.json","conversion.diff","probe.c",*("probes/"+n for n in sorted(probes))):
                 expected_file=stage/name
                 actual_file=dest/name
                 require(expected_file.exists()==actual_file.exists() and

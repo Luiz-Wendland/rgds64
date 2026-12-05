@@ -31,3 +31,7 @@ python3 rgds-port/rgds-port.py compat mm --elf /tmp/mm-rgds-work/build-probe/0.5
 ```
 
 CI builds probes from both SDKs, then checks each exact ELF SHA-256 against both firmware rootfs. No firmware is marked physically supported by an ABI probe; actual title packages require installation and hardware acceptance of the same ZIP. Adding a future SDK means registering its actual archive provenance, toolchain/header contract and tests, not assuming all future firmware is compatible. The current SDK registry recognizes two known releases; unknown releases fail closed.
+
+### P1.1 — scalar ABI and multi-rule tests
+
+P1 introduces exact reversible contextual edits with a second catalog rule, `abi.n64-scalars@1`, for the actual public donor ultratypes declarations. It preserves native LP64 size_t/uintptr_t; MM uses hosted stddef.h rather than declaring a legacy size_t. No global -D_SIZE_T: it prevented the real libc from defining size_t in the P0 renderer compile diagnostic. Every rule has a separately hashed fixture and ARM64 linked probe, and CI audits each exact ELF against both registered SDKs. Rules test the final converted tree. The renderer log remains an explicit diagnostic, not a success gate until its actual translation unit compiles. Remaining pointer transport, matrix packing and DMA/VROM work is not certified by scalar assertions.

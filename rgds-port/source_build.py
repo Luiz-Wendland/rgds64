@@ -42,11 +42,19 @@ def build(game,workspace,sdk,verify_elf,verify_sdk,downloads=None):
         rc,log=command([cc,*flags,workspace/"conversion/probe.c","-o",probe])
         flow.require(rc==0,"ABI probe link failed:\n"+log)
         elf=verify_elf(probe,sdk,())
+        rule_probes={}
+        for name,expected_hash in report["rule_probes"].items():
+            src=workspace/"conversion/probes"/name
+            flow.require(sha(src)==expected_hash,"rule probe source changed")
+            rule_elf=stage/Path(name).stem
+            rc,log=command([cc,*flags,src,"-o",rule_elf])
+            flow.require(rc==0,"rule probe link failed "+name+":\n"+log)
+            rule_probes[name]={"source_sha256":expected_hash,"elf":verify_elf(rule_elf,sdk,())}
         renderer="port/src/gfx/gfx_pc.c"
         target=tree/renderer
         # Select flags from detected GBI dialect; do not pretend to be 3DS.
         caps=lock["detected"]["capabilities"]
-        defines=["-D_LANGUAGE_C","-D_SIZE_T","-DGBI_DOWHILE","-DF3DEX_GBI_2"]
+        defines=["-D_LANGUAGE_C","-DGBI_DOWHILE","-DF3DEX_GBI_2"]
         if "gbi.positional-lighting" in caps:
             defines.append("-DF3DEX_GBI_PL")
         includes=["port/src/gfx","port/include","port/src","include","src"]
@@ -71,13 +79,13 @@ def build(game,workspace,sdk,verify_elf,verify_sdk,downloads=None):
         elif obj.exists():
             obj.unlink()
         receipt={"schema":1,"game":game,"source":r["source"],"converted_tree":report["converted_tree"],
-                 "sdk":sdk_receipt,"kind":"probe","probe_elf":elf,
+                 "sdk":sdk_receipt,"kind":"probe","probe_elf":elf,"rule_probes":rule_probes,
                  "renderer_translation_unit":actual,"full_game_link":False,
                  "rom_free_proven":False,"release_allowed":False}
         (stage/"build-report.json").write_bytes(flow.canonical(receipt))
         publish=stage/"publish"
         publish.mkdir()
-        for name in ("abi-probe","renderer.log","gfx_pc.o","build-report.json"):
+        for name in ("abi-probe","renderer.log","gfx_pc.o","build-report.json",*(Path(n).stem for n in rule_probes)):
             if (stage/name).exists():
                 (stage/name).rename(publish/name)
         publish.rename(out)

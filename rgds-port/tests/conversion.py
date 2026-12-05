@@ -90,6 +90,21 @@ def main():
             assert result["probe_source_sha256"]==flow.digest((work/"conversion/probe.c").read_bytes())
             assert result["rules"][0]["tests"]["negative_original"]=="PASS"
             assert "actual complete GBI header" in result["rules"][0]["tests"]["scope"]
+            scalar_row=next(x for x in result["rules"] if x["rule"]=="abi.n64-scalars@1")
+            assert scalar_row["tests"]["host_lp64"]=="PASS" and scalar_row["tests"]["negative_original"]=="PASS"
+            _,scalar_rule,_=flow.read_rules(r)[1]
+            sc=next(x for x in scalar_rule["contexts"] if x["commit"]==r["source"]["commit"])
+            sc_before=(work/"source"/sc["path"]).read_bytes()
+            status,sc_after,_=flow.contextual(sc_before,sc)
+            assert status=="applicable" and flow.contextual(sc_after,sc)[0]=="already-adapted"
+            assert (work/"conversion/tree"/sc["path"]).read_bytes()==sc_after
+            try:
+                flow.contextual(sc_before+b"\n/* divergence */\n",sc)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("accepted divergent scalar header")
+            assert len(result["rule_probes"])==2
             assert source.read_bytes()==before
             assert (work/"conversion/tree"/ctx["path"]).read_bytes()==after
             assert cli("convert",game,"--workspace",work)==result
@@ -115,6 +130,7 @@ def main():
                 built=cli("build",game,"--workspace",work,"--sdk",sdk,"--probe",
                           *(["--downloads",args.downloads] if args.downloads else []))
                 assert built["kind"]=="probe" and built["full_game_link"] is False
+                assert set(built["rule_probes"])==set(result["rule_probes"])
                 assert built["renderer_translation_unit"]["status"] in ("PASS","BLOCKED")
                 release=sdk_release(sdk)
                 built_dir=work/"build-probe"/release
@@ -134,6 +150,13 @@ def main():
                 (args.report_dir/(game+"-compat.json")).write_text(json.dumps(compat,indent=2)+"\n")
                 for name in ("build-report.json","renderer.log"):
                     (args.report_dir/(game+"-"+name)).write_bytes((built_dir/name).read_bytes())
+                for name in built["rule_probes"]:
+                    rule_args=list(compat_args)
+                    rule_args[3]=built_dir/Path(name).stem
+                    rule_compat=cli(*rule_args)
+                    assert rule_compat["elf_sha256"]==built["rule_probes"][name]["elf"]["sha256"]
+                    assert rule_compat["all_static_abi_passed"]
+                    (args.report_dir/(game+"-"+Path(name).stem+"-compat.json")).write_text(json.dumps(rule_compat,indent=2)+"\n")
                 print(game+": same ELF ABI checked across "+", ".join(sorted(compat["firmware_results"])))
                 print(game+": actual gfx_pc.c compile diagnostic "+built["renderer_translation_unit"]["status"])
             # Reports only; no donor source archive, game executable or ROM data.

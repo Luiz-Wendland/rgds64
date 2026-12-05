@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "id": "abi.n64-scalars",
+  "version": 1,
+  "origin": {
+    "description": "Independently implement the N64 scalar/host ABI boundary from the public donor declarations and fixed-width N64 contract. No private source copied.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/include/PR/ultratypes.h",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/include/ultra64/ultratypes.h"
+    ]
+  },
+  "requires": [
+    "gbi.texrect",
+    "abi.legacy-n64-scalars"
+  ],
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "include/PR/ultratypes.h",
+      "blob": "76f5e74ea48e36b941d834c5821e9f70cd0d643d",
+      "layout": "n64-scalars",
+      "edits": [
+        {
+          "before": "typedef signed long            s32;\ntypedef unsigned long          u32;",
+          "after": "typedef signed int             s32;\ntypedef unsigned int           u32;"
+        },
+        {
+          "before": "#if !defined(_SIZE_T)\n#define _SIZE_T\n#if defined(_MIPS_SZLONG) && (_MIPS_SZLONG == 64)\ntypedef unsigned long size_t;\n#else\ntypedef unsigned int  size_t;\n#endif\n#endif",
+          "after": "#include <stddef.h>"
+        }
+      ]
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "include/ultra64/ultratypes.h",
+      "blob": "743e755ae9194b3d8c24d79b673ed9b810ebfd4e",
+      "layout": "n64-scalars",
+      "edits": [
+        {
+          "before": "typedef signed long            s32;\ntypedef unsigned long          u32;",
+          "after": "typedef signed int             s32;\ntypedef unsigned int           u32;"
+        }
+      ]
+    }
+  ],
+  "transform": "Keep N64 s32/u32 and volatile aliases at 32 bits; preserve 8/16/64-bit aliases. For MM replace legacy size_t declaration with the hosted stddef.h. No casts or native pointer transport changes.",
+  "conflicts": [
+    "unknown blob",
+    "different declarations",
+    "ambiguous context"
+  ],
+  "test": {
+    "positive": "Compile actual converted ultratypes header before and after hosted headers; check scalar widths/signedness, size_t and uintptr_t LP64; test u32 wraparound and a 64-bit native pointer value; cross-link rule-specific probe.",
+    "negative": "Original header must fail scalar-width assertion; tampered and already-adapted contexts are checked separately.",
+    "scope": "scalar declarations only; use-site pointer truncation, VROM, overlay and binary layout audits remain open."
+  }
+}
