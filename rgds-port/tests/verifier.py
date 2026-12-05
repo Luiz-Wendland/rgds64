@@ -62,7 +62,7 @@ def make_zip(dest, binary, sdk, *, legacy=False, corrupt=False, extra=None, syml
         if duplicate:
             z.writestr(R["elf"].upper(), "not allowed")
 
-def synthetic(base):
+def synthetic(base, firmware="0.6.0", verify_legacy=True):
     sdk = base / "sdk"
     root = sdk / "rootfs"
     libs = root / "usr/lib"
@@ -70,7 +70,7 @@ def synthetic(base):
     (root / "lib").symlink_to("/usr/lib")
     etc = root / "etc/banana"
     etc.mkdir(parents=True)
-    (etc / "version").write_text("0.6.0\n")
+    (etc / "version").write_text(firmware+"\n")
     (etc / "board").write_text("rgds-plus\n")
     for p in ("headers", "headers/SDL2", "sysroot"):
         (sdk / p).mkdir()
@@ -78,8 +78,8 @@ def synthetic(base):
     cc.write_text("#!/bin/sh\ncase \"$1\" in\n-dumpmachine) echo aarch64-linux-gnu;;\n-print-sysroot) echo '" + str(sdk / "sysroot") + "';;\n*) exit 2;;\nesac\n")
     cc.chmod(0o755)
     pins = dict(port.ARCHIVES)
-    pins["banana-rgds-plus-0.6.0.update.tar"] = port.RELEASE_HASHES["0.6.0"]
-    (sdk / "provenance.txt").write_text("BananaOS RG DS Plus v0.6.0; Buildroot 2026.02.3\n" +
+    pins["banana-rgds-plus-"+firmware+".update.tar"] = port.RELEASE_HASHES[firmware]
+    (sdk / "provenance.txt").write_text("BananaOS RG DS Plus v"+firmware+"; Buildroot 2026.02.3\n" +
                                         "".join(h + "  " + n + "\n" for n, h in pins.items()))
     names = {"RG64_SDL_LIBRARY":"libSDL2-2.0.so.0","RG64_GLES_LIBRARY":"libGLESv2.so.2",
              "RG64_EGL_LIBRARY":"libEGL.so.1"}
@@ -106,6 +106,21 @@ def synthetic(base):
             libs/names["RG64_SDL_LIBRARY"],libs/names["RG64_GLES_LIBRARY"],*flags,"-o",path)
     binary = base/"probe"
     link(binary)
+    if not verify_legacy:
+        return sdk,binary
+    old_sdk, _=synthetic(base/"old", "0.5.3.6", False)
+    def compatibility(*args,ok=True):
+        proc=subprocess.run([PY,str(ROOT/"rgds-port.py"),"compat","mm","--elf",str(binary),
+                              *map(str,args)],text=True,capture_output=True)
+        assert (proc.returncode==0)==ok,(proc.stdout,proc.stderr)
+        return json.loads(proc.stdout) if proc.stdout else proc.stderr
+    matrix=compatibility("--sdk",sdk,"--sdk",old_sdk)
+    assert matrix["all_static_abi_passed"]
+    assert set(matrix["firmware_results"])=={"0.5.3.6","0.6.0"}
+    assert all(x["elf"]["sha256"]==port.sha(binary) and x["hardware"]=="NOT RUN"
+               for x in matrix["firmware_results"].values())
+    assert "duplicate runtime SDK" in compatibility("--sdk",sdk,"--sdk",sdk,ok=False)
+    assert cli(old_sdk,"--elf",binary,"--kind","probe","--historical")["sdk"]["historical"]
     bad = base/"bad-loader"
     link(bad,"-Wl,--dynamic-linker=/lib/wrong.so")
     assert "PT_INTERP" in cli(sdk,"--elf",bad,"--kind","probe",ok=False)

@@ -38,12 +38,20 @@ jobs:
       - name: Validate conversion on both donors before downloading SDK
         run: |
           python3 rgds-port/tests/conversion.py --mm "$PWD/donor/mm" --oot "$PWD/donor/oot" --report-dir "$RUNNER_TEMP/host-reports"
-      - name: Prepare pinned release SDK
-        run: bash rgds-port/tools/banana-sdk.sh "$RUNNER_TEMP/downloads" "$RUNNER_TEMP/sdk" 0.6.0
-      - name: Convert exact donor snapshots twice and link ARM64 probes
+      - name: Prepare registered release SDKs
         run: |
-          python3 rgds-port/tests/conversion.py --mm "$PWD/donor/mm" --oot "$PWD/donor/oot" \
-            --sdk "$RUNNER_TEMP/sdk" --downloads "$RUNNER_TEMP/downloads" --report-dir "$RUNNER_TEMP/reports"
+          for version in 0.5.3.6 0.6.0; do
+            bash rgds-port/tools/banana-sdk.sh "$RUNNER_TEMP/downloads" "$RUNNER_TEMP/sdk-$version" "$version"
+          done
+      - name: Cross-link with either SDK and audit each same ELF against both firmware rootfs
+        run: |
+          for version in 0.5.3.6 0.6.0; do
+            other=0.5.3.6
+            if [ "$version" = 0.5.3.6 ]; then other=0.6.0; fi
+            python3 rgds-port/tests/conversion.py --mm "$PWD/donor/mm" --oot "$PWD/donor/oot" \
+              --sdk "$RUNNER_TEMP/sdk-$version" --runtime-sdk "$RUNNER_TEMP/sdk-$other" \
+              --downloads "$RUNNER_TEMP/downloads" --report-dir "$RUNNER_TEMP/reports/$version"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

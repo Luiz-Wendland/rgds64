@@ -21,3 +21,13 @@ The explicit build --probe stage links and audits the actual-header ABI fixture 
 ### P0 reproducibility contract
 
 The import lock binds the full source Git tree, ordered rule IDs and content hashes, recipe, conversion executor digest, target and dependency declarations. An engine or recipe change requires a fresh import rather than silently reusing a stale workspace. Check is read-only and reports blocked rules/revision mismatches; convert rejects them. Output reports bind converted tree, diff and probe-source hashes. CI injects stale/tampered locks and unsupported revision contexts. A host fixture pass is not the AArch64 probe or game acceptance.
+
+### SDK and firmware independence
+
+Select a registered, provenance-checked AArch64 SDK with --sdk. Conversion never chooses a firmware version from the donor. Both 0.5.3.6 and 0.6.0 are first-class build SDKs for new conversion recipes. Probe builds are isolated in build-probe/<sdk-release>/; the receipt records the selected SDK. Legacy SM64 package provenance remains tied to its original build recipe; use the independent compat command for cross-firmware static ABI checks. Example:
+
+```sh
+python3 rgds-port/rgds-port.py compat mm --elf /tmp/mm-rgds-work/build-probe/0.5.3.6/abi-probe --sdk /tmp/sdk-0536 --sdk /tmp/sdk-060
+```
+
+CI builds probes from both SDKs, then checks each exact ELF SHA-256 against both firmware rootfs. No firmware is marked physically supported by an ABI probe; actual title packages require installation and hardware acceptance of the same ZIP. Adding a future SDK means registering its actual archive provenance, toolchain/header contract and tests, not assuming all future firmware is compatible. The current SDK registry recognizes two known releases; unknown releases fail closed.

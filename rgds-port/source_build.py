@@ -26,13 +26,15 @@ def build(game,workspace,sdk,verify_elf,verify_sdk,downloads=None):
     tree=workspace/"conversion/tree"
     flow.require(report["converted_tree"]==flow.tree_oid(flow.snapshot(tree)),
                  "converted tree identity mismatch")
-    gate_recipe={"sdk":{"target":"0.6.0","historical":["0.5.3.6"]}}
+    gate_recipe={"sdk":{"selection":"registered"}}
     sdk_receipt=verify_sdk(sdk,gate_recipe,False,downloads)
     paths=sdk_paths(sdk,("CMAKE_C_COMPILER",),make_safe=True)
     cc=paths["CMAKE_C_COMPILER"]
-    out=workspace/"build-probe"
+    out=workspace/"build-probe"/sdk_receipt["release"]
+    out.parent.mkdir(exist_ok=True)
+    flow.require(not out.parent.is_symlink(),"invalid probe output directory")
     # Build in an isolated directory; publish only a complete diagnostic receipt.
-    flow.require(not out.exists() and not out.is_symlink(),"build-probe already exists; use a fresh workspace")
+    flow.require(not out.exists() and not out.is_symlink(),"probe already exists for selected SDK; use a fresh workspace")
     with tempfile.TemporaryDirectory(prefix=".rgds-build-",dir=workspace) as td:
         stage=Path(td)
         probe=stage/"abi-probe"

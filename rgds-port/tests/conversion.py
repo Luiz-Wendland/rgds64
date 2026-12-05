@@ -21,6 +21,7 @@ def main():
     p.add_argument("--mm",required=True,type=Path)
     p.add_argument("--oot",required=True,type=Path)
     p.add_argument("--sdk",type=Path)
+    p.add_argument("--runtime-sdk",type=Path,action="append",default=[])
     p.add_argument("--downloads",type=Path)
     p.add_argument("--report-dir",required=True,type=Path)
     args=p.parse_args()
@@ -102,7 +103,7 @@ def main():
             if args.sdk:
                 sdk=args.sdk.resolve()
                 sys.path.insert(0,str(ROOT/"tools"))
-                from rgds_sdk import sdk_paths
+                from rgds_sdk import sdk_paths, sdk_release
                 cc=sdk_paths(sdk,("CMAKE_C_COMPILER",))["CMAKE_C_COMPILER"]
                 elf=base/(game+"-probe")
                 subprocess.run([str(cc),"-mcpu=cortex-a55","-std=c11","-Werror",
@@ -115,8 +116,25 @@ def main():
                           *(["--downloads",args.downloads] if args.downloads else []))
                 assert built["kind"]=="probe" and built["full_game_link"] is False
                 assert built["renderer_translation_unit"]["status"] in ("PASS","BLOCKED")
+                release=sdk_release(sdk)
+                built_dir=work/"build-probe"/release
+                assert built["sdk"]["release"]==release and built["sdk"]["selection"]=="registered"
+                assert built["probe_elf"]["sha256"]==flow.digest((built_dir/"abi-probe").read_bytes())
+                compat_args=["compat",game,"--elf",built_dir/"abi-probe"]
+                for runtime_sdk in [sdk,*args.runtime_sdk]:
+                    compat_args.extend(["--sdk",runtime_sdk])
+                if args.downloads:
+                    compat_args.extend(["--downloads",args.downloads])
+                compat=cli(*compat_args)
+                assert compat["elf_sha256"]==built["probe_elf"]["sha256"]
+                assert set(compat["firmware_results"])=={sdk_release(x) for x in [sdk,*args.runtime_sdk]}
+                assert all(x["static_abi"]=="PASS" and x["hardware"]=="NOT RUN"
+                           and x["elf"]["sha256"]==compat["elf_sha256"] for x in compat["firmware_results"].values())
+                assert not compat["release_allowed"]
+                (args.report_dir/(game+"-compat.json")).write_text(json.dumps(compat,indent=2)+"\n")
                 for name in ("build-report.json","renderer.log"):
-                    (args.report_dir/(game+"-"+name)).write_bytes((work/"build-probe"/name).read_bytes())
+                    (args.report_dir/(game+"-"+name)).write_bytes((built_dir/name).read_bytes())
+                print(game+": same ELF ABI checked across "+", ".join(sorted(compat["firmware_results"])))
                 print(game+": actual gfx_pc.c compile diagnostic "+built["renderer_translation_unit"]["status"])
             # Reports only; no donor source archive, game executable or ROM data.
             for name in ("report.json","conversion.diff"):

@@ -101,12 +101,18 @@ def guest(root, name):
             done.append(part)
     return root.joinpath(*done)
 
+def registered_sdk_policy():
+    """Build SDK selection is independent of the firmware acceptance matrix."""
+    return {"sdk":{"selection":"registered"}}
+
 def sdk_check(sdk, r, historical=False, downloads=None):
     sdk = sdk.resolve(strict=True)
     version = sdk_release(sdk)
-    expected = r["sdk"]["target"]
-    require(version == expected or (historical and version in r["sdk"]["historical"]),
-            "SDK release differs from target; historical comparison requires --historical")
+    registered = r["sdk"].get("selection") == "registered"
+    expected = version if registered else r["sdk"]["target"]
+    require(version in RELEASE_HASHES, "unregistered SDK release")
+    require(registered or version == expected or (historical and version in r["sdk"]["historical"]),
+            "SDK release differs from pinned legacy build recipe; historical comparison requires --historical")
     root = sdk / "rootfs"
     require(root.is_dir() and not root.is_symlink(), "missing ordinary rootfs")
     for path, value in (("/etc/banana/version", version), ("/etc/banana/board", "rgds-plus")):
@@ -143,6 +149,7 @@ def sdk_check(sdk, r, historical=False, downloads=None):
             require(sha(regular(downloads / filename)) == digest, "SDK archive bytes mismatch: " + filename)
     return {"release": version, "board": "rgds-plus", "provenance_sha256": sha(provenance),
             "archive_hashes_checked": downloads is not None, "historical": version != expected,
+            "selection": "registered" if registered else "legacy-recipe",
             "dso_provenance_digests_checked": dso_digests,
             "scope": "pinned provenance and installed SDK paths; not a signed rootfs attestation"}
 
@@ -309,6 +316,12 @@ def main():
     p.add_argument("--sdk",required=True,type=Path)
     p.add_argument("--downloads",type=Path)
     p.add_argument("--probe",required=True,action="store_true",help="first milestone only; no full game link")
+    p=sub.add_parser("compat",help="audit the same ELF against one or more registered firmware SDKs")
+    p.add_argument("game")
+    p.add_argument("--elf",required=True,type=Path)
+    p.add_argument("--sdk",required=True,type=Path,action="append",help="repeat for each firmware rootfs")
+    p.add_argument("--downloads",type=Path)
+    p.add_argument("--kind",choices=KINDS,default="probe")
     for name in ("check", "verify"):
         p = sub.add_parser(name)
         p.add_argument("game")
@@ -323,6 +336,40 @@ def main():
         p.add_argument("--report", type=Path)
     args = parser.parse_args()
     try:
+        if args.command=="compat":
+            require(re.fullmatch(r"[a-z0-9-]+",args.game),"invalid game")
+            if (source_flow.CAT/"recipes"/(args.game+".json")).is_file():
+                source_flow.read_recipe(args.game)
+                require(args.kind=="probe","conversion-only recipe currently supports probes")
+                needed=()
+            else:
+                r=recipe(args.game)
+                require(args.kind!="rom-free-candidate" or r["build_kind"]!="rom-assisted",
+                        "known ROM-assisted recipe cannot declare a ROM-free candidate")
+                needed=() if args.kind=="probe" else r["required_needed"]
+            elf_hash=sha(args.elf)
+            results={}
+            for sdk_path in args.sdk:
+                try:
+                    receipt=sdk_check(sdk_path,registered_sdk_policy(),False,args.downloads)
+                    release=receipt["release"]
+                except (OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+                    raise ValueError("invalid runtime SDK "+str(sdk_path)+": "+str(exc)) from exc
+                require(release not in results,"duplicate runtime SDK release: "+release)
+                try:
+                    audit=elf_check(args.elf,sdk_path,needed)
+                    require(audit["sha256"]==elf_hash,"ELF changed during compatibility audit")
+                    results[release]={"static_abi":"PASS","sdk":receipt,"elf":audit,"hardware":"NOT RUN"}
+                except (OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+                    results[release]={"static_abi":"FAIL","sdk":receipt,"reason":str(exc),"hardware":"NOT RUN"}
+            require(sha(args.elf)==elf_hash,"ELF changed during compatibility audit")
+            passed=all(x["static_abi"]=="PASS" for x in results.values())
+            print(json.dumps({"schema":1,"game":args.game,"kind":args.kind,"elf_sha256":elf_hash,
+                              "firmware_results":results,"all_static_abi_passed":passed,
+                              "release_allowed":False,"rom_free_proven":False,
+                              "scope":"same ELF, static ABI only; no hardware or package acceptance"},
+                             indent=2,sort_keys=True))
+            return 0 if passed else 1
         if args.command=="build":
             result=source_build.build(args.game,args.workspace.resolve(strict=True),
                                       args.sdk.resolve(strict=True),elf_check,sdk_check,args.downloads)
@@ -340,7 +387,7 @@ def main():
             require(args.command=="check" and args.elf and args.kind=="probe" and not args.zip,
                     "conversion-only recipe supports --elf --kind probe; no game packaging yet")
             r={"game":cr["game"],"source":cr["source"],"donor_commit":cr["source"]["commit"],
-               "recipe_sha256":rh,"sdk":{"target":"0.6.0","historical":["0.5.3.6"]},
+               "recipe_sha256":rh,"sdk":registered_sdk_policy()["sdk"],
                "build_kind":"probe","required_needed":[]}
         else:
             r = recipe(args.game)
