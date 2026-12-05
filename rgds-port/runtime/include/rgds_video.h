@@ -157,6 +157,8 @@ typedef struct rgds_video_config_s {
     int linear_present;
     const rgds_video_backend_ops_t* backend;
     void* backend_user_ctx;
+    /* Partial decoder/headless/mock backend are diagnostic fixtures only. */
+    int diagnostic_only;
 } rgds_video_config_t;
 
 /* N64 RDP / GBI tracked state (for verification, inspection, and batching) */
@@ -343,6 +345,8 @@ rgds_status_t rgds_video_swap_buffers(void* fb);
 
 /* Subsystem registration for RGDS_SUBSYS_VIDEO */
 rgds_status_t rgds_video_subsystem_register(rgds_runtime_ctx_t* ctx);
+/* Config must remain valid until init returns. */
+rgds_status_t rgds_video_subsystem_register_config(rgds_runtime_ctx_t* ctx, const rgds_video_config_t* cfg);
 const rgds_subsystem_desc_t* rgds_video_subsystem_descriptor(void);
 
 /* Texture/TMEM cache invalidation (e.g. from P2.2 lowmem free/realloc) */

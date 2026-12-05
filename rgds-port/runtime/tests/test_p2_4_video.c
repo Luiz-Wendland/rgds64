@@ -180,12 +180,19 @@ static void test_negative_uninit_and_invalid_tasks(void) {
     assert(rgds_video_suspend(NULL) == RGDS_ERR_BAD_STATE);
     assert(rgds_video_resume(NULL) == RGDS_ERR_BAD_STATE);
 
+    /* Production without a real adapter must fail, never choose headless. */
+    assert(rgds_video_init(NULL) == RGDS_ERR_UNIMPLEMENTED);
+    const rgds_video_config_t implicit_headless = { .width = 320, .height = 240 };
+    assert(rgds_video_init_with_config(NULL, &implicit_headless) == RGDS_ERR_UNIMPLEMENTED);
+    assert(!rgds_video_is_initialized());
+
     /* Invalid backend ABI rejection */
     rgds_video_backend_ops_t bad_ops = {0};
     rgds_video_config_t bad_cfg = {
         .width = 320,
         .height = 240,
-        .backend = &bad_ops
+        .backend = &bad_ops,
+        .diagnostic_only = 1
     };
     assert(rgds_video_init_with_config(NULL, &bad_cfg) == RGDS_ERR_INVALID_ARG);
     assert(!rgds_video_is_initialized());
@@ -214,7 +221,8 @@ static void test_runtime_lifecycle_and_gbi_execution(void) {
     rgds_runtime_set_active(rt);
 
     assert(rgds_core_subsystem_register(rt) == RGDS_OK);
-    assert(rgds_video_subsystem_register(rt) == RGDS_OK);
+    const rgds_video_config_t diagnostic_cfg = { .diagnostic_only = 1 };
+    assert(rgds_video_subsystem_register_config(rt, &diagnostic_cfg) == RGDS_OK);
 
     rgds_game_descriptor_t game = {
         .magic = RGDS_GAME_DESCRIPTOR_MAGIC,
@@ -351,6 +359,22 @@ static void test_runtime_lifecycle_and_gbi_execution(void) {
     bad_op_task.t.data_size = sizeof(bad_op_dl);
     assert(PortRgds_RunGraphicsTask(&bad_op_task) == -1);
 
+    const uint8_t unimplemented_ops[] = { RGDS_GBI_MTX, RGDS_GBI_POPMTX,
+        RGDS_GBI_MOVEMEM, RGDS_GBI_MODIFYVTX, RGDS_GBI_CULLDL, RGDS_GBI_BRANCH_Z };
+    for (size_t i = 0; i < sizeof(unimplemented_ops); ++i) {
+        rgds_gbi_cmd_t bad[] = { {(uint32_t)unimplemented_ops[i] << 24, 0u},
+            {(uint32_t)RGDS_GBI_ENDDL << 24, 0u} };
+        OSTask probe_task = task;
+        probe_task.t.data_ptr = (uint64_t*)(void*)bad;
+        probe_task.t.data_size = sizeof(bad);
+        assert(PortRgds_RunGraphicsTask(&probe_task) == -1);
+    }
+    rgds_gbi_cmd_t unterminated[] = {{ (uint32_t)RGDS_GBI_NOOP << 24, 0u }};
+    OSTask unterminated_task = task;
+    unterminated_task.t.data_ptr = (uint64_t*)(void*)unterminated;
+    unterminated_task.t.data_size = sizeof(unterminated);
+    assert(PortRgds_RunGraphicsTask(&unterminated_task) == -1);
+
     /* Single-thread owner violation test */
     thread_probe_t probe = { .task = &task, .task_rc = 0, .swap_st = RGDS_OK };
     pthread_t th;
@@ -407,7 +431,8 @@ static void test_custom_backend_separation(void) {
         .height = 240,
         .linear_present = 1,
         .backend = &ops,
-        .backend_user_ctx = &mock
+        .backend_user_ctx = &mock,
+        .diagnostic_only = 1
     };
 
     assert(rgds_video_init_with_config(NULL, &cfg) == RGDS_OK);

@@ -830,13 +830,16 @@ static int video_exec_dl(const rgds_gbi_cmd_t* dl, size_t max_cmds) {
             case RGDS_GBI_RDPPIPESYNC:
             case RGDS_GBI_RDPTILESYNC:
             case RGDS_GBI_RDPFULLSYNC:
+                break;
+
             case RGDS_GBI_MTX:
             case RGDS_GBI_POPMTX:
             case RGDS_GBI_MOVEMEM:
             case RGDS_GBI_MODIFYVTX:
             case RGDS_GBI_CULLDL:
             case RGDS_GBI_BRANCH_Z:
-                break;
+                /* Observable geometry state is unsupported in this diagnostic decoder. */
+                return 0;
 
             case RGDS_GBI_VTX: {
                 uint32_t n = (w0 >> 12) & 0xFFu;
@@ -1149,7 +1152,8 @@ static int video_exec_dl(const rgds_gbi_cmd_t* dl, size_t max_cmds) {
         }
     }
 
-    if (!video_flush_batch(0)) {
+    /* A bounded list exhausted without its root ENDDL did not complete. */
+    if (pc != NULL || sp != 0u || !video_flush_batch(0)) {
         return 0;
     }
     return g_video.backend.flush(g_video.backend_user_ctx, g_video.renderer);
@@ -1164,12 +1168,21 @@ rgds_status_t rgds_video_init_with_config(rgds_runtime_ctx_t* ctx, const rgds_vi
         return RGDS_ERR_ALREADY_INIT;
     }
 
+    /* Production must use the real donor interpreter and RGDS64 adapter. */
+    if (cfg == NULL || !cfg->diagnostic_only) {
+        if (ctx != NULL) {
+            rgds_runtime_set_error(ctx, RGDS_ERR_UNIMPLEMENTED, "real RGDS64 video adapter not connected");
+        }
+        return RGDS_ERR_UNIMPLEMENTED;
+    }
+
     rgds_video_config_t effective = {
         .width = RGDS_VIDEO_DEFAULT_WIDTH,
         .height = RGDS_VIDEO_DEFAULT_HEIGHT,
         .linear_present = 0,
         .backend = &g_headless_backend,
-        .backend_user_ctx = NULL
+        .backend_user_ctx = NULL,
+        .diagnostic_only = 1
     };
 
     if (cfg != NULL) {
@@ -1490,8 +1503,8 @@ static const rgds_video_vtable_t g_video_vtable = {
 };
 
 static rgds_status_t video_subsys_init(void* impl_ctx, void* runtime_ctx) {
-    (void)impl_ctx;
-    return rgds_video_init((rgds_runtime_ctx_t*)runtime_ctx);
+    return rgds_video_init_with_config((rgds_runtime_ctx_t*)runtime_ctx,
+        (const rgds_video_config_t*)impl_ctx);
 }
 
 static void video_subsys_shutdown(void* impl_ctx, void* runtime_ctx) {
@@ -1514,8 +1527,8 @@ static const rgds_subsystem_desc_t g_video_subsys_desc = {
     .name = "video",
     .abi_version = RGDS_RUNTIME_ABI_VERSION,
     .struct_size = sizeof(rgds_subsystem_desc_t),
-    .dep_count = 0u,
-    .deps = {0},
+    .dep_count = 1u,
+    .deps = {RGDS_SUBSYS_CORE},
     .init = video_subsys_init,
     .shutdown = video_subsys_shutdown,
     .suspend = video_subsys_suspend,
@@ -1533,4 +1546,13 @@ rgds_status_t rgds_video_subsystem_register(rgds_runtime_ctx_t* ctx) {
         return RGDS_ERR_INVALID_ARG;
     }
     return rgds_runtime_register_subsystem(ctx, &g_video_subsys_desc);
+}
+
+rgds_status_t rgds_video_subsystem_register_config(rgds_runtime_ctx_t* ctx, const rgds_video_config_t* cfg) {
+    if (ctx == NULL || cfg == NULL || !cfg->diagnostic_only) {
+        return RGDS_ERR_INVALID_ARG;
+    }
+    rgds_subsystem_desc_t desc = g_video_subsys_desc;
+    desc.impl_ctx = (void*)cfg;
+    return rgds_runtime_register_subsystem(ctx, &desc);
 }
