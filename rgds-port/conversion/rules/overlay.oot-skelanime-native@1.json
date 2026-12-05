@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "overlay.oot-skelanime-native",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "src/code/z_skelanime.c",
+      "blob": "4f2a366388c1bf4a5c800ed40cffef8fbac3e1fe",
+      "layout": "title-abi-oot-skelanime",
+      "edits": [
+        {
+          "before": "#ifdef __3DS__\n        /* PORT: on the N64 the animation header's `segment` field is a segment-07",
+          "after": "/* RGDS title ABI begin */\n#if defined(__3DS__) || defined(PORT_RGDS_NATIVE)\n        /* PORT: on the N64 the animation header's `segment` field is a segment-07"
+        },
+        {
+          "before": "#else\n        DMA_REQUEST_ASYNC(&task->data.loadPlayerFrame.req, frameTable,\n                          LINK_ANIMATION_OFFSET(linkAnimHeader->segment, ((sizeof(Vec3s) * limbCount + 2) * frame)),\n                          sizeof(Vec3s) * limbCount + 2, 0, &task->data.loadPlayerFrame.msgQueue, NULL,\n                          \"../z_skelanime.c\", 2004);\n#endif",
+          "after": "#else\n        DMA_REQUEST_ASYNC(&task->data.loadPlayerFrame.req, frameTable,\n                          LINK_ANIMATION_OFFSET(linkAnimHeader->segment, ((sizeof(Vec3s) * limbCount + 2) * frame)),\n                          sizeof(Vec3s) * limbCount + 2, 0, &task->data.loadPlayerFrame.msgQueue, NULL,\n                          \"../z_skelanime.c\", 2004);\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.n64-scalars@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.2 ARM64 diagnostics.",
+    "references": [
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/src/code/z_skelanime.c"
+    ]
+  },
+  "transform": "Select the donor's native pointer memcpy branch for player animation frames on PORT_RGDS_NATIVE without defining global __3DS__.",
+  "test": {
+    "positive": "Exact converted region copies animation frame from native pointer under LP64.",
+    "negative": "Original region falls into N64 LINK_ANIMATION_OFFSET(u32) branch without __3DS__.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.oot-game-null-init",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "src/code/game.c",
+      "blob": "c62db1f394bbc49ce4727a99460a53b19c813c08",
+      "layout": "title-abi-oot-game-init",
+      "edits": [
+        {
+          "before": "    gameState->size = (u32)(gameState->init = NULL);",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    gameState->init = NULL;\n    gameState->size = 0;\n#else\n    gameState->size = (u32)(gameState->init = NULL);\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.n64-scalars@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.2 ARM64 diagnostics.",
+    "references": [
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/src/code/game.c"
+    ]
+  },
+  "transform": "Split chained pointer-to-u32 zero assignment into explicit init = NULL and size = 0 on LP64.",
+  "test": {
+    "positive": "Exact converted region builds and zeroes both fields under LP64.",
+    "negative": "Original region fails -Werror=pointer-to-int-cast.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

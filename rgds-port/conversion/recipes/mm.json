@@ -58,7 +58,13 @@
     "address.mm-segment-storage@1",
     "assets.mm-message-types@1",
     "assets.mm-message-consumer@1",
-    "abi.mm-hosted-math@1"
+    "abi.mm-hosted-math@1",
+    "assets.mm-subs-types@1",
+    "abi.mm-fixed-point@1",
+    "abi.mm-actor-dlftbls-print@1",
+    "address.mm-prerender-bg@1",
+    "address.mm-visfbuf-bg@1",
+    "address.mm-scene-object-bounds@1"
   ],
   "dependencies": {
     "resolved": [],

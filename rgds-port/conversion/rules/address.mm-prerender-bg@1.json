@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "address.mm-prerender-bg",
+  "requires": [
+    "address.mixed-segment-resolver"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "src/code/PreRender.c",
+      "blob": "1b9bd0b87ded934c3646ceb0da359acea7b2fc05",
+      "layout": "title-abi-mm-s2dex-bg",
+      "edits": [
+        {
+          "before": "    bg->b.imagePtr = bg2D->timg;",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    bg->b.imagePtr = PortMixedAddressWord((uintptr_t)bg2D->timg);\n#else\n    bg->b.imagePtr = bg2D->timg;\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "address.s2dex-wire@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.2 ARM64 diagnostics.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/src/code/PreRender.c"
+    ]
+  },
+  "transform": "Convert native timg pointer to checked 32-bit guest word for S2DEX uObjBg imagePtr on LP64.",
+  "test": {
+    "positive": "Exact converted region builds and encodes checked guest address under LP64.",
+    "negative": "Original region fails -Wint-conversion on u32 imagePtr = void*.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.oot-audio-reloc-start",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "include/audio.h",
+      "blob": "94450c693ecccb77bdc5bb5421bf1eaf7d145843",
+      "after_rule": "abi.oot-channel-identity@1",
+      "layout": "title-native-oot-audio-reloc",
+      "edits": [
+        {
+          "before": "#ifdef __3DS__\n// PORT (2026-10-01): \"is this pointer relocated?\" - on the N64 relocated pointers are KSEG0 (>= 0x80000000) and\n// unrelocated ones are offsets into the loaded data. Every 3DS address is below 0x80000000, so the stock test\n// rejected every relocated pointer: Audio_GetSoundEffect / Audio_GetDrum always returned NULL (every voice -\n// Navi, Link - and every drum silent: the note was muted and ended in its first tick). Offsets are well under\n// 1 MB; every 3DS data address (the loaded image starts at 0x00100000) is at or above it.\n#define AUDIO_RELOCATED_ADDRESS_START 0x00100000\n#else\n#define AUDIO_RELOCATED_ADDRESS_START K0BASE\n#endif",
+          "after": "/* RGDS native declarations begin */\n#if defined(__3DS__) || defined(PORT_RGDS_NATIVE)\n#define AUDIO_RELOCATED_ADDRESS_START 0x00100000\n#else\n#define AUDIO_RELOCATED_ADDRESS_START K0BASE\n#endif\n/* RGDS native declarations end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.oot-channel-identity@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.2 ARM64 diagnostics.",
+    "references": [
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/include/audio.h"
+    ]
+  },
+  "transform": "Select native AUDIO_RELOCATED_ADDRESS_START threshold without defining global __3DS__.",
+  "test": {
+    "positive": "Exact converted region defines AUDIO_RELOCATED_ADDRESS_START == 0x00100000 on PORT_RGDS_NATIVE.",
+    "negative": "Original region falls back to N64 K0BASE without __3DS__.",
+    "scope": "Region only; full audio relocation semantics remain P2/runtime."
+  }
+}

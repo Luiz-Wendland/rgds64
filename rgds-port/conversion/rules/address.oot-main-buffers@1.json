@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "address.oot-main-buffers",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "src/code/main.c",
+      "blob": "4d5b11681afed61a4a60bbdbb1edcffd95a39aff",
+      "layout": "title-abi-oot-main-buffers",
+      "edits": [
+        {
+          "before": "#ifndef __3DS__\nextern u8 _buffersSegmentEnd[];\n#endif",
+          "after": "/* RGDS title ABI begin */\n#if !defined(__3DS__) && !defined(PORT_RGDS_NATIVE)\nextern u8 _buffersSegmentEnd[];\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.n64-scalars@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.2 ARM64 diagnostics.",
+    "references": [
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/src/code/main.c"
+    ]
+  },
+  "transform": "Avoid redeclaring _buffersSegmentEnd when 3ds_segment_consts.h defines it as a macro on native without requiring global __3DS__.",
+  "test": {
+    "positive": "Exact converted region compiles with port/include/3ds_segment_consts.h under LP64.",
+    "negative": "Original region fails syntax check when _buffersSegmentEnd is macro-defined.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

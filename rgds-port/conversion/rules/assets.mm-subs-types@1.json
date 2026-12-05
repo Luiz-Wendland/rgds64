@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "assets.mm-subs-types",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "include/z64subs.h",
+      "blob": "60a71127bd26e39bd4a4b27c88cb64f3cad89827",
+      "layout": "title-subs-mm",
+      "edits": [
+        {
+          "before": "#include \"assets/code/sub_s/sub_s.h\"",
+          "after": "/* RGDS message/asset guard begin */\n#if !defined(PORT_RGDS_NATIVE) || !defined(__LP64__) || defined(RGDS_MM_SUBS_DECLARATIONS)\n#include \"assets/code/sub_s/sub_s.h\"\n#endif\n/* RGDS message/asset guard end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.n64-scalars@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.2 ARM64 diagnostics.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/include/z64subs.h"
+    ]
+  },
+  "transform": "Avoid pulling ROM-extracted assets/code/sub_s/sub_s.h into every TU via z64.h->z64subs.h when only SubS_* API declarations are needed; preserve legacy and opt-in consumers.",
+  "test": {
+    "positive": "Native LP64 consumer includes z64subs.h without generated sub_s.h; opt-in and legacy still require it.",
+    "negative": "Original header requires assets/code/sub_s/sub_s.h.",
+    "scope": "Header dependency separation only; z_sub_s.c payload remains blocked without ROM extraction."
+  }
+}

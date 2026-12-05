@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.oot-camera-sfx",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "src/code/z_camera.c",
+      "blob": "db03d699835291ad47621be29c248927c951397f",
+      "layout": "title-abi-oot-camera-sfx",
+      "edits": [
+        {
+          "before": "        Sfx_PlaySfxCentered((u32)camera->data1);",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n        Sfx_PlaySfxCentered((u32)(uintptr_t)camera->data1);\n#else\n        Sfx_PlaySfxCentered((u32)camera->data1);\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.n64-scalars@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.2 ARM64 diagnostics.",
+    "references": [
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/src/code/z_camera.c"
+    ]
+  },
+  "transform": "Cast void* camera->data1 through uintptr_t before narrowing to u32 SFX ID on LP64.",
+  "test": {
+    "positive": "Exact converted region builds and preserves low 32-bit SFX ID under LP64.",
+    "negative": "Original region fails -Werror=pointer-to-int-cast.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

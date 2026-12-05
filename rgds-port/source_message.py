@@ -31,12 +31,51 @@ def need(ok, message):
         raise ValueError(message)
 
 
+def _check_subs(scratch, tree, source):
+    guard = '''/* RGDS message/asset guard begin */
+#if !defined(PORT_RGDS_NATIVE) || !defined(__LP64__) || defined(RGDS_MM_SUBS_DECLARATIONS)
+#include "assets/code/sub_s/sub_s.h"
+#endif
+/* RGDS message/asset guard end */'''
+    subs_hdr = (tree / "include/z64subs.h").read_text()
+    need(subs_hdr.count(guard) == 1, "z64subs.h lacks exact generated-header guard")
+    probe = scratch / "subs-probe.c"
+    exe = scratch / "subs-probe"
+    flags = ["-std=gnu11", "-Wall", "-Wextra", "-Werror", "-fsanitize=undefined", "-fno-sanitize-recover=undefined"]
+    # Isolated region test matching include/z64subs.h's sub_s.h inclusion.
+    src_text = (source / "include/z64subs.h").read_text()
+    orig_line = '#include "assets/code/sub_s/sub_s.h"'
+    need(src_text.count(orig_line) == 1, "original z64subs.h lacks exact sub_s.h include")
+
+    def run_probe(code, *extra):
+        probe.write_text(code)
+        return subprocess.run(["cc", *flags, *extra, str(probe), "-o", str(exe)], capture_output=True, text=True)
+
+    bad = run_probe("#define PORT_RGDS_NATIVE 1\n" + orig_line + "\nint main(void) { return 0; }\n")
+    need(bad.returncode != 0 and "assets/code/sub_s/sub_s.h" in bad.stderr,
+         "original z64subs.h must require sub_s.h")
+    good = run_probe("#define PORT_RGDS_NATIVE 1\n" + guard + "\nint main(void) { return 0; }\n")
+    need(good.returncode == 0, "guarded z64subs.h failed: " + good.stderr)
+    subprocess.run([str(exe)], check=True)
+    opt_in = run_probe("#define PORT_RGDS_NATIVE 1\n#define RGDS_MM_SUBS_DECLARATIONS 1\n" + guard + "\nint main(void) { return 0; }\n")
+    need(opt_in.returncode != 0 and "assets/code/sub_s/sub_s.h" in opt_in.stderr,
+         "opt-in must still require sub_s.h")
+    legacy = run_probe(guard + "\nint main(void) { return 0; }\n")
+    need(legacy.returncode != 0 and "assets/code/sub_s/sub_s.h" in legacy.stderr,
+         "legacy mode must still require sub_s.h")
+    return {"host_lp64": "PASS", "ubsan": "PASS", "negative_original": "PASS",
+            "subs_dependency": "PASS", "missing_payload_rejected": "PASS",
+            "scope": "z64subs.h sub_s.h dependency guard; z_sub_s.c payload remains blocked"}, probe.read_bytes()
+
+
 def check(scratch, tree, source, row):
     """Use actual converted headers and an isolated synthetic declaration test.
 
     The synthetic message IDs are fixture inputs only; they are never added to
     the converted donor, a title object, or a release.
     """
+    if row.get("test_profile") == "title-subs-mm":
+        return _check_subs(scratch, tree, source)
     consumer = (tree / "src/code/z_message.c").read_text()
     need(consumer.count(CONSUMER) == 1, "message table consumer lacks exact opt-in")
     probe = scratch / "message-type-probe.c"

@@ -64,12 +64,20 @@ def audit(graph, diagnostic, included, excluded, providers, hooks):
         if path in excluded:
             units[path]["reason"] = excluded[path]
     counts = {}
-    for row in units.values():
+    blocked_reasons = {}
+    for path, row in units.items():
         state = row["state"]
         counts[state] = counts.get(state, 0) + 1
-    return {"source_units": units, "counts": counts, "missing_asset_sources": missing,
+        if state == "COMPILE_BLOCKED":
+            reason = diagnostic["units"][path].get("reason") or "unknown"
+            blocked_reasons[reason] = blocked_reasons.get(reason, 0) + 1
+    deferred_hooks = sorted(set(hooks) - set(providers))
+    return {"source_units": units, "counts": counts, "blocked_reasons": blocked_reasons,
+            "missing_asset_sources": missing,
             "known_asset_declarations": declarations,
             "startup_provider_candidates": providers.get("main", []),
-            "missing_runtime_hooks": sorted(set(hooks) - set(providers)),
+            "game_entry_provider_candidates": providers.get("Main", []),
+            "missing_runtime_hooks": deferred_hooks,
+            "p2_deferred_hooks": deferred_hooks,
             "native_selection": "BLOCKED", "object_provenance": "NOT RUN",
             "asset_payload_provenance": "NOT RUN", "release_allowed": False}

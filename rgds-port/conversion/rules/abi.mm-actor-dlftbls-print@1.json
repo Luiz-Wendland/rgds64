@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.mm-actor-dlftbls-print",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "src/code/z_actor_dlftbls.c",
+      "blob": "05a1da25dab1d00cdb1fbb68da663e9d0e80f6e2",
+      "layout": "title-abi-mm-dlftbls",
+      "edits": [
+        {
+          "before": "            FaultDrawer_Printf(\"%3d %08x-%08x %3d %s\\n\", actorId, overlayEntry->loadedRamAddr,\n                               (u32)overlayEntry->loadedRamAddr + overlaySize, overlayEntry->numLoaded, \"\");",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n            FaultDrawer_Printf(\"%3d %p-%p %3d %s\\n\", actorId, overlayEntry->loadedRamAddr,\n                               (void*)((uintptr_t)overlayEntry->loadedRamAddr + overlaySize), overlayEntry->numLoaded, \"\");\n#else\n            FaultDrawer_Printf(\"%3d %08x-%08x %3d %s\\n\", actorId, overlayEntry->loadedRamAddr,\n                               (u32)overlayEntry->loadedRamAddr + overlaySize, overlayEntry->numLoaded, \"\");\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.n64-scalars@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.2 ARM64 diagnostics.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/src/code/z_actor_dlftbls.c"
+    ]
+  },
+  "transform": "Preserve full-width pointer arithmetic via uintptr_t in ActorOverlayTable_FaultClient on LP64.",
+  "test": {
+    "positive": "Exact converted region builds and computes full-width end pointer under LP64.",
+    "negative": "Original region fails -Werror=pointer-to-int-cast.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

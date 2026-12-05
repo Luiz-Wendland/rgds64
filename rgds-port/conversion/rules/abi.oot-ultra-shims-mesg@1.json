@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.oot-ultra-shims-mesg",
+  "requires": [
+    "platform.libultra-mesg"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "port/src/ultra_shims.c",
+      "blob": "f0c52473552079924bed1def894a1a869ee4e98c",
+      "after_rule": "platform.thread-boundary@1",
+      "layout": "title-abi-oot-ultra-shims-mesg",
+      "edits": [
+        {
+          "before": "          osSendMesg(gAudioCtx.audioResetQueueP, (OSMesg)(unsigned)gAudioCtx.specId, OS_MESG_NOBLOCK);",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n          osSendMesg(gAudioCtx.audioResetQueueP, (OSMesg)(uintptr_t)(unsigned)gAudioCtx.specId, OS_MESG_NOBLOCK);\n#else\n          osSendMesg(gAudioCtx.audioResetQueueP, (OSMesg)(unsigned)gAudioCtx.specId, OS_MESG_NOBLOCK);\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "platform.thread-boundary@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.2 ARM64 diagnostics.",
+    "references": [
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/port/src/ultra_shims.c"
+    ]
+  },
+  "transform": "Cast unsigned specId through uintptr_t before OSMesg on LP64 in ultra_shims.c.",
+  "test": {
+    "positive": "Exact converted region builds and passes specId as OSMesg under LP64.",
+    "negative": "Original region fails -Werror=int-to-pointer-cast.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

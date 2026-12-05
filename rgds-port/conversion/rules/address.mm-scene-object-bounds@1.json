@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "address.mm-scene-object-bounds",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "src/code/z_scene.c",
+      "blob": "e8a9a05d33e0d87d05ea1fc106e35347b340fe6a",
+      "layout": "title-abi-mm-scene",
+      "edits": [
+        {
+          "before": "    objectCtx->spaceEnd = (void*)((u32)objectCtx->spaceStart + spaceSize);",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    objectCtx->spaceEnd = (void*)((uintptr_t)objectCtx->spaceStart + spaceSize);\n#else\n    objectCtx->spaceEnd = (void*)((u32)objectCtx->spaceStart + spaceSize);\n#endif\n/* RGDS title ABI end */"
+        },
+        {
+          "before": "void* func_8012F73C(ObjectContext* objectCtx, s32 slot, s16 id) {\n    u32 addr;\n    uintptr_t vromSize;\n    RomFile* fileTableEntry;\n\n    objectCtx->slots[slot].id = -id;\n    objectCtx->slots[slot].dmaReq.vromAddr = 0;\n\n    fileTableEntry = &gObjectTable[id];\n    vromSize = fileTableEntry->vromEnd - fileTableEntry->vromStart;\n\n    // TODO: UB to cast void to u32\n    addr = ((u32)objectCtx->slots[slot].segment) + vromSize;\n    addr = ALIGN16(addr);\n\n    return (void*)addr;\n}",
+          "after": "void* func_8012F73C(ObjectContext* objectCtx, s32 slot, s16 id) {\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    uintptr_t addr;\n#else\n    u32 addr;\n#endif\n    uintptr_t vromSize;\n    RomFile* fileTableEntry;\n\n    objectCtx->slots[slot].id = -id;\n    objectCtx->slots[slot].dmaReq.vromAddr = 0;\n\n    fileTableEntry = &gObjectTable[id];\n    vromSize = fileTableEntry->vromEnd - fileTableEntry->vromStart;\n\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    addr = ((uintptr_t)objectCtx->slots[slot].segment) + vromSize;\n#else\n    // TODO: UB to cast void to u32\n    addr = ((u32)objectCtx->slots[slot].segment) + vromSize;\n#endif\n    addr = ALIGN16(addr);\n\n    return (void*)addr;\n}"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.n64-scalars@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.2 ARM64 diagnostics.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/src/code/z_scene.c"
+    ]
+  },
+  "transform": "Use uintptr_t instead of u32 for object-space end and aligned slot-next pointer arithmetic on LP64.",
+  "test": {
+    "positive": "Exact converted region builds and preserves high-address pointers under LP64.",
+    "negative": "Original region fails -Werror=pointer-to-int-cast and -Werror=int-to-pointer-cast.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

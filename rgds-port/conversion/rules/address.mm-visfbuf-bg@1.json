@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "address.mm-visfbuf-bg",
+  "requires": [
+    "address.mixed-segment-resolver"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "src/code/z_visfbuf.c",
+      "blob": "f875a3a67dee0ec06adb3f6129cbbc78809909e8",
+      "layout": "title-abi-mm-s2dex-bg",
+      "edits": [
+        {
+          "before": "    bg->b.imagePtr = source;",
+          "after": "/* RGDS title ABI begin */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    bg->b.imagePtr = PortMixedAddressWord((uintptr_t)source);\n#else\n    bg->b.imagePtr = source;\n#endif\n/* RGDS title ABI end */"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "address.s2dex-wire@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.2 ARM64 diagnostics.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/src/code/z_visfbuf.c"
+    ]
+  },
+  "transform": "Convert native source pointer to checked 32-bit guest word for S2DEX uObjBg imagePtr on LP64.",
+  "test": {
+    "positive": "Exact converted region builds and encodes checked guest address under LP64.",
+    "negative": "Original region fails -Wint-conversion on u32 imagePtr = void*.",
+    "scope": "Region only; whole TU verified separately."
+  }
+}

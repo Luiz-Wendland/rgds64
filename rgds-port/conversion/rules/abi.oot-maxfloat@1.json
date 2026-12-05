@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.oot-maxfloat",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "include/ultra64.h",
+      "blob": "c7607ac9218d0247fd37a11925a4b1d850cb4553",
+      "after_rule": "abi.oot-hosted-constants@1",
+      "layout": "title-abi-oot-maxfloat",
+      "edits": [
+        {
+          "before": "#ifndef SHT_MINV\n#define SHT_MINV (1.0f / SHT_MAX)\n#endif",
+          "after": "#ifndef SHT_MINV\n#define SHT_MINV (1.0f / SHT_MAX)\n#endif\n#ifndef MAXFLOAT\n#define MAXFLOAT 3.40282347e+38f\n#endif"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.oot-hosted-constants@1"
+  ],
+  "origin": {
+    "description": "Pinned public donor and P1.7.2 ARM64 diagnostics.",
+    "references": [
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/include/ultra64.h"
+    ]
+  },
+  "transform": "Restore donor MAXFLOAT constant lost when using hosted <math.h> under -std=gnu11.",
+  "test": {
+    "positive": "Exact converted region defines MAXFLOAT under LP64.",
+    "negative": "Original region without donor libc/math.h lacks MAXFLOAT.",
+    "scope": "Region only; z_player.c verified separately."
+  }
+}
