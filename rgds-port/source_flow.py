@@ -196,6 +196,7 @@ def evidence(tree):
         ("abi.legacy-n64-scalars","include/ultra64/ultratypes.h","typedef unsigned long          u32;"),
         ("abi.legacy-pointer-limits","include/libc/stdint.h","#define UINTPTR_MAX"),
         ("address.mixed-segment-resolver","port/include/segmented_address.h","PortSegmentedToVirtual(uintptr_t addr)"),
+        ("address.system-arena","port/src/arena_shim.c","void* SystemArena_Malloc(u32 size)"),
         ("matrix.gu-pack","port/src/libultra_mgu/mtxutil.c","void guMtxF2L("),
         ("matrix.gu-pack","src/libultra/gu/mtxutil.c","void guMtxF2L("),
         ("gbi.texrect","include/PR/gbi.h","} TexRect;"),
@@ -339,7 +340,7 @@ def plan(r,rules,lock,source):
         try:
             require(all(k in lock["detected"]["capabilities"] for k in rule["requires"]),
                     "required capability missing")
-            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@1"),"unimplemented rule")
+            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@1"),"unimplemented rule")
             completed={x["rule"] for x in rows if x["status"] in ("applicable","already-adapted")}
             require(all(n in completed for n in rule.get("depends_on",[])),"rule dependency missing or blocked")
             choices=[c for c in rule["contexts"] if c["commit"]==r["source"]["commit"]]
@@ -347,15 +348,32 @@ def plan(r,rules,lock,source):
             ctx=choices[0]
             path=ctx["path"]
             row["path"]=path
-            require(path not in changes,"conflicting rule target")
             original=(source/path).read_bytes()
-            status,after,typedef=(contextual(original,ctx) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@1")
-                                  else texrect(original,ctx))
-            row.update(status=status,before_blob=blob(original),after_blob=blob(after),
+            current=original
+            active_context=ctx
+            if "after_rule" in ctx:
+                predecessor=ctx["after_rule"]
+                require(predecessor in rule.get("depends_on",[]),"composition prerequisite not declared")
+                prior=[x for x in rows if x["path"]==path and x["status"] in ("applicable","already-adapted")]
+                require(path in changes and prior and prior[-1]["rule"]==predecessor,
+                        "composition requires exact prior rule for this path")
+                require(blob(original)==ctx["blob"],"composition original blob differs")
+                current=changes[path][1]
+                require(blob(current)==prior[-1]["after_blob"],"composition intermediate blob differs")
+                active_context=dict(ctx,blob=blob(current))
+                row["after_rule"]=predecessor
+                row["original_blob"]=blob(original)
+            else:
+                require(path not in changes,"conflicting rule target")
+            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@1")
+                                  else texrect(current,active_context))
+            row.update(status=status,before_blob=blob(current),after_blob=blob(after),
                        test_profile=ctx.get("layout","texrect-only"))
-            for field in ("headers","gu_path","type_header","static_matrix"):
+            for field in ("headers","gu_path","type_header","static_matrix","gbi_header"):
                 if field in ctx:
                     row[field]=ctx[field]
+            if path in changes:
+                typedef=changes[path][2]
             changes[path]=(original,after,typedef)
         except (ValueError,OSError) as exc:
             row.update(status="blocked",reason=str(exc))
@@ -847,7 +865,109 @@ def address_rule_test(scratch,tree,source,row):
             "ubsan":"PASS","address_rejection":"PASS",
             "scope":"actual hosted header or checked native segment boundary; no game memory mapping"},text
 
+def integrated_address_fixture(tree,row):
+    profile=row["test_profile"]
+    header=row["gbi_header"]
+    types=header.replace("gbi.h","ultratypes.h")
+    intro=("#define PORT_RGDS_NATIVE 1\n#define _LANGUAGE_C 1\n#define F3DEX_GBI_2 1\n"
+           "#define GBI_DOWHILE 1\n#include <stddef.h>\n#include <stdint.h>\n#include <string.h>\n"
+           + ("#define F3DEX_GBI_PL 1\n" if header.startswith("include/PR/") else "")
+           + "#include \""+types+"\"\n#include \""+header+"\"\nuintptr_t gSegments[16];\n")
+    if profile=="address-gbi":
+        return (intro+r'''
+_Static_assert(sizeof(Gfx)==8,"GBI stride");
+int main(int argc,char** argv) {
+    Gfx commands[12]; Gfx* p=commands;
+    if(argc>1) {
+        if(strcmp(argv[1],"high")==0) gSPMatrix(p,(void*)(uintptr_t)UINT64_C(0x123456789a),G_MTX_LOAD);
+        else gSPSegment(p,2,(void*)(uintptr_t)0x08000000u);
+        return 0;
+    }
+    gSPMatrix(p++,0x01000004u,G_MTX_LOAD);
+    gSPVertex(p++,0x30000004u,1,0);
+    gSPDisplayList(p++,0x30000008u);
+    gDPSetTextureImage(p++,G_IM_FMT_RGBA,G_IM_SIZ_16b,4,0x06000010u);
+    gSPSegment(p++,2,0x30000000u);
+    gMoveWd(p++,G_MW_NUMLIGHT,0,0xf1234567u);
+    gSPPopMatrixN(p++,G_MTX_MODELVIEW,2);
+    gSPBranchLessZraw(p++,0x30000008u,0,0);
+    gDPPipeSync(p++);
+    const uint32_t expected[]={0x01000004u,0x30000004u,0x30000008u,0x06000010u,
+        0x30000000u,0xf1234567u,128u,0x30000008u,0u,0u};
+    if(p!=commands+10)return 1;
+    for(unsigned i=0;i<10;i++)if(commands[i].words.w1!=expected[i])return 2;
+    return 0;
+}
+''').encode()
+    if profile=="address-renderer":
+        s=(tree/row["path"]).read_text()
+        resolver=exact_region(s,"static inline void *seg_addr(uintptr_t w1) {","\n}")
+        matrix=exact_region(s,"static inline void *seg_addr_mtx(uintptr_t w1) {","\n}")
+        return (intro+"uintptr_t gfx_port_segments[16];\n"+resolver+"\n"+matrix+"\n"+r'''
+int main(int argc,char** argv) {
+    (void)argv;
+    if(argc>1) { (void)seg_addr(0x02000004u); return 0; }
+    gSegments[1]=0x30000000u;gfx_port_segments[1]=0x40000000u;
+    Gfx cmd;
+    gSPMatrix(&cmd,0x01000004u,G_MTX_LOAD);
+    if((uintptr_t)seg_addr_mtx(cmd.words.w1)!=0x40000004u)return 1;
+    if((uintptr_t)PortSegmentedToVirtual(cmd.words.w1)!=0x30000004u)return 2;
+    gSPDisplayList(&cmd,0x50000008u);
+    if((uintptr_t)seg_addr(cmd.words.w1)!=0x50000008u)return 3;
+    return seg_addr(0)!=NULL;
+}
+''').encode()
+    return (intro+'#define RGDS_NATIVE_ARENA_BYTES (2u*1024u*1024u)\n#include "port/src/arena_shim.c"\n'+r'''
+int main(void) {
+    uint32_t largest,free_before,used,free_after;
+    SystemArena_Init(NULL,0);
+    if(!SystemArena_IsInitialized())return 1;
+    SystemArena_GetSizes(&largest,&free_before,&used);
+    if(!largest||used)return 2;
+    unsigned char* a=SystemArena_Malloc(123);
+    unsigned char* b=SystemArena_Calloc(19,3);
+    if(!a||!b||((uintptr_t)a%_Alignof(max_align_t))||
+       ((uintptr_t)b%_Alignof(max_align_t)))return 3;
+    for(unsigned i=0;i<57;i++)if(b[i])return 4;
+    memset(a,0x5a,123);
+    Gfx cmd;gSPDisplayList(&cmd,a);
+    uintptr_t resolved;
+    if(!PortResolveAddressWord(cmd.words.w1,&resolved)||resolved!=(uintptr_t)a)return 5;
+    unsigned char* bigger=SystemArena_Realloc(a,4096);
+    if(!bigger)return 6;
+    for(unsigned i=0;i<123;i++)if(bigger[i]!=0x5a)return 7;
+    if(SystemArena_Realloc(bigger,UINT32_MAX)!=NULL||bigger[0]!=0x5a)return 8;
+    if(SystemArena_Calloc(UINT32_MAX,2)!=NULL)return 9;
+    SystemArena_Free(b);SystemArena_Free(bigger);SystemArena_Free(bigger);
+    int foreign=0;SystemArena_Free(&foreign);
+    SystemArena_GetSizes(&largest,&free_after,&used);
+    if(free_after!=free_before||largest!=free_before||used)return 10;
+    void* all=SystemArena_Malloc(largest);
+    if(!all||SystemArena_Malloc(1)!=NULL)return 11;
+    SystemArena_Free(all);SystemArena_Cleanup();
+    return SystemArena_IsInitialized()!=0;
+}
+''').encode()
+
+def integrated_address_test(scratch,tree,row):
+    text=integrated_address_fixture(tree,row)
+    p=scratch/"integrated-address.c";exe=scratch/"integrated-address"
+    p.write_bytes(text)
+    flags=["-std=gnu11","-Wall","-Wextra","-Werror","-Wno-missing-braces","-O1",
+           "-fsanitize=undefined","-fno-sanitize-recover=undefined",
+           "-I",str(tree),"-I",str(tree/"include")]
+    subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)
+    for arg in (("high","segment") if row["test_profile"]=="address-gbi" else
+                ("unset",) if row["test_profile"]=="address-renderer" else ()):
+        bad=subprocess.run([str(exe),arg],capture_output=True)
+        require(bad.returncode<0,"invalid address did not trap: "+arg)
+    return {"host_lp64":"PASS","ubsan":"PASS","address_rejection":"PASS",
+            "negative_original":"NOT RUN","scope":"real converted native address producers, resolver or arena fixture"},text
+
 def rule_test(typedef, scratch, tree, source, row):
+    if row["test_profile"] in ("address-gbi","address-renderer","address-arena"):
+        return integrated_address_test(scratch,tree,row)
     if row["test_profile"] in ("host-stdint","address-segmented"):
         return address_rule_test(scratch,tree,source,row)
     if row["test_profile"] in ("matrix-skin","matrix-mm-fast"):
@@ -904,9 +1024,7 @@ def convert(game,workspace,dry_run=False):
         diff=[]
         fixture_text=None
         probes={}
-        for row in report["rules"]:
-            p=row["path"]
-            original,after,typedef=changes[p]
+        for p,(original,after,typedef) in changes.items():
             (tree/p).write_bytes(after)
             diff.extend(difflib.unified_diff(original.decode().splitlines(True),after.decode().splitlines(True),
                        "a/"+p,"b/"+p))

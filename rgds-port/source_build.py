@@ -60,6 +60,8 @@ def build(game,workspace,sdk,verify_elf,verify_sdk,downloads=None):
         # Select flags from detected GBI dialect; do not pretend to be 3DS.
         caps=lock["detected"]["capabilities"]
         defines=["-D_LANGUAGE_C","-DGBI_DOWHILE","-DF3DEX_GBI_2"]
+        if "address.renderer-consumer@1" in report["rule_order"]:
+            defines.append("-DPORT_RGDS_NATIVE")
         if "gbi.positional-lighting" in caps:
             defines.append("-DF3DEX_GBI_PL")
         includes=["port/src/gfx","port/include","port/src","include","src"]

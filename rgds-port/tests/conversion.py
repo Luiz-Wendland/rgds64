@@ -133,7 +133,7 @@ def main():
                 prior=(work/"source"/context["path"]).read_bytes()
                 status,converted,_=flow.contextual(prior,context)
                 assert status=="applicable" and flow.contextual(converted,context)[0]=="already-adapted"
-                assert (work/"conversion/tree"/context["path"]).read_bytes()==converted
+                assert flow.blob(converted)==row["after_blob"]
                 try:
                     flow.contextual(prior+b"\n/* divergence */\n",context)
                 except ValueError:
@@ -143,26 +143,37 @@ def main():
             for index,name in enumerate(r["rules"][5:],5):
                 row=next(x for x in result["rules"] if x["rule"]==name)
                 assert all(row["tests"][key]=="PASS" for key in ("host_lp64","ubsan"))
-                if name.startswith(("abi.host-stdint","address.segmented-native")):
+                if name.startswith(("abi.host-stdint","address.")):
                     assert row["tests"]["address_rejection"]=="PASS"
                 else:
                     assert row["tests"]["negative_original"]=="PASS"
                 _,rule,_=flow.read_rules(r)[index]
                 context=next(x for x in rule["contexts"] if x["commit"]==r["source"]["commit"])
                 prior=(work/"source"/context["path"]).read_bytes()
-                status,converted,_=flow.contextual(prior,context)
-                assert status=="applicable" and flow.contextual(converted,context)[0]=="already-adapted"
-                assert (work/"conversion/tree"/context["path"]).read_bytes()==converted
+                active_context=context
+                if "after_rule" in context:
+                    assert row["after_rule"]==context["after_rule"]
+                    _,prefix=flow.plan(r,rules[:index],lock,source_dir)
+                    prior=prefix[context["path"]][1]
+                    active_context=dict(context,blob=flow.blob(prior))
+                    assert row["before_blob"]==flow.blob(prior)
+                    blocked,_=flow.plan(r,[x for x in rules[:index+1] if x[0]!=context["after_rule"]],lock,source_dir)
+                    assert blocked["rules"][-1]["status"]=="blocked"
+                status,converted,_=flow.contextual(prior,active_context)
+                assert status=="applicable" and flow.contextual(converted,active_context)[0]=="already-adapted"
+                assert flow.blob(converted)==row["after_blob"]
                 try:
-                    flow.contextual(prior+b"\n/* divergence */\n",context)
+                    flow.contextual(prior+b"\n/* divergence */\n",active_context)
                 except ValueError:
                     pass
                 else:
                     raise AssertionError("accepted divergent matrix source: "+name)
             assert result["rules"][0]["tests"]["static_matrix"]=="PASS"
-            assert len(result["rule_probes"])==(9 if game=="mm" else 8)
+            assert len(result["rule_probes"])==(12 if game=="mm" else 11)
             assert source.read_bytes()==before
-            assert (work/"conversion/tree"/ctx["path"]).read_bytes()==after
+            assert result["rules"][0]["after_blob"]==flow.blob(after)
+            _,final_changes=flow.plan(r,rules,lock,source_dir)
+            assert all((work/"conversion/tree"/path).read_bytes()==value[1] for path,value in final_changes.items())
             assert cli("convert",game,"--workspace",work)==result
             again=base/(game+"-second")
             cli("import",game,"--workspace",again,"--donor",donor)
