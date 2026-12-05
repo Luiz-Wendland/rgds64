@@ -50,7 +50,8 @@ static const rgds_vrom_entry_t* rgds_vrom_find_covering(
 
 static rgds_status_t rgds_vrom_validate_provenance(const rgds_vrom_entry_t* e) {
     uint64_t span = e->vrom_end - e->vrom_start;
-    if (e->backing_ptr == NULL) {
+    if (e->backing_ptr == NULL || e->provenance_digest == 0u ||
+        span > UINTPTR_MAX - (uintptr_t)e->backing_ptr) {
         return RGDS_ERR_BAD_STATE;
     }
     if ((uint64_t)e->provenance_size != span) {
@@ -113,8 +114,7 @@ rgds_status_t rgds_vrom_register_entry(
         return RGDS_ERR_INVALID_ARG;
     }
     if (entry->reconstructed) {
-        uint64_t span = entry->vrom_end - entry->vrom_start;
-        if (entry->backing_ptr == NULL || (uint64_t)entry->provenance_size != span) {
+        if (rgds_vrom_validate_provenance(entry) != RGDS_OK) {
             return RGDS_ERR_INVALID_ARG;
         }
     }
@@ -146,9 +146,16 @@ rgds_status_t rgds_vrom_register_table(
     if (entries == NULL) {
         return RGDS_ERR_INVALID_ARG;
     }
+    const size_t before = g_dma.vrom_count;
+    if (count > RGDS_VROM_MAX_ENTRIES - before) {
+        return RGDS_ERR_RESOURCE_LIMIT;
+    }
     for (size_t i = 0u; i < count; ++i) {
         rgds_status_t st = rgds_vrom_register_entry(ctx, &entries[i]);
         if (st != RGDS_OK) {
+            memset(&g_dma.vrom_entries[before], 0,
+                   (g_dma.vrom_count - before) * sizeof(g_dma.vrom_entries[0]));
+            g_dma.vrom_count = before;
             return st;
         }
     }
@@ -289,6 +296,13 @@ rgds_status_t rgds_overlay_statics_register(
      */
     for (size_t i = 0u; i < g_dma.overlay_count; ++i) {
         if (g_dma.overlays[i].in_use && g_dma.overlays[i].entry.key == entry->key) {
+            const rgds_overlay_static_entry_t* old = &g_dma.overlays[i].entry;
+            if (strcmp(old->name, entry->name) != 0 ||
+                old->vrom_start != entry->vrom_start || old->vrom_end != entry->vrom_end ||
+                old->data_ptr != entry->data_ptr || old->data_size != entry->data_size ||
+                old->bss_ptr != entry->bss_ptr || old->bss_size != entry->bss_size) {
+                return RGDS_ERR_INVALID_ARG;
+            }
             return RGDS_OK;
         }
     }
@@ -326,9 +340,18 @@ rgds_status_t rgds_overlay_statics_register_table(
     if (entries == NULL) {
         return RGDS_ERR_INVALID_ARG;
     }
+    const size_t before = g_dma.overlay_count;
+    if (count > RGDS_OVERLAY_MAX_ENTRIES) {
+        return RGDS_ERR_RESOURCE_LIMIT;
+    }
     for (size_t i = 0u; i < count; ++i) {
         rgds_status_t st = rgds_overlay_statics_register(ctx, &entries[i]);
         if (st != RGDS_OK) {
+            while (g_dma.overlay_count > before) {
+                rgds_overlay_slot_t* slot = &g_dma.overlays[--g_dma.overlay_count];
+                free(slot->data_snapshot);
+                *slot = (rgds_overlay_slot_t){0};
+            }
             return st;
         }
     }

@@ -11,8 +11,10 @@
 extern "C" {
 #endif
 
-#define RGDS_VROM_MAX_ENTRIES 256u
-#define RGDS_OVERLAY_MAX_ENTRIES 128u
+#define RGDS_VROM_MAX_ENTRIES 4096u
+#define RGDS_OVERLAY_MAX_ENTRIES 1024u
+/* Bounded above the MM n64-us filelist (1552) and overlay census (574 actors
+ * + 32 effects); no allocation proportional to untrusted ROM header counts. */
 
 typedef struct rgds_vrom_entry_s {
     const char* name;
