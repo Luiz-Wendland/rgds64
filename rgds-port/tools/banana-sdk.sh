@@ -16,7 +16,12 @@ sdk="$(realpath "$2")"
 fetch() {
     local url="$1" hash="$2" file="$downloads/${1##*/}"
     if [[ ! -f "$file" ]] || ! printf '%s  %s\n' "$hash" "$file" | sha256sum -c --status; then
-        curl --fail --location --retry 3 --output "$file.part" "$url"
+        rm -f -- "$file.part"
+        # Bounded retries include connection resets, not only HTTP errors.
+        # A partial or incorrect archive is never published as a cache input.
+        curl --fail --location --retry 2 --retry-all-errors --retry-delay 2 \
+            --connect-timeout 20 --max-time 600 --retry-max-time 180 \
+            --output "$file.part" "$url"
         printf '%s  %s\n' "$hash" "$file.part" | sha256sum -c -
         mv "$file.part" "$file"
     fi
