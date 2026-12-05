@@ -340,7 +340,7 @@ def plan(r,rules,lock,source):
         try:
             require(all(k in lock["detected"]["capabilities"] for k in rule["requires"]),
                     "required capability missing")
-            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@1"),"unimplemented rule")
+            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@1","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1"),"unimplemented rule")
             completed={x["rule"] for x in rows if x["status"] in ("applicable","already-adapted")}
             require(all(n in completed for n in rule.get("depends_on",[])),"rule dependency missing or blocked")
             choices=[c for c in rule["contexts"] if c["commit"]==r["source"]["commit"]]
@@ -365,11 +365,11 @@ def plan(r,rules,lock,source):
                 row["original_blob"]=blob(original)
             else:
                 require(path not in changes,"conflicting rule target")
-            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@1")
+            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@1","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1")
                                   else texrect(current,active_context))
             row.update(status=status,before_blob=blob(current),after_blob=blob(after),
                        test_profile=ctx.get("layout","texrect-only"))
-            for field in ("headers","gu_path","type_header","static_matrix","gbi_header"):
+            for field in ("headers","gu_path","type_header","static_matrix","gbi_header","convert_header","return_type"):
                 if field in ctx:
                     row[field]=ctx[field]
             if path in changes:
@@ -965,7 +965,117 @@ def integrated_address_test(scratch,tree,row):
     return {"host_lp64":"PASS","ubsan":"PASS","address_rejection":"PASS",
             "negative_original":"NOT RUN","scope":"real converted native address producers, resolver or arena fixture"},text
 
+def bridge_fixture(tree,row):
+    profile=row["test_profile"]
+    header=row["gbi_header"]
+    types=header.replace("gbi.h","ultratypes.h")
+    # Deliberately test root header selection before GBI is included.
+    intro=("#define PORT_RGDS_NATIVE 1\n#define _LANGUAGE_C 1\n#define F3DEX_GBI_2 1\n"
+           "#define GBI_DOWHILE 1\n#include <stddef.h>\n#include <stdint.h>\n#include <string.h>\n"
+           + ("#define F3DEX_GBI_PL 1\n" if header.startswith("include/PR/") else "")
+           + "#include \""+types+"\"\n")
+    if profile=="address-root":
+        return (intro+'#include "include/segmented_address.h"\n#include "'+header+'"\n'+r'''
+uintptr_t gSegments[16];
+static unsigned count;
+static uintptr_t operand(void) { count++; return 0x01000004u; }
+int main(void) {
+    gSegments[1]=0x30000000u;
+    return (uintptr_t)SEGMENTED_TO_VIRTUAL(operand())!=0x30000004u||count!=2;
+}
+''').encode()
+    if profile=="address-s2dex":
+        return (intro+'#include "'+header+'"\n#include "'+row["path"]+'"\n'+r'''
+uintptr_t gSegments[16];
+_Static_assert(sizeof(uObjBg_t)==40 && sizeof(uObjScaleBg_t)==40 &&
+               sizeof(uObjBg)==40 && offsetof(uObjBg_t,imagePtr)==16 &&
+               offsetof(uObjBg_t,imageLoad)==20,"S2DEX background wire layout");
+_Static_assert(sizeof(uObjTxtrBlock_t)==24 && sizeof(uObjTxtrTile_t)==24 &&
+               sizeof(uObjTxtrTLUT_t)==24 && sizeof(uObjTxtr)==24 &&
+               offsetof(uObjTxtrBlock_t,image)==4 &&
+               offsetof(uObjTxtrTile_t,image)==4 &&
+               offsetof(uObjTxtrTLUT_t,image)==4,"S2DEX texture wire layout");
+_Static_assert(sizeof(uObjSprite)==24 && sizeof(uObjTxSprite)==48 &&
+               sizeof(uObjMtx)==24 && sizeof(uObjSubMtx)==8,"S2DEX object wire layout");
+int main(void) {
+    uObjBg bg={0};
+    bg.b.imagePtr=0x06000008u;
+    gSegments[6]=0x40000000u;
+    Gfx cmd;
+    gSPBgRectCopy(&cmd,0x30000000u);
+    uintptr_t resolved;
+    return cmd.words.w1!=0x30000000u ||
+           !PortResolveAddressWord(bg.b.imagePtr,&resolved) ||
+           resolved!=0x40000008u;
+}
+''').encode()
+    inc=row["path"] if profile=="address-physical" else row["convert_header"]
+    intro+='#include "'+inc+'"\nuintptr_t gSegments[16];\n'
+    if profile=="address-physical-shim":
+        s=(tree/row["path"]).read_text()
+        signature=row["return_type"]+" osVirtualToPhysical(void* addr) {"
+        # OoT native and legacy signatures are identical; select only native branch.
+        guard=s.index("#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n"+signature)
+        function=s[guard:s.index("\n#else",guard)].split("\n",1)[1]
+        intro+=function+"\n"
+        intro+='_Static_assert(__builtin_types_compatible_p(__typeof__(&osVirtualToPhysical), '+row["return_type"]+'(*)(void*)),"physical return ABI");\n'
+        return (intro+r'''
+int main(int argc,char**argv) {
+    (void)argv;
+    if(argc>1){(void)osVirtualToPhysical((void*)(uintptr_t)UINT64_C(0x123456789a));return 0;}
+    return osVirtualToPhysical((void*)(uintptr_t)0x30000004u)!=0x30000004u ||
+           osVirtualToPhysical(NULL)!=0;
+}
+''').encode()
+    return (intro+r'''
+static unsigned count;
+static uintptr_t operand(void){count++;return 0x30000004u;}
+int main(int argc,char**argv){
+    if(argc>1){
+        if(strcmp(argv[1],"high")==0)(void)OS_K0_TO_PHYSICAL(UINT64_C(0x123456789a));
+        else (void)OS_PHYSICAL_TO_K0(0x01000000u);
+        return 0;
+    }
+    if(OS_K0_TO_PHYSICAL(operand())!=0x30000004u||count!=1)return 1;
+    if(OS_K1_TO_PHYSICAL(0x7fffffffu)!=0x7fffffffu)return 2;
+    if((uintptr_t)OS_PHYSICAL_TO_K0(0x30000004u)!=0x30000004u)return 3;
+    if((uintptr_t)OS_PHYSICAL_TO_K1(0x30000004u)!=0x30000004u)return 4;
+    return OS_PHYSICAL_TO_K0(0)!=NULL;
+}
+''').encode()
+
+def bridge_test(scratch,tree,source,row):
+    profile=row["test_profile"]
+    text=bridge_fixture(tree,row)
+    p=scratch/"bridge.c"; exe=scratch/"bridge"
+    p.write_bytes(text)
+    flags=["-std=gnu11","-Wall","-Wextra","-Werror","-Wno-missing-braces","-O1",
+           "-fsanitize=undefined","-fno-sanitize-recover=undefined",
+           "-I",str(tree),"-I",str(tree/"include")]
+    subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)
+    for arg in (("high","guest") if profile=="address-physical" else
+                ("high",) if profile=="address-physical-shim" else ()):
+        bad=subprocess.run([str(exe),arg],capture_output=True)
+        require(bad.returncode<0,"invalid physical operand did not trap: "+arg)
+    if profile=="address-s2dex":
+        # Compile the real original header against the converted types and
+        # require the specific wire-size assertion to reject LP64 pointers.
+        old=(source/row["path"]).read_text()
+        h=scratch/"old-s2dex.h"
+        types=(tree/row["gbi_header"].replace("gbi.h","ultratypes.h")).resolve()
+        h.write_text(old.replace('#include "ultratypes.h"','#include "'+str(types)+'"'))
+        p.write_bytes(text.replace(('#include "'+row["path"]+'"').encode(),('#include "'+str(h)+'"').encode()))
+        bad=subprocess.run(["cc",*flags,"-c",str(p),"-o",str(scratch/"bad-s2dex.o")],capture_output=True,text=True)
+        require(bad.returncode!=0 and "S2DEX background wire layout" in bad.stderr,
+                "original S2DEX header did not fail wire layout")
+    return {"host_lp64":"PASS","ubsan":"PASS","address_rejection":"PASS",
+            "negative_original":"PASS" if profile=="address-s2dex" else "NOT RUN",
+            "scope":"actual guest/native header or extracted physical shim ABI; no hardware"},text
+
 def rule_test(typedef, scratch, tree, source, row):
+    if row["test_profile"] in ("address-root","address-physical","address-physical-shim","address-s2dex"):
+        return bridge_test(scratch,tree,source,row)
     if row["test_profile"] in ("address-gbi","address-renderer","address-arena"):
         return integrated_address_test(scratch,tree,row)
     if row["test_profile"] in ("host-stdint","address-segmented"):

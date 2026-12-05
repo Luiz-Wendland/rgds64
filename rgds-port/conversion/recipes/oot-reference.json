@@ -27,7 +27,11 @@
     "address.segmented-native@2",
     "address.gbi-dynamic@1",
     "address.renderer-consumer@1",
-    "address.low-arena@1"
+    "address.low-arena@1",
+    "address.root-header@1",
+    "address.physical-bridge@1",
+    "address.physical-shim@1",
+    "address.s2dex-wire@1"
   ],
   "dependencies": {
     "resolved": [],
@@ -39,6 +43,6 @@
   "manual": [
     "reference only: no change to oot-rgds-native",
     "remaining GBI operand transport, scalar use-site audit, DMA/renderer/runtime and ROM-free integration outside this rule",
-    "P1.3: native low game heap, dynamic GBI and renderer resolver implemented; static GBI symbol relocations, remaining pointer use-site census, physical conversion macros, S2DEX embedded wire pointers and ELF placement still unresolved. Object bounds and hardware not validated."
+    "P1.3: low game heap, dynamic GBI/renderer, physical bridge and S2DEX wire layout implemented. Static symbol relocation, final game ELF placement and complete pointer use-site/asset writer census remain unresolved; object bounds and hardware not validated."
   ]
 }

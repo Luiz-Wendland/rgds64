@@ -169,7 +169,7 @@ def main():
                 else:
                     raise AssertionError("accepted divergent matrix source: "+name)
             assert result["rules"][0]["tests"]["static_matrix"]=="PASS"
-            assert len(result["rule_probes"])==(12 if game=="mm" else 11)
+            assert len(result["rule_probes"])==len(r["rules"])
             assert source.read_bytes()==before
             assert result["rules"][0]["after_blob"]==flow.blob(after)
             _,final_changes=flow.plan(r,rules,lock,source_dir)

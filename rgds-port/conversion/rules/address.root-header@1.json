@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "version": 1,
+  "requires": [
+    "address.mixed-segment-resolver"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "id": "address.root-header",
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "include/segmented_address.h",
+      "blob": "faa6f264966b862becd98fa0cd4e897e7ce023cf",
+      "layout": "address-root",
+      "gbi_header": "include/PR/gbi.h",
+      "edits": [
+        {
+          "before": "#ifndef SEGMENTED_ADDRESS_H\n#define SEGMENTED_ADDRESS_H\n\n#include \"ultra64.h\"\n\n#include \"stdint.h\"\n\nextern uintptr_t gSegments[NUM_SEGMENTS];\n\n#define SEGMENTED_TO_K0(addr) (void*)((gSegments[SEGMENT_NUMBER(addr)] + K0BASE) + SEGMENT_OFFSET(addr))\n\n#endif\n",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#include \"../port/include/segmented_address.h\"\n#else\n#ifndef SEGMENTED_ADDRESS_H\n#define SEGMENTED_ADDRESS_H\n\n#include \"ultra64.h\"\n\n#include \"stdint.h\"\n\nextern uintptr_t gSegments[NUM_SEGMENTS];\n\n#define SEGMENTED_TO_K0(addr) (void*)((gSegments[SEGMENT_NUMBER(addr)] + K0BASE) + SEGMENT_OFFSET(addr))\n\n#endif\n#endif /* native segment header selection */\n"
+        }
+      ]
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "include/segmented_address.h",
+      "blob": "a4d05c74f3968085ac59cf1c6f78654f99ef7177",
+      "layout": "address-root",
+      "gbi_header": "include/ultra64/gbi.h",
+      "edits": [
+        {
+          "before": "#ifndef SEGMENTED_ADDRESS_H\n#define SEGMENTED_ADDRESS_H\n\n#include \"ultra64.h\"\n#include \"stdint.h\"\n\nextern uintptr_t gSegments[NUM_SEGMENTS];\n\n#define SEGMENTED_TO_VIRTUAL(addr) (void*)(gSegments[SEGMENT_NUMBER(addr)] + SEGMENT_OFFSET(addr) + K0BASE)\n\n#endif\n",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#include \"../port/include/segmented_address.h\"\n#else\n#ifndef SEGMENTED_ADDRESS_H\n#define SEGMENTED_ADDRESS_H\n\n#include \"ultra64.h\"\n#include \"stdint.h\"\n\nextern uintptr_t gSegments[NUM_SEGMENTS];\n\n#define SEGMENTED_TO_VIRTUAL(addr) (void*)(gSegments[SEGMENT_NUMBER(addr)] + SEGMENT_OFFSET(addr) + K0BASE)\n\n#endif\n#endif /* native segment header selection */\n"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "address.segmented-native@2"
+  ],
+  "origin": {
+    "description": "Independent exact-context adaptation of pinned public donor source for native LP64 guest address ABI.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/include/segmented_address.h",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/include/segmented_address.h"
+    ]
+  },
+  "transform": "Ensure native code reaches the same converted resolver even if quoted include lookup selects the donor root header first.",
+  "test": {
+    "positive": "Actual root header then GBI header; guest resolution and macro side-effect count.",
+    "negative": "Unsupported original shape, missing dependency and invalid native addresses are rejected where applicable.",
+    "scope": "Native header lookup, not whole-game include audit."
+  }
+}

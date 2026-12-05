@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "version": 1,
+  "requires": [
+    "address.mixed-segment-resolver"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "id": "address.physical-shim",
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "port/src/ultra_shims.c",
+      "blob": "7a2a304011e6c7fa83df9359dd45ee0e67ac856a",
+      "layout": "address-physical-shim",
+      "gbi_header": "include/PR/gbi.h",
+      "convert_header": "include/PR/os_convert.h",
+      "return_type": "uintptr_t",
+      "edits": [
+        {
+          "before": "u32 osVirtualToPhysical(void* addr) { return (u32)(uintptr_t)addr; }",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\nuintptr_t osVirtualToPhysical(void* addr) { return OS_K0_TO_PHYSICAL(addr); }\n#else\nu32 osVirtualToPhysical(void* addr) { return (u32)(uintptr_t)addr; }\n#endif"
+        }
+      ]
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "port/src/ultra_shims.c",
+      "blob": "f0c52473552079924bed1def894a1a869ee4e98c",
+      "layout": "address-physical-shim",
+      "gbi_header": "include/ultra64/gbi.h",
+      "convert_header": "include/ultra64/convert.h",
+      "return_type": "u32",
+      "edits": [
+        {
+          "before": "u32 osVirtualToPhysical(void* addr) { return (u32)(uintptr_t)addr; }",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\nu32 osVirtualToPhysical(void* addr) { return OS_K0_TO_PHYSICAL(addr); }\n#else\nu32 osVirtualToPhysical(void* addr) { return (u32)(uintptr_t)addr; }\n#endif"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "address.physical-bridge@1"
+  ],
+  "origin": {
+    "description": "Independent exact-context adaptation of pinned public donor source for native LP64 guest address ABI.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/port/src/ultra_shims.c",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/port/src/ultra_shims.c"
+    ]
+  },
+  "transform": "Make actual osVirtualToPhysical use checked bridge and match MM/OoT declarations in LP64.",
+  "test": {
+    "positive": "Extract actual native function and compile against actual convert header; check return type and trap.",
+    "negative": "Unsupported original shape, missing dependency and invalid native addresses are rejected where applicable.",
+    "scope": "One real function; rest of ultra_shims.c not built here."
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "version": 1,
+  "requires": [
+    "address.mixed-segment-resolver"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "id": "address.physical-bridge",
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "include/PR/os_convert.h",
+      "blob": "1d6a50a3d6fb8448b3f030228abd8e4d5c2e9834",
+      "layout": "address-physical",
+      "gbi_header": "include/PR/gbi.h",
+      "edits": [
+        {
+          "before": "#ifdef __3DS__\n#define OS_K0_TO_PHYSICAL(x)    ((u32)(x) >= 0x80000000u ? (u32)((char*)(x)-0x80000000) : (u32)(x))\n#define OS_K1_TO_PHYSICAL(x)    ((u32)(x) >= 0xA0000000u ? (u32)((char*)(x)-0xA0000000) : (u32)(x))\n\n#define OS_PHYSICAL_TO_K0(x)    ((void*)(u32)(x))\n#define OS_PHYSICAL_TO_K1(x)    ((void*)(u32)(x))\n#else\n#define OS_K0_TO_PHYSICAL(x)    (u32)(((char*)(x)-0x80000000))\n#define OS_K1_TO_PHYSICAL(x)    (u32)(((char*)(x)-0xA0000000))\n\n#define OS_PHYSICAL_TO_K0(x)    (void*)(((u32)(x)+0x80000000))\n#define OS_PHYSICAL_TO_K1(x)    (void*)(((u32)(x)+0xA0000000))\n#endif",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#include \"../../port/include/segmented_address.h\"\n/* The native physical bridge is a checked identity for low host storage.\n * Legacy KSEG and physical RDRAM offsets are not silently reinterpreted. */\n#define OS_K0_TO_PHYSICAL(x) PortNativeAddressWord((uintptr_t)(x))\n#define OS_K1_TO_PHYSICAL(x) PortNativeAddressWord((uintptr_t)(x))\n#define OS_PHYSICAL_TO_K0(x) ((void*)(uintptr_t)PortNativeAddressWord((uintptr_t)(x)))\n#define OS_PHYSICAL_TO_K1(x) ((void*)(uintptr_t)PortNativeAddressWord((uintptr_t)(x)))\n#elif defined(__3DS__)\n#define OS_K0_TO_PHYSICAL(x)    ((u32)(x) >= 0x80000000u ? (u32)((char*)(x)-0x80000000) : (u32)(x))\n#define OS_K1_TO_PHYSICAL(x)    ((u32)(x) >= 0xA0000000u ? (u32)((char*)(x)-0xA0000000) : (u32)(x))\n\n#define OS_PHYSICAL_TO_K0(x)    ((void*)(u32)(x))\n#define OS_PHYSICAL_TO_K1(x)    ((void*)(u32)(x))\n#else\n#define OS_K0_TO_PHYSICAL(x)    (u32)(((char*)(x)-0x80000000))\n#define OS_K1_TO_PHYSICAL(x)    (u32)(((char*)(x)-0xA0000000))\n\n#define OS_PHYSICAL_TO_K0(x)    (void*)(((u32)(x)+0x80000000))\n#define OS_PHYSICAL_TO_K1(x)    (void*)(((u32)(x)+0xA0000000))\n#endif"
+        }
+      ]
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "include/ultra64/convert.h",
+      "blob": "446ea5e38f2071e4e8b3c6d5c52e542a6bc266aa",
+      "layout": "address-physical",
+      "gbi_header": "include/ultra64/gbi.h",
+      "edits": [
+        {
+          "before": "#ifdef __3DS__\n#define OS_K0_TO_PHYSICAL(x)    ((u32)(x) >= 0x80000000u ? (u32)((char*)(x)-0x80000000) : (u32)(x))\n#define OS_K1_TO_PHYSICAL(x)    ((u32)(x) >= 0xA0000000u ? (u32)((char*)(x)-0xA0000000) : (u32)(x))\n\n#define OS_PHYSICAL_TO_K0(x)    ((u32)(x) >= 0x10000000u ? (void*)(u32)(x) : (void*)((u32)(x)+0x80000000))\n#define OS_PHYSICAL_TO_K1(x)    ((u32)(x) >= 0x10000000u ? (void*)(u32)(x) : (void*)((u32)(x)+0xA0000000))\n#else\n#define OS_K0_TO_PHYSICAL(x)    (u32)(((char*)(x)-0x80000000))\n#define OS_K1_TO_PHYSICAL(x)    (u32)(((char*)(x)-0xA0000000))\n\n#define OS_PHYSICAL_TO_K0(x)    (void*)(((u32)(x)+0x80000000))\n#define OS_PHYSICAL_TO_K1(x)    (void*)(((u32)(x)+0xA0000000))\n#endif",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#include \"../../port/include/segmented_address.h\"\n/* The native physical bridge is a checked identity for low host storage.\n * Legacy KSEG and physical RDRAM offsets are not silently reinterpreted. */\n#define OS_K0_TO_PHYSICAL(x) PortNativeAddressWord((uintptr_t)(x))\n#define OS_K1_TO_PHYSICAL(x) PortNativeAddressWord((uintptr_t)(x))\n#define OS_PHYSICAL_TO_K0(x) ((void*)(uintptr_t)PortNativeAddressWord((uintptr_t)(x)))\n#define OS_PHYSICAL_TO_K1(x) ((void*)(uintptr_t)PortNativeAddressWord((uintptr_t)(x)))\n#elif defined(__3DS__)\n#define OS_K0_TO_PHYSICAL(x)    ((u32)(x) >= 0x80000000u ? (u32)((char*)(x)-0x80000000) : (u32)(x))\n#define OS_K1_TO_PHYSICAL(x)    ((u32)(x) >= 0xA0000000u ? (u32)((char*)(x)-0xA0000000) : (u32)(x))\n\n#define OS_PHYSICAL_TO_K0(x)    ((u32)(x) >= 0x10000000u ? (void*)(u32)(x) : (void*)((u32)(x)+0x80000000))\n#define OS_PHYSICAL_TO_K1(x)    ((u32)(x) >= 0x10000000u ? (void*)(u32)(x) : (void*)((u32)(x)+0xA0000000))\n#else\n#define OS_K0_TO_PHYSICAL(x)    (u32)(((char*)(x)-0x80000000))\n#define OS_K1_TO_PHYSICAL(x)    (u32)(((char*)(x)-0xA0000000))\n\n#define OS_PHYSICAL_TO_K0(x)    (void*)(((u32)(x)+0x80000000))\n#define OS_PHYSICAL_TO_K1(x)    (void*)(((u32)(x)+0xA0000000))\n#endif"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "address.segmented-native@2"
+  ],
+  "origin": {
+    "description": "Independent exact-context adaptation of pinned public donor source for native LP64 guest address ABI.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/include/PR/os_convert.h",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/include/ultra64/convert.h"
+    ]
+  },
+  "transform": "Use checked native pointer/word identity for physical conversions; reject KSEG/low guest inputs rather than arithmetic on host pointers.",
+  "test": {
+    "positive": "Actual macros, once-only evaluation, null and valid boundary, high and guest values trap.",
+    "negative": "Unsupported original shape, missing dependency and invalid native addresses are rejected where applicable.",
+    "scope": "Native physical bridge; emulated RDRAM and DMA remain separate."
+  }
+}

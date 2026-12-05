@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "version": 1,
+  "requires": [
+    "address.mixed-segment-resolver"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "id": "address.s2dex-wire",
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "include/PR/gs2dex.h",
+      "blob": "55ef95238824908fc86898452aac136396f6d6ae",
+      "layout": "address-s2dex",
+      "gbi_header": "include/PR/gbi.h",
+      "edits": [
+        {
+          "before": "  u64  *imagePtr;\t/* texture source address on DRAM */\n  u16\timageLoad;\t/* which to use, LoadBlock or  LoadTile */",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n  u32   imagePtr;\t/* texture source address on DRAM */\n#else\n  u64  *imagePtr;\t/* texture source address on DRAM */\n#endif\n  u16\timageLoad;\t/* which to use, LoadBlock or  LoadTile */"
+        },
+        {
+          "before": "  u64  *imagePtr;\t/* texture source address on DRAM */\n  u16\timageLoad;\t/* Which to use, LoadBlock or LoadTile? */",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n  u32   imagePtr;\t/* texture source address on DRAM */\n#else\n  u64  *imagePtr;\t/* texture source address on DRAM */\n#endif\n  u16\timageLoad;\t/* Which to use, LoadBlock or LoadTile? */"
+        },
+        {
+          "before": "  u32\ttype;\t\t/* G_OBJLT_TXTRBLOCK divided into types */\n  u64\t*image;\t\t/* texture source address on DRAM */",
+          "after": "  u32\ttype;\t\t/* G_OBJLT_TXTRBLOCK divided into types */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n  u32\timage;\t\t/* texture source address on DRAM */\n#else\n  u64\t*image;\t\t/* texture source address on DRAM */\n#endif"
+        },
+        {
+          "before": "  u32\ttype;\t\t/* G_OBJLT_TXTRTILE divided into types */\n  u64\t*image;\t\t/* texture source address on DRAM */",
+          "after": "  u32\ttype;\t\t/* G_OBJLT_TXTRTILE divided into types */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n  u32\timage;\t\t/* texture source address on DRAM */\n#else\n  u64\t*image;\t\t/* texture source address on DRAM */\n#endif"
+        },
+        {
+          "before": "  u32\ttype;\t\t/* G_OBJLT_TLUT divided into types */\n  u64\t*image;\t\t/* texture source address on DRAM */",
+          "after": "  u32\ttype;\t\t/* G_OBJLT_TLUT divided into types */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n  u32\timage;\t\t/* texture source address on DRAM */\n#else\n  u64\t*image;\t\t/* texture source address on DRAM */\n#endif"
+        }
+      ]
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "include/ultra64/gs2dex.h",
+      "blob": "3e15c49d14e9b6d1037ace21687eb45bf601348d",
+      "layout": "address-s2dex",
+      "gbi_header": "include/ultra64/gbi.h",
+      "edits": [
+        {
+          "before": "  u64  *imagePtr;\t/* texture source address on DRAM */\n  u16\timageLoad;\t/* which to use, LoadBlock or  LoadTile */",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n  u32   imagePtr;\t/* texture source address on DRAM */\n#else\n  u64  *imagePtr;\t/* texture source address on DRAM */\n#endif\n  u16\timageLoad;\t/* which to use, LoadBlock or  LoadTile */"
+        },
+        {
+          "before": "  u64  *imagePtr;\t/* texture source address on DRAM */\n  u16\timageLoad;\t/* Which to use, LoadBlock or LoadTile? */",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n  u32   imagePtr;\t/* texture source address on DRAM */\n#else\n  u64  *imagePtr;\t/* texture source address on DRAM */\n#endif\n  u16\timageLoad;\t/* Which to use, LoadBlock or LoadTile? */"
+        },
+        {
+          "before": "  u32\ttype;\t\t/* G_OBJLT_TXTRBLOCK divided into types */\n  u64\t*image;\t\t/* texture source address on DRAM */",
+          "after": "  u32\ttype;\t\t/* G_OBJLT_TXTRBLOCK divided into types */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n  u32\timage;\t\t/* texture source address on DRAM */\n#else\n  u64\t*image;\t\t/* texture source address on DRAM */\n#endif"
+        },
+        {
+          "before": "  u32\ttype;\t\t/* G_OBJLT_TXTRTILE divided into types */\n  u64\t*image;\t\t/* texture source address on DRAM */",
+          "after": "  u32\ttype;\t\t/* G_OBJLT_TXTRTILE divided into types */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n  u32\timage;\t\t/* texture source address on DRAM */\n#else\n  u64\t*image;\t\t/* texture source address on DRAM */\n#endif"
+        },
+        {
+          "before": "  u32\ttype;\t\t/* G_OBJLT_TLUT divided into types */\n  u64\t*image;\t\t/* texture source address on DRAM */",
+          "after": "  u32\ttype;\t\t/* G_OBJLT_TLUT divided into types */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n  u32\timage;\t\t/* texture source address on DRAM */\n#else\n  u64\t*image;\t\t/* texture source address on DRAM */\n#endif"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "abi.n64-scalars@1",
+    "address.gbi-dynamic@1"
+  ],
+  "origin": {
+    "description": "Independent exact-context adaptation of pinned public donor source for native LP64 guest address ABI.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/include/PR/gs2dex.h",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/include/ultra64/gs2dex.h"
+    ]
+  },
+  "transform": "Keep five embedded S2DEX image operands 32-bit under native guard, preserving nonnative source.",
+  "test": {
+    "positive": "Actual uObjBg/uObjScaleBg/uObjTxtr*/uObjMtx sizes, offsets, packet macro, numeric address decode; original unconverted header must fail wire size assertions.",
+    "negative": "Unsupported original shape, missing dependency and invalid native addresses are rejected where applicable.",
+    "scope": "Structure ABI and selected macro; actual room/asset writer census and visuals remain open."
+  }
+}
