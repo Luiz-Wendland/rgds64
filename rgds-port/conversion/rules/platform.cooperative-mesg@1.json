@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "id": "platform.cooperative-mesg",
+  "version": 1,
+  "requires": [
+    "platform.libultra-mesg"
+  ],
+  "depends_on": [
+    "abi.n64-scalars@1",
+    "address.physical-shim@1"
+  ],
+  "conflicts": [
+    "changed source revision",
+    "missing prerequisite"
+  ],
+  "origin": {
+    "description": "Adapt donor single-owner libultra message ring to native pointer-width OSMesg and checked queue indices.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/port/src/ultra_shims.c",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/port/src/ultra_shims.c"
+    ]
+  },
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "port/src/ultra_shims.c",
+      "blob": "7a2a304011e6c7fa83df9359dd45ee0e67ac856a",
+      "after_rule": "address.physical-shim@1",
+      "layout": "platform-cooperative-mesg",
+      "gbi_header": "include/PR/gbi.h",
+      "edits": [
+        {
+          "before": "void osCreateMesgQueue(OSMesgQueue* mq, OSMesg* msg, s32 count) {\n    mq->validCount = 0;\n    mq->first = 0;\n    mq->msgCount = count;\n    mq->msg = msg;\n}\n\ns32 osSendMesg(OSMesgQueue* mq, OSMesg msg, s32 flag) {\n    if (mq == NULL) { return -1; }\n    if (mq->validCount >= mq->msgCount) {\n        (void)flag;\n        return -1; /* BLOCK defused: single-threaded bring-up */\n    }\n    mq->msg[(mq->first + mq->validCount) % mq->msgCount] = msg;\n    mq->validCount++;\n    return 0;\n}\n\ns32 osJamMesg(OSMesgQueue* mq, OSMesg msg, s32 flag) {\n    if (mq == NULL) { return -1; }\n    if (mq->validCount >= mq->msgCount) {\n        (void)flag;\n        return -1; /* BLOCK defused: single-threaded bring-up */\n    }\n    mq->first = (mq->first + mq->msgCount - 1) % mq->msgCount;\n    mq->msg[mq->first] = msg;\n    mq->validCount++;\n    return 0;\n}\n\ns32 osRecvMesg(OSMesgQueue* mq, OSMesg* msg, s32 flag) {\n    if (mq == NULL) { return -1; }\n    if (mq->validCount == 0) {\n        (void)flag;\n        return -1; /* BLOCK defused: single-threaded bring-up */\n    }\n    if (msg != NULL) {\n        *msg = mq->msg[mq->first];\n    }\n    mq->first = (mq->first + 1) % mq->msgCount;\n    mq->validCount--;\n    return 0;\n}\n\n",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__) && !defined(__3DS__)\n/* RGDS native cooperative message queue. Only the owning game thread\n * may access a queue. BLOCK requests that cannot complete synchronously\n * return -1, like the donor; the scheduler must arrange progress. */\nstatic int PortMq_Valid(const OSMesgQueue* mq) {\n    return mq != NULL && mq->msg != NULL && mq->msgCount > 0 &&\n           mq->first >= 0 && mq->first < mq->msgCount &&\n           mq->validCount >= 0 && mq->validCount <= mq->msgCount;\n}\nstatic int PortMq_Flag(s32 flag) {\n    return flag == OS_MESG_NOBLOCK || flag == OS_MESG_BLOCK;\n}\nvoid osCreateMesgQueue(OSMesgQueue* mq, OSMesg* msg, s32 count) {\n    if (mq == NULL) return;\n    mq->mtQueue = NULL;\n    mq->fullQueue = NULL;\n    mq->validCount = 0;\n    mq->first = 0;\n    mq->msgCount = (count > 0 && msg != NULL) ? count : 0;\n    mq->msg = mq->msgCount ? msg : NULL;\n}\ns32 osSendMesg(OSMesgQueue* mq, OSMesg msg, s32 flag) {\n    if (!PortMq_Flag(flag) || !PortMq_Valid(mq) || mq->validCount == mq->msgCount)\n        return -1;\n    /* Both indices are bounded s32, but their sum need not fit signed s32. */\n    u32 tail = ((u32)mq->first + (u32)mq->validCount) % (u32)mq->msgCount;\n    mq->msg[tail] = msg;\n    ++mq->validCount;\n    return 0;\n}\ns32 osJamMesg(OSMesgQueue* mq, OSMesg msg, s32 flag) {\n    if (!PortMq_Flag(flag) || !PortMq_Valid(mq) || mq->validCount == mq->msgCount)\n        return -1;\n    mq->first = mq->first == 0 ? mq->msgCount - 1 : mq->first - 1;\n    mq->msg[mq->first] = msg;\n    ++mq->validCount;\n    return 0;\n}\ns32 osRecvMesg(OSMesgQueue* mq, OSMesg* msg, s32 flag) {\n    if (!PortMq_Flag(flag) || !PortMq_Valid(mq) || mq->validCount == 0)\n        return -1;\n    if (msg != NULL) *msg = mq->msg[mq->first];\n    mq->first = mq->first == mq->msgCount - 1 ? 0 : mq->first + 1;\n    --mq->validCount;\n    return 0;\n}\n#else\nvoid osCreateMesgQueue(OSMesgQueue* mq, OSMesg* msg, s32 count) {\n    mq->validCount = 0;\n    mq->first = 0;\n    mq->msgCount = count;\n    mq->msg = msg;\n}\n\ns32 osSendMesg(OSMesgQueue* mq, OSMesg msg, s32 flag) {\n    if (mq == NULL) { return -1; }\n    if (mq->validCount >= mq->msgCount) {\n        (void)flag;\n        return -1; /* BLOCK defused: single-threaded bring-up */\n    }\n    mq->msg[(mq->first + mq->validCount) % mq->msgCount] = msg;\n    mq->validCount++;\n    return 0;\n}\n\ns32 osJamMesg(OSMesgQueue* mq, OSMesg msg, s32 flag) {\n    if (mq == NULL) { return -1; }\n    if (mq->validCount >= mq->msgCount) {\n        (void)flag;\n        return -1; /* BLOCK defused: single-threaded bring-up */\n    }\n    mq->first = (mq->first + mq->msgCount - 1) % mq->msgCount;\n    mq->msg[mq->first] = msg;\n    mq->validCount++;\n    return 0;\n}\n\ns32 osRecvMesg(OSMesgQueue* mq, OSMesg* msg, s32 flag) {\n    if (mq == NULL) { return -1; }\n    if (mq->validCount == 0) {\n        (void)flag;\n        return -1; /* BLOCK defused: single-threaded bring-up */\n    }\n    if (msg != NULL) {\n        *msg = mq->msg[mq->first];\n    }\n    mq->first = (mq->first + 1) % mq->msgCount;\n    mq->validCount--;\n    return 0;\n}\n#endif\n\n"
+        }
+      ]
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "port/src/ultra_shims.c",
+      "blob": "f0c52473552079924bed1def894a1a869ee4e98c",
+      "after_rule": "address.physical-shim@1",
+      "layout": "platform-cooperative-mesg",
+      "gbi_header": "include/ultra64/gbi.h",
+      "edits": [
+        {
+          "before": "void osCreateMesgQueue(OSMesgQueue* mq, OSMesg* msg, s32 count) {\n    mq->validCount = 0;\n    mq->first = 0;\n    mq->msgCount = count;\n    mq->msg = msg;\n}\n\ns32 osSendMesg(OSMesgQueue* mq, OSMesg msg, s32 flag) {\n    if (mq == NULL) { return -1; }\n    if (mq->validCount >= mq->msgCount) {\n        (void)flag;\n        return -1; /* BLOCK defused: single-threaded bring-up */\n    }\n    mq->msg[(mq->first + mq->validCount) % mq->msgCount] = msg;\n    mq->validCount++;\n    return 0;\n}\n\ns32 osJamMesg(OSMesgQueue* mq, OSMesg msg, s32 flag) {\n    if (mq == NULL) { return -1; }\n    if (mq->validCount >= mq->msgCount) {\n        (void)flag;\n        return -1; /* BLOCK defused: single-threaded bring-up */\n    }\n    mq->first = (mq->first + mq->msgCount - 1) % mq->msgCount;\n    mq->msg[mq->first] = msg;\n    mq->validCount++;\n    return 0;\n}\n\ns32 osRecvMesg(OSMesgQueue* mq, OSMesg* msg, s32 flag) {\n    if (mq == NULL) { return -1; }\n    if (mq->validCount == 0) {\n        (void)flag;\n        return -1; /* BLOCK defused: single-threaded bring-up */\n    }\n    if (msg != NULL) {\n        *msg = mq->msg[mq->first];\n    }\n    mq->first = (mq->first + 1) % mq->msgCount;\n    mq->validCount--;\n    return 0;\n}\n\n",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__) && !defined(__3DS__)\n/* RGDS native cooperative message queue. Only the owning game thread\n * may access a queue. BLOCK requests that cannot complete synchronously\n * return -1, like the donor; the scheduler must arrange progress. */\nstatic int PortMq_Valid(const OSMesgQueue* mq) {\n    return mq != NULL && mq->msg != NULL && mq->msgCount > 0 &&\n           mq->first >= 0 && mq->first < mq->msgCount &&\n           mq->validCount >= 0 && mq->validCount <= mq->msgCount;\n}\nstatic int PortMq_Flag(s32 flag) {\n    return flag == OS_MESG_NOBLOCK || flag == OS_MESG_BLOCK;\n}\nvoid osCreateMesgQueue(OSMesgQueue* mq, OSMesg* msg, s32 count) {\n    if (mq == NULL) return;\n    mq->mtqueue = NULL;\n    mq->fullqueue = NULL;\n    mq->validCount = 0;\n    mq->first = 0;\n    mq->msgCount = (count > 0 && msg != NULL) ? count : 0;\n    mq->msg = mq->msgCount ? msg : NULL;\n}\ns32 osSendMesg(OSMesgQueue* mq, OSMesg msg, s32 flag) {\n    if (!PortMq_Flag(flag) || !PortMq_Valid(mq) || mq->validCount == mq->msgCount)\n        return -1;\n    /* Both indices are bounded s32, but their sum need not fit signed s32. */\n    u32 tail = ((u32)mq->first + (u32)mq->validCount) % (u32)mq->msgCount;\n    mq->msg[tail] = msg;\n    ++mq->validCount;\n    return 0;\n}\ns32 osJamMesg(OSMesgQueue* mq, OSMesg msg, s32 flag) {\n    if (!PortMq_Flag(flag) || !PortMq_Valid(mq) || mq->validCount == mq->msgCount)\n        return -1;\n    mq->first = mq->first == 0 ? mq->msgCount - 1 : mq->first - 1;\n    mq->msg[mq->first] = msg;\n    ++mq->validCount;\n    return 0;\n}\ns32 osRecvMesg(OSMesgQueue* mq, OSMesg* msg, s32 flag) {\n    if (!PortMq_Flag(flag) || !PortMq_Valid(mq) || mq->validCount == 0)\n        return -1;\n    if (msg != NULL) *msg = mq->msg[mq->first];\n    mq->first = mq->first == mq->msgCount - 1 ? 0 : mq->first + 1;\n    --mq->validCount;\n    return 0;\n}\n#else\nvoid osCreateMesgQueue(OSMesgQueue* mq, OSMesg* msg, s32 count) {\n    mq->validCount = 0;\n    mq->first = 0;\n    mq->msgCount = count;\n    mq->msg = msg;\n}\n\ns32 osSendMesg(OSMesgQueue* mq, OSMesg msg, s32 flag) {\n    if (mq == NULL) { return -1; }\n    if (mq->validCount >= mq->msgCount) {\n        (void)flag;\n        return -1; /* BLOCK defused: single-threaded bring-up */\n    }\n    mq->msg[(mq->first + mq->validCount) % mq->msgCount] = msg;\n    mq->validCount++;\n    return 0;\n}\n\ns32 osJamMesg(OSMesgQueue* mq, OSMesg msg, s32 flag) {\n    if (mq == NULL) { return -1; }\n    if (mq->validCount >= mq->msgCount) {\n        (void)flag;\n        return -1; /* BLOCK defused: single-threaded bring-up */\n    }\n    mq->first = (mq->first + mq->msgCount - 1) % mq->msgCount;\n    mq->msg[mq->first] = msg;\n    mq->validCount++;\n    return 0;\n}\n\ns32 osRecvMesg(OSMesgQueue* mq, OSMesg* msg, s32 flag) {\n    if (mq == NULL) { return -1; }\n    if (mq->validCount == 0) {\n        (void)flag;\n        return -1; /* BLOCK defused: single-threaded bring-up */\n    }\n    if (msg != NULL) {\n        *msg = mq->msg[mq->first];\n    }\n    mq->first = (mq->first + 1) % mq->msgCount;\n    mq->validCount--;\n    return 0;\n}\n#endif\n\n"
+        }
+      ]
+    }
+  ],
+  "transform": "Initialize all queue fields; reject invalid flags, unusable queue and full/empty; avoid signed ring overflow and retain full-width messages.",
+  "test": {
+    "positive": "Actual converted queue functions with real donor message/thread header; verify FIFO, jam, wrap, pointer values above 4 GiB, failure preserving state, initialization and malformed state.",
+    "negative": "Original leaves wait pointers uninitialized and accepts unsupported flags.",
+    "scope": "Single-owner cooperative donor model only. No thread scheduling, blocking wait, concurrent access, or hardware/audio acceptance."
+  }
+}

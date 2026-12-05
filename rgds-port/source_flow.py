@@ -190,6 +190,8 @@ def evidence(tree):
         ("gbi.f3dex2","Makefile.3ds","-DF3DEX_GBI_2"),
         ("gbi.positional-lighting","Makefile.3ds","-DF3DEX_GBI_PL"),
         ("dma.vrom","port/src/dma_shim.c","VromMapEntry"),
+        ("platform.libultra-mesg","port/src/ultra_shims.c","void osCreateMesgQueue("),
+        ("platform.libultra-clock","port/src/ultra_shims.c","static u64 TicksNow(void)"),
         ("audio.ndsp","port/src/audio_3ds.c","ndspWaveBuf"),
         ("touch.3ds","port/src/3ds_main.c","hidTouchRead("),
         ("save.flash","src/code/sys_flashrom.c","osFlashWriteArray("),
@@ -342,7 +344,7 @@ def plan(r,rules,lock,source):
         try:
             require(all(k in lock["detected"]["capabilities"] for k in rule["requires"]),
                     "required capability missing")
-            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1","overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1"),"unimplemented rule")
+            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1","overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1","platform.cooperative-mesg@1","platform.monotonic-clock@1"),"unimplemented rule")
             completed={x["rule"] for x in rows if x["status"] in ("applicable","already-adapted")}
             require(all(n in completed for n in rule.get("depends_on",[])),"rule dependency missing or blocked")
             choices=[c for c in rule["contexts"] if c["commit"]==r["source"]["commit"]]
@@ -367,7 +369,7 @@ def plan(r,rules,lock,source):
                 row["original_blob"]=blob(original)
             else:
                 require(path not in changes,"conflicting rule target")
-            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1","overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1")
+            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1","overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1","platform.cooperative-mesg@1","platform.monotonic-clock@1")
                                   else texrect(current,active_context))
             row.update(status=status,before_blob=blob(current),after_blob=blob(after),
                        test_profile=ctx.get("layout","texrect-only"))
@@ -1793,7 +1795,148 @@ def native_consumer_test(scratch,tree,source,row):
             "consumer_rejection":"PASS","scope":"bounded wire decoder" if yaz else "actual donor consumer region"},text
 
 
+def platform_fixture(tree,row,original=False):
+    s=(tree/row["path"]).read_text()
+    mm=row["gbi_header"].startswith("include/PR/")
+    types=row["gbi_header"].replace("gbi.h","ultratypes.h")
+    header="include/PR/os_message.h" if mm else "include/ultra64/message.h"
+    time_header="include/PR/os_time.h" if mm else "include/ultra64/time.h"
+    intro=("#define PORT_RGDS_NATIVE 1\n#define _LANGUAGE_C 1\n"
+           "#include <stddef.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n"
+           "#include <string.h>\n#include <time.h>\n"
+           '#include "'+types+'"\n#include "'+header+'"\n')
+    if row["test_profile"]=="platform-cooperative-mesg":
+        if original:
+            start=s.index("void osCreateMesgQueue(")
+            end=s.index("/* ------------------------------------------------------------------ */",start)
+            region=s[start:end]
+        else:
+            region=exact_region(s,"/* RGDS native cooperative message queue.","\n#else").rsplit("\n#else",1)[0]
+        mt="mtQueue" if mm else "mtqueue"
+        full="fullQueue" if mm else "fullqueue"
+        setup=r'''
+_Static_assert(sizeof(OSMesg)==8,"native message width");
+_Static_assert(sizeof(OSMesgQueue)==40,"native queue ABI");
+int main(void) {
+    OSMesgQueue q={0};
+    OSMesg slots[3]={0};
+    OSMesg a=(void*)(uintptr_t)UINT64_C(0x100000011);
+    OSMesg b=(void*)(uintptr_t)UINT64_C(0x200000022);
+    OSMesg c=(void*)(uintptr_t)UINT64_C(0x300000033);
+    OSMesg value=(void*)1;
+    q.'''+mt+r'''=(OSThread*)(uintptr_t)8;
+    q.'''+full+r'''=(OSThread*)(uintptr_t)16;
+    osCreateMesgQueue(&q,slots,3);
+'''
+        if original:
+            body=r'''
+    if(q.'''+mt+r'''==NULL||q.'''+full+r'''==NULL)return 1;
+    if(osSendMesg(&q,a,99)!=0)return 2;
+    return q.validCount!=1;
+}
+'''
+        else:
+            body=r'''
+    if(q.'''+mt+r'''||q.'''+full+r'''||q.validCount||q.first||q.msgCount!=3||q.msg!=slots)return 1;
+    if(osRecvMesg(&q,&value,OS_MESG_BLOCK)!=-1||value!=(void*)1)return 2;
+    if(osSendMesg(&q,a,99)!=-1||q.validCount)return 3;
+    if(osSendMesg(&q,a,OS_MESG_NOBLOCK)||osSendMesg(&q,b,OS_MESG_BLOCK))return 4;
+    if(osRecvMesg(&q,&value,OS_MESG_NOBLOCK)||value!=a)return 5;
+    if(osSendMesg(&q,c,OS_MESG_NOBLOCK)||osJamMesg(&q,a,OS_MESG_NOBLOCK))return 6;
+    if(osSendMesg(&q,c,OS_MESG_BLOCK)!=-1||osJamMesg(&q,c,OS_MESG_BLOCK)!=-1||q.validCount!=3)return 7;
+    if(osRecvMesg(&q,&value,OS_MESG_NOBLOCK)||value!=a||
+       osRecvMesg(&q,&value,OS_MESG_NOBLOCK)||value!=b||
+       osRecvMesg(&q,&value,OS_MESG_NOBLOCK)||value!=c)return 8;
+    if(osSendMesg(&q,NULL,OS_MESG_NOBLOCK)||osRecvMesg(&q,NULL,OS_MESG_NOBLOCK))return 9;
+    if(q.validCount)return 10;
+    osCreateMesgQueue(NULL,slots,3);
+    osCreateMesgQueue(&q,NULL,3);
+    if(q.msgCount||q.msg||osSendMesg(&q,a,0)!=-1)return 11;
+    osCreateMesgQueue(&q,slots,-1);
+    if(q.msgCount||osRecvMesg(&q,&value,0)!=-1)return 12;
+    osCreateMesgQueue(&q,slots,3);
+    q.first=3;
+    if(osSendMesg(&q,a,0)!=-1||osJamMesg(&q,a,0)!=-1)return 13;
+    q.first=0;q.validCount=-1;
+    if(osRecvMesg(&q,&value,0)!=-1||osSendMesg(&q,a,0)!=-1)return 14;
+    return osSendMesg(NULL,a,0)!=-1;
+}
+'''
+        return (intro+region+"\n"+setup+body).encode()
+    intro+='#include "'+time_header+'"\n'
+    if original:
+        # Preserve the original implementation and fake declaration layout
+        # only within this probe; bind the same libc clock using an adapter.
+        i=s.index("#ifdef __3DS__\nextern u64 svcGetSystemTick(void);")
+        j=s.index("\n\n",s.index("u32 osGetCount(void)",i))
+        region=s[i:j]
+        adapter=r'''
+struct PortTimespec { long tv_sec; long tv_nsec; };
+static int PortClock_Legacy(int clk,struct PortTimespec* ts) {
+    struct timespec value;
+    int rc=clock_gettime(clk,&value);
+    if(!rc){ts->tv_sec=value.tv_sec;ts->tv_nsec=value.tv_nsec;}
+    return rc;
+}
+#define clock_gettime PortClock_Legacy
+#define PORT_CLOCK_MONOTONIC CLOCK_MONOTONIC
+'''
+        body=r'''
+int main(void) {
+    OSTime target=osGetTime()+UINT64_C(0x4000000000000000);
+    osSetTime(target);
+    return (osGetTime()-target)<UINT64_C(468750000);
+}
+'''
+        return (intro+adapter+region+"\n"+body).encode()
+    region=exact_region(s,"/* RGDS native clock:","\n#else").rsplit("\n#else",1)[0]
+    body=r'''
+_Static_assert(sizeof(OSTime)==8,"native tick ABI");
+int main(void) {
+    u64 ticks=0;
+    struct timespec ts={1,500000000};
+    if(!PortClock_FromTimespec(&ts,&ticks)||ticks!=70312500ULL)return 1;
+    ts.tv_sec=0;ts.tv_nsec=999999999;
+    if(!PortClock_FromTimespec(&ts,&ticks)||ticks!=46874999ULL)return 2;
+    ts.tv_nsec=1000000000L;
+    if(PortClock_FromTimespec(&ts,&ticks)||PortClock_FromTimespec(NULL,&ticks))return 3;
+    ts.tv_nsec=0;ts.tv_sec=-1;
+    if(PortClock_FromTimespec(&ts,&ticks)||PortClock_FromTimespec(&ts,NULL))return 4;
+    OSTime before=osGetTime();
+    u32 raw=osGetCount();
+    OSTime target=before+UINT64_C(0x4000000000000000);
+    osSetTime(target);
+    if(osGetTime()-target>=UINT64_C(468750000))return 5;
+    if((u32)(osGetCount()-raw)>=468750000u)return 6;
+    osSetTime(UINT64_MAX-100);
+    if(osGetTime()-(UINT64_MAX-100)>=UINT64_C(468750000))return 7;
+    return 0;
+}
+'''
+    return (intro+region+"\n"+body).encode()
+
+
+def platform_test(scratch,tree,source,row):
+    text=platform_fixture(tree,row)
+    p=scratch/"platform.c";exe=scratch/"platform"
+    flags=["-std=gnu11","-Wall","-Wextra","-Werror","-O1",
+           "-fsanitize=undefined","-fno-sanitize-recover=undefined",
+           "-I",str(tree),"-I",str(tree/"include")]
+    p.write_bytes(text)
+    subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)
+    # Extract original source, but use converted header ABI for the comparison.
+    p.write_bytes(platform_fixture(source,row,original=True))
+    subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)
+    return {"host_lp64":"PASS","ubsan":"PASS","negative_original":"PASS",
+            "platform_contract":"PASS","runtime_scheduler":"NOT RUN",
+            "scope":"real donor queue or clock region with real native headers"},text
+
+
 def rule_test(typedef, scratch, tree, source, row):
+    if row["test_profile"] in ("platform-cooperative-mesg","platform-monotonic-clock"):
+        return platform_test(scratch,tree,source,row)
     if row["test_profile"] in ("overlay-native-profile","overlay-kaleido-reset","wire-yaz0-bounded"):
         return native_consumer_test(scratch,tree,source,row)
     if row["test_profile"] in ("overlay-native-statics","overlay-native-load"):

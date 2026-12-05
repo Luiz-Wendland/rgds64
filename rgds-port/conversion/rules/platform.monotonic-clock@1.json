@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "id": "platform.monotonic-clock",
+  "version": 1,
+  "requires": [
+    "platform.libultra-clock"
+  ],
+  "depends_on": [
+    "platform.cooperative-mesg@1",
+    "abi.host-stdint@1",
+    "abi.host-libc-copy@1"
+  ],
+  "conflicts": [
+    "changed source revision",
+    "missing prerequisite"
+  ],
+  "origin": {
+    "description": "Replace handwritten libc time declarations and no-op epoch with typed monotonic host clock.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/port/src/ultra_shims.c",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/port/src/ultra_shims.c"
+    ]
+  },
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "port/src/ultra_shims.c",
+      "blob": "7a2a304011e6c7fa83df9359dd45ee0e67ac856a",
+      "after_rule": "platform.cooperative-mesg@1",
+      "layout": "platform-monotonic-clock",
+      "gbi_header": "include/PR/gbi.h",
+      "edits": [
+        {
+          "before": "/* freestanding bring-up: libc via implicit decls (32-bit: int==ptr) */\nextern int fprintf();\nextern void* stderr;\nstruct PortTimespec { long tv_sec; long tv_nsec; };\nextern int clock_gettime(int clk, struct PortTimespec* ts);\n#define PORT_CLOCK_MONOTONIC 1\nextern void* memset();",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__) && !defined(__3DS__)\n#include <stddef.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <time.h>\n#else\n/* freestanding bring-up: libc via implicit decls (32-bit: int==ptr) */\nextern int fprintf();\nextern void* stderr;\nstruct PortTimespec { long tv_sec; long tv_nsec; };\nextern int clock_gettime(int clk, struct PortTimespec* ts);\n#define PORT_CLOCK_MONOTONIC 1\nextern void* memset();\n#endif"
+        },
+        {
+          "before": "#ifdef __3DS__\nextern u64 svcGetSystemTick(void);\n/* OS_CLOCK_RATE ticks (46.875 MHz counter on N64) from the 268.111856 MHz system tick: tick * 46875000 / 268111856\n * as a 32.32 fixed-point product (clock_gettime's 64-bit software divisions were measurable on the Old 3DS) */\nstatic u64 TicksNow(void) {\n    const u64 k = 750905219ULL; /* 46875000 / 268111856 * 2^32 */\n    u64 t = svcGetSystemTick();\n    return (t >> 32) * k + (((t & 0xFFFFFFFFULL) * k) >> 32);\n}\n#else\nstatic u64 TicksNow(void) {\n    struct PortTimespec ts;\n    clock_gettime(PORT_CLOCK_MONOTONIC, &ts);\n    /* OS_CLOCK_RATE ticks (46.875 MHz counter on N64) */\n    return (u64)ts.tv_sec * 46875000ULL + (u64)ts.tv_nsec * 46875ULL / 1000000ULL;\n}\n#endif\n\n#ifndef __3DS__\n/* on 3DS, libctru provides osGetTime — avoid the symbol collision */\nOSTime osGetTime(void) { return TicksNow(); }\n#endif\nvoid osSetTime(OSTime t) { (void)t; }\nu32 osGetCount(void) { return (u32)TicksNow(); }",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__) && !defined(__3DS__)\n/* RGDS native clock: the hardware counter and logical osGetTime epoch\n * are separate. Unsigned arithmetic deliberately preserves N64 wrap. */\nstatic u64 sPortClockOffset;\nstatic int PortClock_FromTimespec(const struct timespec* ts, u64* ticks) {\n    if (ts == NULL || ticks == NULL || ts->tv_sec < 0 ||\n        ts->tv_nsec < 0 || ts->tv_nsec >= 1000000000L) return 0;\n    *ticks = (u64)ts->tv_sec * 46875000ULL +\n             (u64)ts->tv_nsec * 46875ULL / 1000000ULL;\n    return 1;\n}\nstatic u64 TicksNow(void) {\n    struct timespec ts;\n    u64 result;\n    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0 ||\n        !PortClock_FromTimespec(&ts, &result)) {\n        fprintf(stderr, \"[rgds-clock] monotonic clock unavailable\\n\");\n        abort();\n    }\n    return result;\n}\nOSTime osGetTime(void) { return TicksNow() + sPortClockOffset; }\nvoid osSetTime(OSTime t) { sPortClockOffset = t - TicksNow(); }\nu32 osGetCount(void) { return (u32)TicksNow(); }\n#else\n#ifdef __3DS__\nextern u64 svcGetSystemTick(void);\n/* OS_CLOCK_RATE ticks (46.875 MHz counter on N64) from the 268.111856 MHz system tick: tick * 46875000 / 268111856\n * as a 32.32 fixed-point product (clock_gettime's 64-bit software divisions were measurable on the Old 3DS) */\nstatic u64 TicksNow(void) {\n    const u64 k = 750905219ULL; /* 46875000 / 268111856 * 2^32 */\n    u64 t = svcGetSystemTick();\n    return (t >> 32) * k + (((t & 0xFFFFFFFFULL) * k) >> 32);\n}\n#else\nstatic u64 TicksNow(void) {\n    struct PortTimespec ts;\n    clock_gettime(PORT_CLOCK_MONOTONIC, &ts);\n    /* OS_CLOCK_RATE ticks (46.875 MHz counter on N64) */\n    return (u64)ts.tv_sec * 46875000ULL + (u64)ts.tv_nsec * 46875ULL / 1000000ULL;\n}\n#endif\n\n#ifndef __3DS__\n/* on 3DS, libctru provides osGetTime — avoid the symbol collision */\nOSTime osGetTime(void) { return TicksNow(); }\n#endif\nvoid osSetTime(OSTime t) { (void)t; }\nu32 osGetCount(void) { return (u32)TicksNow(); }\n#endif"
+        }
+      ]
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "port/src/ultra_shims.c",
+      "blob": "f0c52473552079924bed1def894a1a869ee4e98c",
+      "after_rule": "platform.cooperative-mesg@1",
+      "layout": "platform-monotonic-clock",
+      "gbi_header": "include/ultra64/gbi.h",
+      "edits": [
+        {
+          "before": "/* freestanding bring-up: libc via implicit decls (32-bit: int==ptr) */\nextern int fprintf();\nextern void* stderr;\nstruct PortTimespec { long tv_sec; long tv_nsec; };\nextern int clock_gettime(int clk, struct PortTimespec* ts);\n#define PORT_CLOCK_MONOTONIC 1\nextern void* memset();",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__) && !defined(__3DS__)\n#include <stddef.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <time.h>\n#else\n/* freestanding bring-up: libc via implicit decls (32-bit: int==ptr) */\nextern int fprintf();\nextern void* stderr;\nstruct PortTimespec { long tv_sec; long tv_nsec; };\nextern int clock_gettime(int clk, struct PortTimespec* ts);\n#define PORT_CLOCK_MONOTONIC 1\nextern void* memset();\n#endif"
+        },
+        {
+          "before": "#ifdef __3DS__\nextern u64 svcGetSystemTick(void);\n/* OS_CLOCK_RATE ticks (46.875 MHz counter on N64) from the 268.111856 MHz system tick: tick * 46875000 / 268111856\n * as a 32.32 fixed-point product (clock_gettime's 64-bit software divisions were measurable on the Old 3DS) */\nstatic u64 TicksNow(void) {\n    const u64 k = 750905219ULL; /* 46875000 / 268111856 * 2^32 */\n    u64 t = svcGetSystemTick();\n    return (t >> 32) * k + (((t & 0xFFFFFFFFULL) * k) >> 32);\n}\n#else\nstatic u64 TicksNow(void) {\n    struct PortTimespec ts;\n    clock_gettime(PORT_CLOCK_MONOTONIC, &ts);\n    /* OS_CLOCK_RATE ticks (46.875 MHz counter on N64) */\n    return (u64)ts.tv_sec * 46875000ULL + (u64)ts.tv_nsec * 46875ULL / 1000000ULL;\n}\n#endif\n\n#ifndef __3DS__\n/* on 3DS, libctru provides osGetTime — avoid the symbol collision */\nOSTime osGetTime(void) { return TicksNow(); }\n#endif\nvoid osSetTime(OSTime t) { (void)t; }\nu32 osGetCount(void) { return (u32)TicksNow(); }",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__) && !defined(__3DS__)\n/* RGDS native clock: the hardware counter and logical osGetTime epoch\n * are separate. Unsigned arithmetic deliberately preserves N64 wrap. */\nstatic u64 sPortClockOffset;\nstatic int PortClock_FromTimespec(const struct timespec* ts, u64* ticks) {\n    if (ts == NULL || ticks == NULL || ts->tv_sec < 0 ||\n        ts->tv_nsec < 0 || ts->tv_nsec >= 1000000000L) return 0;\n    *ticks = (u64)ts->tv_sec * 46875000ULL +\n             (u64)ts->tv_nsec * 46875ULL / 1000000ULL;\n    return 1;\n}\nstatic u64 TicksNow(void) {\n    struct timespec ts;\n    u64 result;\n    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0 ||\n        !PortClock_FromTimespec(&ts, &result)) {\n        fprintf(stderr, \"[rgds-clock] monotonic clock unavailable\\n\");\n        abort();\n    }\n    return result;\n}\nOSTime osGetTime(void) { return TicksNow() + sPortClockOffset; }\nvoid osSetTime(OSTime t) { sPortClockOffset = t - TicksNow(); }\nu32 osGetCount(void) { return (u32)TicksNow(); }\n#else\n#ifdef __3DS__\nextern u64 svcGetSystemTick(void);\n/* OS_CLOCK_RATE ticks (46.875 MHz counter on N64) from the 268.111856 MHz system tick: tick * 46875000 / 268111856\n * as a 32.32 fixed-point product (clock_gettime's 64-bit software divisions were measurable on the Old 3DS) */\nstatic u64 TicksNow(void) {\n    const u64 k = 750905219ULL; /* 46875000 / 268111856 * 2^32 */\n    u64 t = svcGetSystemTick();\n    return (t >> 32) * k + (((t & 0xFFFFFFFFULL) * k) >> 32);\n}\n#else\nstatic u64 TicksNow(void) {\n    struct PortTimespec ts;\n    clock_gettime(PORT_CLOCK_MONOTONIC, &ts);\n    /* OS_CLOCK_RATE ticks (46.875 MHz counter on N64) */\n    return (u64)ts.tv_sec * 46875000ULL + (u64)ts.tv_nsec * 46875ULL / 1000000ULL;\n}\n#endif\n\n#ifndef __3DS__\n/* on 3DS, libctru provides osGetTime — avoid the symbol collision */\nOSTime osGetTime(void) { return TicksNow(); }\n#endif\nvoid osSetTime(OSTime t) { (void)t; }\nu32 osGetCount(void) { return (u32)TicksNow(); }\n#endif"
+        }
+      ]
+    }
+  ],
+  "transform": "Use actual hosted time.h/stdio.h/stdlib.h, checked timespec conversion to 46.875 MHz ticks, separate raw count from logical epoch.",
+  "test": {
+    "positive": "Actual converted clock functions; exact golden timespec ticks, invalid timespec, real monotonic clock and osSetTime offset, wrap and raw count invariance.",
+    "negative": "Original osSetTime is a no-op.",
+    "scope": "Clock boundary only; timer delivery, scheduler, thread ownership, frame cadence and runtime integration remain unverified."
+  }
+}

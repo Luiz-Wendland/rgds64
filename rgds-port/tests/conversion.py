@@ -143,7 +143,11 @@ def main():
             for index,name in enumerate(r["rules"][5:],5):
                 row=next(x for x in result["rules"] if x["rule"]==name)
                 assert all(row["tests"][key]=="PASS" for key in ("host_lp64","ubsan"))
-                if name in ("overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1"):
+                if name.startswith("platform."):
+                    assert row["tests"]["platform_contract"]=="PASS"
+                    assert row["tests"]["negative_original"]=="PASS"
+                    assert row["tests"]["runtime_scheduler"]=="NOT RUN"
+                elif name in ("overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1"):
                     assert row["tests"]["consumer_rejection"]=="PASS"
                     if name!="wire.yaz0-bounded@1":
                         assert row["tests"]["negative_original"]=="PASS"

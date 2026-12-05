@@ -43,7 +43,9 @@
     "overlay.actor-profile@1",
     "overlay.effect-profile@1",
     "overlay.kaleido-reset@1",
-    "wire.yaz0-bounded@1"
+    "wire.yaz0-bounded@1",
+    "platform.cooperative-mesg@1",
+    "platform.monotonic-clock@1"
   ],
   "dependencies": {
     "resolved": [],
@@ -60,6 +62,7 @@
     "P1.4 second lot: native DMA public API and request fields, checked wide sizes and typed ROM loading. Audit remaining DMA/PI call sites, queue failure handling, overlays, real generated blob lengths, endian/alignment and ROM-free store; audit legacy bzero/bcopy definitions before full link.",
     "P1.4 third lot: audited generated VROM metadata and native array count. Linked native storage extents and adjusted symbol bases remain a final asset/link gate; do not equate VROM length with allocated native bytes.",
     "P1.4 fourth lot: checked native overlay reset and load ABI. Final native section generation and weak-pair completeness, actor/profile/pause/transition call sites, initialization ordering and actual game link remain blocked; no MIPS relocation is allowed in the native shim.",
-    "P1.4 fifth lot: native profile identity, pause/player overlay reset and bounded Yaz0 decoder. Full-title build must select bounded preparer API and exclude legacy compressed-ROM callers; linked native extents and asset-specific wire layouts remain unverified."
+    "P1.4 fifth lot: native profile identity, pause/player overlay reset and bounded Yaz0 decoder. Full-title build must select bounded preparer API and exclude legacy compressed-ROM callers; linked native extents and asset-specific wire layouts remain unverified.",
+    "P1.5 platform API first lot: cooperative native queue and monotonic clock; real timer delivery, blocking scheduler/thread contracts, PI/AI, platform API selection and full runtime remain open."
   ]
 }
