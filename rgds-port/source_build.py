@@ -36,7 +36,7 @@ def build(game,workspace,sdk,verify_elf,verify_sdk,downloads=None):
     with tempfile.TemporaryDirectory(prefix=".rgds-build-",dir=workspace) as td:
         stage=Path(td)
         probe=stage/"abi-probe"
-        flags=["-mcpu=cortex-a55","-std=gnu11","-Werror","-I",str(tree)]
+        flags=["-mcpu=cortex-a55","-std=gnu11","-Werror","-I",str(tree),"-I",str(tree/"include")]
         rc,log=command([cc,*flags,workspace/"conversion/probe.c","-o",probe])
         flow.require(rc==0,"ABI probe link failed:\n"+log)
         elf=verify_elf(probe,sdk,())

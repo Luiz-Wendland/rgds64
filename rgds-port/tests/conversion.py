@@ -86,7 +86,7 @@ def main():
                 cc=sdk_paths(sdk,("CMAKE_C_COMPILER",))["CMAKE_C_COMPILER"]
                 elf=base/(game+"-probe")
                 subprocess.run([str(cc),"-mcpu=cortex-a55","-std=c11","-Werror",
-                                "-I",str(work/"conversion/tree"),str(work/"conversion/probe.c"),"-o",str(elf)],check=True)
+                                "-I",str(work/"conversion/tree"),"-I",str(work/"conversion/tree/include"),str(work/"conversion/probe.c"),"-o",str(elf)],check=True)
                 report=cli("check",game,"--sdk",sdk,"--elf",elf,"--kind","probe",
                            *(["--downloads",args.downloads] if args.downloads else []))
                 assert report["build_kind"]=="probe" and not report["rom_free_proven"]

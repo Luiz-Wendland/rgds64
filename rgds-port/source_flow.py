@@ -365,11 +365,11 @@ def rule_test(typedef, scratch, tree, source, row):
     flags=["-std=gnu11","-Wall","-Wextra","-Werror"]
     if full:
         flags+=["-Wno-unused-parameter","-Wno-missing-braces"]
-        bad=subprocess.run(["cc",*flags,"-I",str(source),"-c",str(p),"-o",str(scratch/"bad.o")],
+        bad=subprocess.run(["cc",*flags,"-I",str(source),"-I",str(source/"include"),"-c",str(p),"-o",str(scratch/"bad.o")],
                            text=True,capture_output=True)
         require(bad.returncode!=0 and "Gfx packet stride" in bad.stderr,
-                "original donor must fail Gfx stride assertion, not only an unrelated compile error")
-    subprocess.run(["cc",*flags,"-I",str(tree),str(p),"-o",str(exe)],check=True)
+                "original donor must fail Gfx stride assertion; compiler exit %d:\n%s" % (bad.returncode,bad.stderr))
+    subprocess.run(["cc",*flags,"-I",str(tree),"-I",str(tree/"include"),str(p),"-o",str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
     return {"host_lp64":"PASS","negative_original":"PASS" if full else "NOT RUN",
             "scope":"actual complete GBI header and selected command macros" if full else
