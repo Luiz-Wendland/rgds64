@@ -36,7 +36,8 @@ def engine_identity():
             "source_platform_sha256": digest(Path(__file__).with_name("source_platform.py").read_bytes()),
             "source_graph_sha256": digest(Path(__file__).with_name("source_graph.py").read_bytes()),
             "source_diagnose_sha256": digest(Path(__file__).with_name("source_diagnose.py").read_bytes()),
-            "source_title_abi_sha256": digest(Path(__file__).with_name("source_title_abi.py").read_bytes())}
+            "source_title_abi_sha256": digest(Path(__file__).with_name("source_title_abi.py").read_bytes()),
+            "source_message_sha256": digest(Path(__file__).with_name("source_message.py").read_bytes())}
 
 def blob(data):
     return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
@@ -348,7 +349,7 @@ def plan(r,rules,lock,source):
         try:
             require(all(k in lock["detected"]["capabilities"] for k in rule["requires"]),
                     "required capability missing")
-            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1","overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1","platform.cooperative-mesg@1","platform.monotonic-clock@1","platform.cooperative-timers@1","platform.native-sleep@1","platform.mm-sleep-header@1","platform.mm-sleep-stubs@1","platform.typed-scheduler@1","platform.pi-ai-boundary@1","platform.ai-native-submit@1","platform.thread-boundary@1","platform.flashrom-boundary@1","abi.oot-hosted-constants@1","address.oot-icon-vrom@1","address.mm-segment-storage@1"),"unimplemented rule")
+            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1","overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1","platform.cooperative-mesg@1","platform.monotonic-clock@1","platform.cooperative-timers@1","platform.native-sleep@1","platform.mm-sleep-header@1","platform.mm-sleep-stubs@1","platform.typed-scheduler@1","platform.pi-ai-boundary@1","platform.ai-native-submit@1","platform.thread-boundary@1","platform.flashrom-boundary@1","abi.oot-hosted-constants@1","address.oot-icon-vrom@1","address.mm-segment-storage@1","assets.mm-message-types@1","assets.mm-message-consumer@1"),"unimplemented rule")
             completed={x["rule"] for x in rows if x["status"] in ("applicable","already-adapted")}
             require(all(n in completed for n in rule.get("depends_on",[])),"rule dependency missing or blocked")
             choices=[c for c in rule["contexts"] if c["commit"]==r["source"]["commit"]]
@@ -373,7 +374,7 @@ def plan(r,rules,lock,source):
                 row["original_blob"]=blob(original)
             else:
                 require(path not in changes,"conflicting rule target")
-            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1","overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1","platform.cooperative-mesg@1","platform.monotonic-clock@1","platform.cooperative-timers@1","platform.native-sleep@1","platform.mm-sleep-header@1","platform.mm-sleep-stubs@1","platform.typed-scheduler@1","platform.pi-ai-boundary@1","platform.ai-native-submit@1","platform.thread-boundary@1","platform.flashrom-boundary@1","abi.oot-hosted-constants@1","address.oot-icon-vrom@1","address.mm-segment-storage@1")
+            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1","overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1","platform.cooperative-mesg@1","platform.monotonic-clock@1","platform.cooperative-timers@1","platform.native-sleep@1","platform.mm-sleep-header@1","platform.mm-sleep-stubs@1","platform.typed-scheduler@1","platform.pi-ai-boundary@1","platform.ai-native-submit@1","platform.thread-boundary@1","platform.flashrom-boundary@1","abi.oot-hosted-constants@1","address.oot-icon-vrom@1","address.mm-segment-storage@1","assets.mm-message-types@1","assets.mm-message-consumer@1")
                                   else texrect(current,active_context))
             row.update(status=status,before_blob=blob(current),after_blob=blob(after),
                        test_profile=ctx.get("layout","texrect-only"))
@@ -2556,6 +2557,9 @@ def platform_thread_flash_test(scratch,tree,source,row):
 
 
 def rule_test(typedef, scratch, tree, source, row):
+    if row["test_profile"] in ("title-mm-message-types","title-mm-message-consumer"):
+        import source_message
+        return source_message.check(scratch,tree,source,row)
     if row["test_profile"] in ("title-oot-constants","title-oot-icon-vrom","title-mm-segments"):
         import source_title_abi
         return source_title_abi.check(scratch,tree,source,row)

@@ -55,7 +55,9 @@
     "platform.ai-native-submit@1",
     "platform.thread-boundary@1",
     "platform.flashrom-boundary@1",
-    "address.mm-segment-storage@1"
+    "address.mm-segment-storage@1",
+    "assets.mm-message-types@1",
+    "assets.mm-message-consumer@1"
   ],
   "dependencies": {
     "resolved": [],

@@ -181,7 +181,7 @@ def missing_header_candidates(headers,graph):
         n=name.replace("\\","/")
         if n in ("3ds.h","citro3d.h","citro2d.h") or n.startswith(("3ds/","citro3d/")):
             kind="legacy-platform-header"
-        elif n.startswith(("assets/","extracted/","build/")):
+        elif n.startswith(("assets/","extracted/","build/","text/")):
             kind="asset-or-generated-header"
         else:kind="unattributed-header"
         # A same-directory declared missing asset source is evidence of

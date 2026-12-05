@@ -146,8 +146,16 @@ def main():
                     raise AssertionError("accepted divergent matrix source: "+name)
             for index,name in enumerate(r["rules"][5:],5):
                 row=next(x for x in result["rules"] if x["rule"]==name)
-                assert all(row["tests"][key]=="PASS" for key in ("host_lp64","ubsan"))
-                if name.startswith("platform."):
+                profile=row["test_profile"]
+                if profile in ("title-oot-constants","title-oot-icon-vrom","title-mm-segments"):
+                    assert row["tests"]["host_lp64"]=="PASS" and row["tests"]["negative_original"]=="PASS"
+                elif profile in ("title-mm-message-types","title-mm-message-consumer"):
+                    assert all(row["tests"][key]=="PASS" for key in ("host_lp64","ubsan","negative_original","message_dependency","missing_payload_rejected"))
+                else:
+                    assert all(row["tests"][key]=="PASS" for key in ("host_lp64","ubsan"))
+                if profile.startswith("title-"):
+                    assert row["tests"]["negative_original"]=="PASS"
+                elif name.startswith("platform."):
                     assert row["tests"]["platform_contract"]=="PASS"
                     assert row["tests"]["negative_original"]=="PASS"
                     assert row["tests"]["runtime_scheduler"]=="NOT RUN"

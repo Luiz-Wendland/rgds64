@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "assets.mm-message-consumer",
+  "requires": [
+    "abi.legacy-n64-scalars"
+  ],
+  "conflicts": [
+    "unsupported source revision or changed blob",
+    "missing prerequisite"
+  ],
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "src/code/z_message.c",
+      "blob": "4cbd1b680bd2d7e88b6ab9df812c934ca5c9124d",
+      "layout": "title-mm-message-consumer",
+      "edits": [
+        {
+          "before": "#include \"message_data_static.h\"",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#define RGDS_MM_MESSAGE_DECLARATIONS 1\n#endif\n#include \"message_data_static.h\"\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#undef RGDS_MM_MESSAGE_DECLARATIONS\n#endif"
+        }
+      ]
+    }
+  ],
+  "depends_on": [
+    "assets.mm-message-types@1"
+  ],
+  "origin": {
+    "description": "Public pinned donor source, first-failure dependency evidence from public P1.6 CI.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/src/code/z_message.c"
+    ]
+  },
+  "transform": "Opt in to real generated declarations at the actual message table consumer, after global.h; absent ROM-derived inputs remain hard errors.",
+  "test": {
+    "positive": "Native type-only and late declaration opt-in on original pinned headers.",
+    "negative": "Original, missing opt-in data and legacy mode reject absent text.",
+    "scope": "Native header and consumer boundary only; no actual generated messages or title link."
+  }
+}

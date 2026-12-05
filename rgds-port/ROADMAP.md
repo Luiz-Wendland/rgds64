@@ -56,3 +56,5 @@ P1.6 accepted at cccbec9 / CI 47522988687 (attempt 2). P1.7.1 offline receipt pr
 P1.7.2 first source closure lot: exact OoT hosted math/assertion and icon VROM header fixes, MM native segment storage declaration. Positive and negative region probes passed on host; full donor compilation remains unverified. Do not mark this phase complete while actual title selection, generated assets and native link remain blocked.
 
 P1.7.4 combined nonzero-marker AArch64 fixture passed on host with the exact existing static lowering/sealing implementation. Actual title link and VROM/asset provenance still blocked; no new SDK CI, no full-game claim.
+
+P1.7.2 MM message type/payload split implemented (two exact donor rules), host positive/negative/UBSan controls passed. No generated text was copied or invented. Full candidate coverage after the split and actual title link remain pending.
