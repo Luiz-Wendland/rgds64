@@ -166,10 +166,11 @@ def build(game,workspace,sdk,verify_elf,verify_sdk,downloads=None):
     return receipt
 
 
-def prepare_objects(game,workspace,sdk,selection_path,verify_sdk,destination=None,cache_dir=None,downloads=None,jobs=None):
+def prepare_objects(game,workspace,sdk,selection_path,verify_sdk,destination=None,cache_dir=None,downloads=None,jobs=None,include_runtime=False,runtime_root=None):
     """Prepare incremental, provenance-verified AArch64 ET_REL objects from reviewed selection."""
     import source_link
     import source_object_inputs
+    import source_runtime
     r,_,lock,_=flow.checked(game,workspace)
     report=flow.convert(game,workspace)
     tree=workspace/"conversion/tree"
@@ -240,18 +241,67 @@ def prepare_objects(game,workspace,sdk,selection_path,verify_sdk,destination=Non
     sdk_id={"release":sdk_receipt["release"],"provenance_sha256":sdk_receipt["provenance_sha256"]}
     rules_id={"converted_tree":report["converted_tree"],"rule_order":report["rule_order"]}
 
+    runtime_meta=None
+    if include_runtime:
+        flow.require(all(not name.startswith(source_runtime.RUNTIME_UNIT_PREFIX) for name in included),
+                     "selection unit collides with runtime prefix")
+        rt_root,rt_files,_=source_runtime.runtime_manifest(runtime_root)
+        flags+=["-isystem",str((rt_root/"include").resolve())]
+        approved_inputs["runtime"]=(rt_root,rt_files)
+
     with tempfile.TemporaryDirectory(prefix=".rgds-gen-headers-",dir=out_root) as td:
+        stage=Path(td)
         header_receipts={}
         if "source_graph" in report:
             import source_asset_headers
-            header_root,header_receipts=source_asset_headers.generate(tree,Path(td),report["source_graph"])
+            header_root,header_receipts=source_asset_headers.generate(tree,stage,report["source_graph"])
             if header_root is not None:
                 flags+=["-I",str(header_root.resolve())]
                 approved_inputs["generated"]=source_object_inputs.manifest(header_root)
-        rows=source_link.compile_units(
-            [cc],tree,included,objects_dir,flags,approved_inputs,
-            cache_dir=resolved_cache,sdk_id=sdk_id,rules_id=rules_id,stats=stats,jobs=jobs,
-        )
+        if not include_runtime:
+            rows=source_link.compile_units(
+                [cc],tree,included,objects_dir,flags,approved_inputs,
+                cache_dir=resolved_cache,sdk_id=sdk_id,rules_id=rules_id,stats=stats,jobs=jobs,
+            )
+        else:
+            donor_dir=stage/"donor-objects"
+            rt_dir=stage/"runtime-objects"
+            merged_dir=stage/"merged-objects"
+            donor_rows=source_link.compile_units(
+                [cc],tree,included,donor_dir,flags,approved_inputs,
+                cache_dir=resolved_cache,sdk_id=sdk_id,rules_id=rules_id,stats=stats,jobs=jobs,
+            )
+            rt_rows,runtime_meta=source_runtime.compile_runtime(
+                [cc],rt_dir,sdk,runtime_root=runtime_root,cache_dir=resolved_cache,sdk_id=sdk_id,jobs=jobs,
+            )
+            merged_dir.mkdir()
+            combined={}
+            for k,v in donor_rows.items():
+                combined[k]=(donor_dir,v)
+            for k,v in rt_rows.items():
+                combined[source_runtime.RUNTIME_UNIT_PREFIX+k]=(rt_dir,v)
+            rows={}
+            for index,(unit_name,(src_dir,row)) in enumerate(sorted(combined.items())):
+                new_obj="%05d.o"%index
+                (src_dir/row["object"]).rename(merged_dir/new_obj)
+                new_row=dict(row)
+                new_row["object"]=new_obj
+                rows[unit_name]=new_row
+            merged_dir.rename(objects_dir)
+            rt_stats=runtime_meta["cache"]
+            stats={
+                "donor":dict(stats),
+                "runtime":dict(rt_stats),
+                "hits":stats["hits"]+rt_stats["hits"],
+                "misses":stats["misses"]+rt_stats["misses"],
+                "total":stats["total"]+rt_stats["total"],
+                "jobs":stats["jobs"],
+                "reused_units":stats["reused_units"]+[source_runtime.RUNTIME_UNIT_PREFIX+u for u in rt_stats["reused_units"]],
+                "compiled_units":stats["compiled_units"]+[source_runtime.RUNTIME_UNIT_PREFIX+u for u in rt_stats["compiled_units"]],
+            }
+            runtime_meta["providers"]=source_runtime.provider_accounting(
+                included.keys(),report.get("rule_order"),include_runtime=True
+            )
 
     receipt={
         "schema":1,
@@ -273,6 +323,8 @@ def prepare_objects(game,workspace,sdk,selection_path,verify_sdk,destination=Non
         "rom_free_proven":False,
         "release_allowed":False,
     }
+    if runtime_meta is not None:
+        receipt["runtime"]=runtime_meta
     receipt_path.write_bytes(flow.canonical(receipt))
     return receipt
 
@@ -329,5 +381,7 @@ def link_candidate(game,workspace,sdk,preparation_path,verify_elf,verify_sdk,des
         "rom_free_proven":False,
         "release_allowed":False,
     }
+    if "runtime" in prep:
+        receipt["runtime"]=prep["runtime"]
     receipt_path.write_bytes(flow.canonical(receipt))
     return receipt

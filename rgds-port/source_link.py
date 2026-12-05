@@ -323,9 +323,9 @@ def link_objects(cc, objects, rows, destination, link_flags, audit=None):
         dyn = run(["readelf", "-dW", original], stage)
         need(not re.search(rb"\bPIE\b", dyn), "unexpected PIE flag in linked ELF")
         import source_static
-        img = source_static.Image(data, 183)  # require non-PIE ET_EXEC and low PT_LOAD placement
-        need(all(0 < va and end <= 0x100000000 for va, end, _, _, _ in img.loads),
-             "PT_LOAD exceeds 32-bit GBI address space")
+        img = source_static.Image(data, 183)  # require non-PIE ET_EXEC and [0x10000000, 0x80000000) PT_LOAD placement
+        need(all(source_static.LOW <= va and end <= source_static.HIGH for va, end, _, _, _ in img.loads),
+             "PT_LOAD outside strict [0x10000000, 0x80000000) GBI address space")
         before = sha(data)
         if total:
             data, seal = source_static.patch_bytes(data, 183, total)
@@ -343,6 +343,7 @@ def link_objects(cc, objects, rows, destination, link_flags, audit=None):
         final.rename(destination)
     return {"schema": 1, "object_count": len(inputs), "static_records": total,
             "elf_type": "ET_EXEC", "pie": False, "gbi_32bit_address_compatible": True,
+            "pt_load_bounds": {"min": source_static.LOW, "max": source_static.HIGH},
             "unsealed_sha256": before, "elf_sha256": sha(data), "seal": seal,
             "audit": checked, "rom_free_proven": False, "release_allowed": False,
             "scope": "native link primitive, not a title or release acceptance"}

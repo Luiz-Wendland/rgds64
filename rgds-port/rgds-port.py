@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from rgds_sdk import RELEASE_HASHES, sdk_paths, sdk_release
 import source_flow
 import source_build
+import source_runtime
 
 HEX = re.compile(r"[0-9a-f]{64}")
 NEEDED = re.compile(r"\(NEEDED\).*?\[([^\]]+)\]")
@@ -325,6 +326,15 @@ def main():
     p.add_argument("--cache-dir",type=Path)
     p.add_argument("--downloads",type=Path)
     p.add_argument("--jobs",type=int)
+    p.add_argument("--include-runtime",action="store_true")
+    p.add_argument("--runtime-root",type=Path)
+    p=sub.add_parser("prepare-runtime",help="incrementally prepare provenance-verified P2.1 shared runtime ET_REL objects")
+    p.add_argument("--sdk",required=True,type=Path)
+    p.add_argument("--output",required=True,type=Path)
+    p.add_argument("--runtime-root",type=Path)
+    p.add_argument("--cache-dir",type=Path)
+    p.add_argument("--downloads",type=Path)
+    p.add_argument("--jobs",type=int)
     p=sub.add_parser("link-objects",help="link approved prepared objects into a non-PIE AArch64 ET_EXEC ELF")
     p.add_argument("game")
     p.add_argument("--workspace",required=True,type=Path)
@@ -396,6 +406,14 @@ def main():
                 args.game,args.workspace.resolve(strict=True),
                 args.sdk.resolve(strict=True),args.selection.resolve(strict=True),
                 sdk_check,destination=args.output,cache_dir=args.cache_dir,
+                downloads=args.downloads,jobs=args.jobs,
+                include_runtime=args.include_runtime,runtime_root=args.runtime_root)
+            print(json.dumps(result,indent=2,sort_keys=True))
+            return 0
+        if args.command=="prepare-runtime":
+            result=source_runtime.prepare_runtime(
+                args.sdk.resolve(strict=True),sdk_check,args.output,
+                runtime_root=args.runtime_root,cache_dir=args.cache_dir,
                 downloads=args.downloads,jobs=args.jobs)
             print(json.dumps(result,indent=2,sort_keys=True))
             return 0
