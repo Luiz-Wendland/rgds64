@@ -357,7 +357,7 @@ def full_fixture(header):
     # header expects its own types first; do not import its legacy size_t.
     types=header.replace("gbi.h","ultratypes.h")
     return ("#include <stddef.h>\n#include <stdint.h>\n"
-            "#define _LANGUAGE_C 1\n#define _SIZE_T 1\n#define F3DEX_GBI_2 1\n"
+            "#define _LANGUAGE_C 1\n#ifndef _SIZE_T\n#define _SIZE_T\n#endif\n#define F3DEX_GBI_2 1\n"
             + ("#define F3DEX_GBI_PL 1\n" if header.startswith("include/PR/") else "")
             + "#define GBI_DOWHILE 1\n#include \""+types+"\"\n#include \""+header+"\"\n"
             + '_Static_assert(sizeof(Gfx)==8,"Gfx packet stride");\n'
