@@ -321,7 +321,16 @@ def main():
             print(json.dumps(source_flow.execute(args), indent=2, sort_keys=True))
             return 0
         require(args.sdk is not None, "provide --sdk for ABI/package check or --workspace for source check")
-        r = recipe(args.game)
+        conversion_recipe = source_flow.CAT / "recipes" / (args.game + ".json")
+        if re.fullmatch(r"[a-z0-9-]+",args.game) and conversion_recipe.is_file():
+            cr, rh = source_flow.read_recipe(args.game)
+            require(args.command=="check" and args.elf and args.kind=="probe" and not args.zip,
+                    "conversion-only recipe supports --elf --kind probe; no game packaging yet")
+            r={"game":cr["game"],"source":cr["source"],"donor_commit":cr["source"]["commit"],
+               "recipe_sha256":rh,"sdk":{"target":"0.6.0","historical":["0.5.3.6"]},
+               "build_kind":"probe","required_needed":[]}
+        else:
+            r = recipe(args.game)
         sdk = sdk_check(args.sdk, r, args.historical, args.downloads)
         result = {"schema": 1, "game": r["game"], "source_commit": r["source"]["commit"],
                   "donor_commit": r["donor_commit"], "recipe_sha256": r["recipe_sha256"],

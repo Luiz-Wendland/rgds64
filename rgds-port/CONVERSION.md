@@ -1,0 +1,16 @@
+# RGDS-Port source portability SDK
+
+Goal: a source-oriented native recompilation workflow, inspired by the tooling/runtime separation of static recompilation SDKs such as ReXGlue, not a binary translator, emulator or blanket promise of automatic porting. Input is authorized source code, not an executable. Rules accumulate verified corrections; game adapters supply actual game semantics. One CLI and internal module boundaries until real consumers justify splitting libraries.
+
+First conversion milestone: MM 3DS and public OoT 3DS reference, one narrow wire-ABI correction. No code from the private OoT repo copied and no changes to its active branch. Family detection uses positive source markers rather than CPU names; current detector is deliberately scoped to Zelda3DS and does not yet infer an arbitrary build graph. Unresolved dependencies and manual game work remain in each lock/report.
+
+```sh
+python3 rgds-port/rgds-port.py import mm --workspace /tmp/mm-rgds-work
+python3 rgds-port/rgds-port.py check mm --workspace /tmp/mm-rgds-work
+python3 rgds-port/rgds-port.py convert mm --workspace /tmp/mm-rgds-work --dry-run
+python3 rgds-port/rgds-port.py convert mm --workspace /tmp/mm-rgds-work
+```
+
+For an existing donor clone, pass --donor /path/to/clone; the exact commit tree is used, not dirty checkout state. Outputs: lock.json, original source snapshot, conversion/tree, conversion.diff, report.json and extracted ABI probe source. A repeat must yield identical converted Git tree identity and report. No execution of donor code. CI cross-links the isolated ABI probe and checks the same verifier used by SM64. This is not an MM game build or installable package.
+
+Next: expand only rules proven against actual donor revisions and whole-header/decoder fixtures, then demonstrate the same conversion machinery on a Miyoo64 rule. Full ROM-free native link, game-specific runtime, package acceptance and hardware tests remain gates. Single ZIP ARM64 for explicitly tested BananaOS releases, not "multiplatform".

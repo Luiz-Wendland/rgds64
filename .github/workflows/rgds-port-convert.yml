@@ -1,0 +1,45 @@
+name: RGDS-Port capability conversion
+on:
+  push:
+    branches: ['feat/rgds-port-convert']
+    paths: ['rgds-port/**', '.github/workflows/rgds-port-convert.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  convert:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: andresac90/mm-64-3ds-port
+          ref: f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8
+          path: donor/mm
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Andresac90/OOT-64-3DS-Port
+          ref: 2e5f586466b95fd64eb82914a1fc5e83e3de3f94
+          path: donor/oot
+          persist-credentials: false
+      - name: Install SDK and host fixture dependencies
+        run: sudo apt-get update && sudo apt-get install -y gcc clang lld binutils squashfs-tools curl xz-utils
+      - name: Verify existing SDK and ZIP regression suite
+        run: |
+          python3 rgds-port/tests/native-sdk.py
+          python3 rgds-port/tests/verifier.py
+      - name: Prepare pinned release SDK
+        run: bash rgds-port/tools/banana-sdk.sh "$RUNNER_TEMP/downloads" "$RUNNER_TEMP/sdk" 0.6.0
+      - name: Convert exact donor snapshots twice and link ARM64 probes
+        run: |
+          python3 rgds-port/tests/conversion.py --mm "$PWD/donor/mm" --oot "$PWD/donor/oot" \
+            --sdk "$RUNNER_TEMP/sdk" --downloads "$RUNNER_TEMP/downloads" --report-dir "$RUNNER_TEMP/reports"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: conversion-reports-only
+          path: ${{ runner.temp }}/reports
+          if-no-files-found: error

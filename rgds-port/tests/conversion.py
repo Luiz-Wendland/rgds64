@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Exercise actual pinned public donor source, not an invented stand-in."""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
+import source_flow as flow
+
+def cli(*args,ok=True):
+    p=subprocess.run([sys.executable,str(ROOT/"rgds-port.py"),*map(str,args)],text=True,capture_output=True)
+    assert (p.returncode==0)==ok,(p.returncode,p.stdout,p.stderr,args)
+    return json.loads(p.stdout) if ok else p.stderr
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--mm",required=True,type=Path)
+    p.add_argument("--oot",required=True,type=Path)
+    p.add_argument("--sdk",type=Path)
+    p.add_argument("--downloads",type=Path)
+    p.add_argument("--report-dir",required=True,type=Path)
+    args=p.parse_args()
+    args.report_dir.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="rgds-conversion-") as td:
+        base=Path(td)
+        for game,donor in (("mm",args.mm),("oot-reference",args.oot)):
+            work=base/game
+            r,rh=flow.read_recipe(game)
+            _,rule,_=flow.read_rules(r)[0]
+            ctx=next(x for x in rule["contexts"] if x["commit"]==r["source"]["commit"])
+            original=cli("import",game,"--workspace",work,"--donor",donor)
+            assert original["detected"]["family"]=="zelda3ds"
+            assert {"sdl2","citro3d","fast3d.api","dma.vrom"}.issubset(original["detected"]["capabilities"])
+            if game=="mm":
+                assert "gbi.positional-lighting" in original["detected"]["capabilities"]
+                assert "save.flash" in original["detected"]["capabilities"]
+            check=cli("check",game,"--workspace",work)
+            assert check["rules"][0]["status"]=="applicable"
+            assert check["manual"] and not check["release_allowed"]
+            assert cli("convert",game,"--workspace",work,"--dry-run")==check
+            assert not (work/"conversion").exists()
+            source=work/"source"/ctx["path"]
+            before=source.read_bytes()
+            status,after,typedef=flow.texrect(before,ctx)
+            assert status=="applicable"
+            assert flow.texrect(after,ctx)[0]=="already-adapted"
+            for bad in (before+b"\n/* changed context */\n",before.replace(b"unsigned long w3;",b"unsigned long x3;",1)):
+                try:
+                    flow.texrect(bad,ctx)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("accepted unsupported source blob")
+            bad_fixture=base/(game+"-bad.c")
+            bad_fixture.write_bytes(flow.fixture(typedef.replace(b"unsigned int w",b"unsigned long w")))
+            failed=subprocess.run(["cc","-std=c11","-c",str(bad_fixture),"-o",str(base/"bad.o")],
+                                  capture_output=True,text=True)
+            assert failed.returncode!=0 and "wire width" in failed.stderr
+            result=cli("convert",game,"--workspace",work)
+            assert result["rules"][0]["tests"]["host_lp64"]=="PASS"
+            assert source.read_bytes()==before
+            assert (work/"conversion/tree"/ctx["path"]).read_bytes()==after
+            assert cli("convert",game,"--workspace",work)==result
+            again=base/(game+"-second")
+            cli("import",game,"--workspace",again,"--donor",donor)
+            assert cli("convert",game,"--workspace",again)==result
+            assert (work/"conversion/conversion.diff").read_bytes()==(again/"conversion/conversion.diff").read_bytes()
+            source.write_bytes(before+b"\n")
+            assert "original source changed" in cli("check",game,"--workspace",work,ok=False)
+            source.write_bytes(before)
+            if args.sdk:
+                sdk=args.sdk.resolve()
+                sys.path.insert(0,str(ROOT/"tools"))
+                from rgds_sdk import sdk_paths
+                cc=sdk_paths(sdk,("CMAKE_C_COMPILER",))["CMAKE_C_COMPILER"]
+                elf=base/(game+"-probe")
+                subprocess.run([str(cc),"-mcpu=cortex-a55","-std=c11","-Werror",
+                                str(work/"conversion/probe.c"),"-o",str(elf)],check=True)
+                report=cli("check",game,"--sdk",sdk,"--elf",elf,"--kind","probe",
+                           *(["--downloads",args.downloads] if args.downloads else []))
+                assert report["build_kind"]=="probe" and not report["rom_free_proven"]
+                (args.report_dir/(game+"-probe-abi.json")).write_text(json.dumps(report,indent=2)+"\n")
+            # Reports only; no donor source archive, game executable or ROM data.
+            for name in ("report.json","conversion.diff"):
+                (args.report_dir/(game+"-"+name)).write_bytes((work/"conversion"/name).read_bytes())
+            print(game+": source lock, exact rule, rejected divergent input, LP64 fixture and reproducible tree passed")
+if __name__=="__main__":
+    main()
