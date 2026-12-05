@@ -1830,6 +1830,7 @@ int main(void) {
 '''
         if original:
             body=r'''
+    (void)b;(void)c;(void)value;
     if(q.'''+mt+r'''==NULL||q.'''+full+r'''==NULL)return 1;
     if(osSendMesg(&q,a,99)!=0)return 2;
     return q.validCount!=1;
