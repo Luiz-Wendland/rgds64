@@ -203,7 +203,7 @@ static void test_fault_injection_and_recovery(const char* dir) {
     sm.devAddr = RGDS_SAVE_SRAM_BASE;
     sm.size = sizeof(good_sram);
     CHECK(PortRgds_SramTransfer(&sm, OS_WRITE) == 0);
-    /* Second write rotates good_sram into .sram.bak + .sram.meta.bak */
+    /* Second write rotates the complete authoritative .sram.meta envelope. */
     CHECK(PortRgds_SramTransfer(&sm, OS_WRITE) == 0);
 
     uint8_t good_flash[128];
@@ -240,10 +240,29 @@ static void test_fault_injection_and_recovery(const char* dir) {
     CHECK(PortRgds_SramTransfer(&sm, OS_READ) == 0);
     CHECK(memcmp(verify_sram, good_sram, sizeof(good_sram)) == 0);
 
-    /* Simulate primary SRAM corruption on disk -> automatic .bak recovery */
+    /* A raw mirror may be interrupted independently; recover current image
+     * from the authoritative complete envelope, not the stale raw mirror. */
     char sram_path[512];
     snprintf(sram_path, sizeof(sram_path), "%s/mm_test.sram", dir);
     corrupt_file_byte(sram_path, 0u, 0xFFu);
+    CHECK(rgds_save_configure(&cfg) == RGDS_OK);
+    CHECK(PortRgds_SramTransfer(&sm, OS_READ) == 0);
+    CHECK(memcmp(verify_sram, good_sram, sizeof(good_sram)) == 0);
+
+    /* Failure between backup publication and authoritative primary rename. */
+    sm.dramAddr = bad_sram;
+    rgds_save_test_fail(RGDS_SAVE_FAULT_RENAME, 2u);
+    CHECK(PortRgds_SramTransfer(&sm, OS_WRITE) == -1);
+    rgds_save_test_fail(RGDS_SAVE_FAULT_NONE, 0u);
+    CHECK(rgds_save_configure(&cfg) == RGDS_OK);
+    sm.dramAddr = verify_sram;
+    CHECK(PortRgds_SramTransfer(&sm, OS_READ) == 0);
+    CHECK(memcmp(verify_sram, good_sram, sizeof(good_sram)) == 0);
+
+    /* Damage the canonical envelope itself; recover its valid full backup. */
+    char meta_path[512];
+    snprintf(meta_path, sizeof(meta_path), "%s/mm_test.sram.meta", dir);
+    corrupt_file_byte(meta_path, 0u, 0xFFu);
 
     CHECK(rgds_save_configure(&cfg) == RGDS_OK);
     memset(verify_sram, 0, sizeof(verify_sram));

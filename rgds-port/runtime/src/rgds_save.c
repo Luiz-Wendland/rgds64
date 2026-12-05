@@ -372,11 +372,11 @@ static rgds_status_t validate_and_extract_envelope(
     return RGDS_OK;
 }
 
-rgds_status_t rgds_save_atomic_write_envelope(
-    const char* path,
-    uint32_t tag,
-    const void* payload,
-    size_t payload_len) {
+/* Rotate only an integrity-checked generation. Never replace a valid backup
+ * with a damaged primary. fixed_size is used for complete SRAM/Flash images. */
+static rgds_status_t write_checked_envelope(
+    const char* path, uint32_t tag, const void* payload, size_t payload_len,
+    bool fixed_size) {
     if (path == NULL || *path == '\0') {
         return RGDS_ERR_INVALID_ARG;
     }
@@ -386,9 +386,45 @@ rgds_status_t rgds_save_atomic_write_envelope(
     if (st != RGDS_OK) {
         return st;
     }
-    st = rgds_save_atomic_write_raw(path, buf, total);
+
+    char bak[RGDS_SAVE_PATH_MAX];
+    if (snprintf(bak, sizeof(bak), "%s.bak", path) >= (int)sizeof(bak)) {
+        free(buf);
+        return RGDS_ERR_INVALID_ARG;
+    }
+    if (access(path, F_OK) == 0) {
+        uint8_t* previous = NULL;
+        size_t previous_size = 0u;
+        size_t previous_payload_size = 0u;
+        st = read_entire_file(path, &previous, &previous_size,
+            4u * 1024u * 1024u);
+        if (st != RGDS_OK) {
+            free(buf);
+            return st;
+        }
+        if (validate_and_extract_envelope(previous, previous_size, tag, NULL,
+                4u * 1024u * 1024u, &previous_payload_size) == RGDS_OK &&
+            (!fixed_size || previous_payload_size == payload_len)) {
+            st = atomic_write_single(bak, previous, previous_size);
+        }
+        free(previous);
+        if (st != RGDS_OK) {
+            free(buf);
+            return st;
+        }
+    } else if (errno != ENOENT) {
+        free(buf);
+        return RGDS_ERR_SUBSYSTEM_FAIL;
+    }
+
+    st = atomic_write_single(path, buf, total);
     free(buf);
     return st;
+}
+
+rgds_status_t rgds_save_atomic_write_envelope(
+    const char* path, uint32_t tag, const void* payload, size_t payload_len) {
+    return write_checked_envelope(path, tag, payload, payload_len, false);
 }
 
 rgds_status_t rgds_save_read_envelope(
@@ -458,107 +494,127 @@ static rgds_status_t format_save_path(char* out, size_t cap, const char* ext) {
     return RGDS_OK;
 }
 
+/*
+ * The .meta file is now the authoritative complete save envelope, not a
+ * separately committed CRC sidecar. The conventional .sram/.flash file is an
+ * interoperability mirror; it is repaired from the envelope on next load.
+ * This makes data + CRC a single atomic publication. Legacy CRC sidecars and
+ * unadorned raw saves are accepted only as explicit migration inputs.
+ */
+static void mirror_save_image(const char* path, const uint8_t* data, size_t len) {
+    uint8_t* current = NULL;
+    size_t current_len = 0u;
+    rgds_status_t st = read_entire_file(path, &current, &current_len, len);
+    bool matches = st == RGDS_OK && current_len == len &&
+        memcmp(current, data, len) == 0;
+    free(current);
+    if (!matches && atomic_write_single(path, data, len) != RGDS_OK) {
+        g_save.stats.mirror_failures++;
+        fprintf(stderr, "[rgds-save] authoritative envelope committed; raw mirror update failed: %s\n", path);
+    }
+}
+
 static rgds_status_t write_raw_with_meta(
-    const char* data_path,
-    const char* meta_path,
-    uint32_t tag,
-    const uint8_t* data,
-    size_t len) {
-    rgds_status_t st = rgds_save_atomic_write_raw(data_path, data, len);
+    const char* data_path, const char* meta_path, uint32_t tag,
+    const uint8_t* data, size_t len) {
+    rgds_status_t st = write_checked_envelope(meta_path, tag, data, len, true);
     if (st != RGDS_OK) {
         return st;
     }
-    uint8_t crc_payload[4];
-    put_u32_le(crc_payload, rgds_save_crc32(data, len));
-    return rgds_save_atomic_write_envelope(meta_path, tag, crc_payload, sizeof(crc_payload));
+    mirror_save_image(data_path, data, len);
+    return RGDS_OK;
+}
+
+static rgds_status_t read_exact_envelope(
+    const char* path, uint32_t tag, uint8_t* dst, size_t len) {
+    uint8_t* raw = NULL;
+    size_t raw_len = 0u;
+    size_t actual = 0u;
+    rgds_status_t st = read_entire_file(path, &raw, &raw_len,
+        RGDS_SAVE_ENVELOPE_HEADER_SIZE + len);
+    if (st == RGDS_OK) {
+        st = validate_and_extract_envelope(raw, raw_len, tag, NULL, len, &actual);
+        if (st == RGDS_OK) {
+            if (actual != len) {
+                st = RGDS_ERR_SUBSYSTEM_FAIL;
+            } else {
+                memcpy(dst, raw + RGDS_SAVE_ENVELOPE_HEADER_SIZE, len);
+            }
+        }
+    }
+    free(raw);
+    return st;
+}
+
+static bool path_missing(const char* path) {
+    return access(path, F_OK) != 0 && errno == ENOENT;
+}
+
+static rgds_status_t read_legacy_image(
+    const char* data_path, const char* meta_path, uint32_t tag,
+    uint8_t* dst, size_t len, bool raw_import) {
+    uint8_t crc[4];
+    if (!raw_import && read_exact_envelope(meta_path, tag, crc, sizeof(crc)) != RGDS_OK) {
+        return RGDS_ERR_SUBSYSTEM_FAIL;
+    }
+    uint8_t* raw = NULL;
+    size_t size = 0u;
+    rgds_status_t st = read_entire_file(data_path, &raw, &size, len);
+    if (st == RGDS_OK) {
+        if (size != len || (!raw_import && rgds_save_crc32(raw, size) != get_u32_le(crc))) {
+            st = RGDS_ERR_SUBSYSTEM_FAIL;
+        } else {
+            memcpy(dst, raw, len);
+        }
+    }
+    free(raw);
+    return st;
 }
 
 static rgds_status_t load_or_recover_raw_with_meta(
-    const char* data_path,
-    const char* meta_path,
-    uint32_t tag,
-    uint8_t* dst,
-    size_t expected_len,
-    uint8_t default_fill) {
+    const char* data_path, const char* meta_path, uint32_t tag,
+    uint8_t* dst, size_t expected_len, uint8_t default_fill) {
     char bak_path[RGDS_SAVE_PATH_MAX];
-    if (snprintf(bak_path, sizeof(bak_path), "%s.bak", data_path) >= (int)sizeof(bak_path)) {
+    char bak_meta_path[RGDS_SAVE_PATH_MAX];
+    if (snprintf(bak_path, sizeof(bak_path), "%s.bak", data_path) >= (int)sizeof(bak_path) ||
+        snprintf(bak_meta_path, sizeof(bak_meta_path), "%s.bak", meta_path) >= (int)sizeof(bak_meta_path)) {
         return RGDS_ERR_INVALID_ARG;
     }
 
-    uint8_t crc_payload[4];
-    size_t meta_len = 0u;
-    bool have_meta = (rgds_save_read_envelope(
-                          meta_path,
-                          tag,
-                          crc_payload,
-                          sizeof(crc_payload),
-                          &meta_len,
-                          NULL) == RGDS_OK &&
-                      meta_len == sizeof(crc_payload));
-    uint32_t expected_crc = have_meta ? get_u32_le(crc_payload) : 0u;
-
-    uint8_t* raw = NULL;
-    size_t raw_len = 0u;
-    if (read_entire_file(data_path, &raw, &raw_len, expected_len) == RGDS_OK) {
-        if (raw_len == expected_len &&
-            (!have_meta || rgds_save_crc32(raw, raw_len) == expected_crc)) {
-            memcpy(dst, raw, expected_len);
-            free(raw);
-            return RGDS_OK;
-        }
-        free(raw);
+    /* Never trust a raw mirror instead of an existing complete envelope. */
+    if (read_exact_envelope(meta_path, tag, dst, expected_len) == RGDS_OK) {
+        mirror_save_image(data_path, dst, expected_len);
+        return RGDS_OK;
     }
-
-    /* Try .bak recovery if primary was missing, truncated, or corrupt */
-    char bak_meta_path[RGDS_SAVE_PATH_MAX];
-    bool have_bak_meta = false;
-    uint32_t expected_bak_crc = 0u;
-    if (snprintf(bak_meta_path, sizeof(bak_meta_path), "%s.bak", meta_path) < (int)sizeof(bak_meta_path)) {
-        uint8_t bak_crc_payload[4];
-        size_t bak_meta_len = 0u;
-        uint8_t* bak_meta_raw = NULL;
-        size_t bak_meta_raw_len = 0u;
-        if (read_entire_file(
-                bak_meta_path,
-                &bak_meta_raw,
-                &bak_meta_raw_len,
-                RGDS_SAVE_ENVELOPE_HEADER_SIZE + sizeof(bak_crc_payload)) == RGDS_OK) {
-            if (validate_and_extract_envelope(
-                    bak_meta_raw,
-                    bak_meta_raw_len,
-                    tag,
-                    bak_crc_payload,
-                    sizeof(bak_crc_payload),
-                    &bak_meta_len) == RGDS_OK &&
-                bak_meta_len == sizeof(bak_crc_payload)) {
-                have_bak_meta = true;
-                expected_bak_crc = get_u32_le(bak_crc_payload);
-            }
-            free(bak_meta_raw);
-        }
-    }
-
-    raw = NULL;
-    raw_len = 0u;
-    if (read_entire_file(bak_path, &raw, &raw_len, expected_len) == RGDS_OK) {
-        if (raw_len == expected_len &&
-            (!have_bak_meta || rgds_save_crc32(raw, raw_len) == expected_bak_crc)) {
-            memcpy(dst, raw, expected_len);
-            (void)atomic_write_single(data_path, raw, raw_len);
-            free(raw);
+    if (read_exact_envelope(bak_meta_path, tag, dst, expected_len) == RGDS_OK) {
+        /* write_checked_envelope skips damaged or legacy-size primaries,
+         * so recovery cannot destroy the last good backup. */
+        rgds_status_t st = write_raw_with_meta(data_path, meta_path, tag, dst, expected_len);
+        if (st == RGDS_OK) {
             g_save.stats.recoveries++;
-            return RGDS_OK;
         }
-        free(raw);
+        return st;
     }
 
-    /* Fresh image if neither primary nor backup exists */
-    if (access(data_path, F_OK) != 0 && errno == ENOENT &&
-        access(bak_path, F_OK) != 0 && errno == ENOENT) {
+    /* Migration: validate matching data/CRC pairs without auto-restoring
+     * metadata separately. Raw-only import is allowed only when neither
+     * metadata generation exists. Never silently ignore a corrupt CRC. */
+    bool no_metadata = path_missing(meta_path) && path_missing(bak_meta_path);
+    if (read_legacy_image(data_path, meta_path, tag, dst, expected_len, no_metadata) == RGDS_OK) {
+        return write_raw_with_meta(data_path, meta_path, tag, dst, expected_len);
+    }
+    if (read_legacy_image(bak_path, bak_meta_path, tag, dst, expected_len, no_metadata) == RGDS_OK) {
+        rgds_status_t st = write_raw_with_meta(data_path, meta_path, tag, dst, expected_len);
+        if (st == RGDS_OK) {
+            g_save.stats.recoveries++;
+        }
+        return st;
+    }
+
+    if (no_metadata && path_missing(data_path) && path_missing(bak_path)) {
         memset(dst, default_fill, expected_len);
         return write_raw_with_meta(data_path, meta_path, tag, dst, expected_len);
     }
-
     return RGDS_ERR_SUBSYSTEM_FAIL;
 }
 

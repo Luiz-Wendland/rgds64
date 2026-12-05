@@ -114,6 +114,7 @@ typedef struct rgds_save_stats_s {
     uint64_t flash_erases;
     uint64_t flushes;
     uint64_t recoveries;
+    uint64_t mirror_failures; /* durable envelope OK, raw export failed */
     bool sram_dirty;
     bool flash_open;
     bool suspended;
