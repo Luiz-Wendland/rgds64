@@ -341,7 +341,7 @@ def plan(r,rules,lock,source):
         try:
             require(all(k in lock["detected"]["capabilities"] for k in rule["requires"]),
                     "required capability missing")
-            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1"),"unimplemented rule")
+            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1","overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1"),"unimplemented rule")
             completed={x["rule"] for x in rows if x["status"] in ("applicable","already-adapted")}
             require(all(n in completed for n in rule.get("depends_on",[])),"rule dependency missing or blocked")
             choices=[c for c in rule["contexts"] if c["commit"]==r["source"]["commit"]]
@@ -366,7 +366,7 @@ def plan(r,rules,lock,source):
                 row["original_blob"]=blob(original)
             else:
                 require(path not in changes,"conflicting rule target")
-            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1")
+            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1","overlay.actor-profile@1","overlay.effect-profile@1","overlay.kaleido-reset@1","wire.yaz0-bounded@1")
                                   else texrect(current,active_context))
             row.update(status=status,before_blob=blob(current),after_blob=blob(after),
                        test_profile=ctx.get("layout","texrect-only"))
@@ -1685,7 +1685,115 @@ def overlay_native_test(scratch,tree,source,row):
     return result,text
 
 
+def native_consumer_fixture(tree,row,original=False):
+    s=(tree/row["path"]).read_text()
+    if row["test_profile"]=="overlay-native-profile":
+        matches=list(re.finditer(r"#if[^\n]*__3DS__[^\n]*\n(?:(?!#(?:if|else|endif))[\s\S])*?profile = overlayEntry->profile;[\s\S]*?#endif",s))
+        require(len(matches)==1,"profile selection not unique")
+        return (r'''
+#define PORT_RGDS_NATIVE 1
+#include <stdint.h>
+#include <stddef.h>
+struct Entry { void* profile; void* vramStart; void* loadedRamAddr; };
+int main(void) {
+    struct Entry e={(void*)(uintptr_t)UINT64_C(0x100000050),(void*)0x80800000,(void*)0x20000000};
+    struct Entry* overlayEntry=&e;
+    void* profile=NULL;
+'''+matches[0].group(0)+r'''
+    return profile''' + ("==" if original else "!=")+r'''e.profile;
+}
+''').encode()
+    load=exact_region(s,"void KaleidoManager_LoadOvl(KaleidoMgrOverlay* ovl) {","\n}")
+    clear=exact_region(s,"void KaleidoManager_ClearOvl(KaleidoMgrOverlay* ovl) {","\n}")
+    address=exact_region(s,"void* KaleidoManager_GetRamAddr(void* vram) {","\n}")
+    return (r'''
+#define PORT_RGDS_NATIVE 1
+#include <stdint.h>
+#include <stddef.h>
+#include <stdlib.h>
+typedef struct { uintptr_t vromStart; } File;
+typedef struct { void* loadedRamAddr; File file; void* vramStart; uintptr_t offset; } KaleidoMgrOverlay;
+static KaleidoMgrOverlay* gKaleidoMgrCurOvl;
+static KaleidoMgrOverlay* target;
+static unsigned resets;
+void PortOverlayStatics_Reset(uintptr_t key) {
+    if(key!=0x1234||target->loadedRamAddr!=NULL||gKaleidoMgrCurOvl!=NULL)abort();
+    ++resets;
+}
+'''+load+"\n"+clear+"\n"+address+r'''
+int main(void) {
+    KaleidoMgrOverlay entry={0};target=&entry;entry.file.vromStart=0x1234;
+    entry.vramStart=(void*)(uintptr_t)UINT64_C(0x100000123);
+    KaleidoManager_LoadOvl(&entry);
+    if(entry.loadedRamAddr!=entry.vramStart||entry.offset||gKaleidoMgrCurOvl!=&entry)return 1;
+    if(KaleidoManager_GetRamAddr(entry.vramStart)!=entry.vramStart)return 2;
+    KaleidoManager_ClearOvl(&entry);
+    if(entry.loadedRamAddr||gKaleidoMgrCurOvl)return 3;
+    KaleidoManager_LoadOvl(&entry);
+    return resets!='''+("0" if original else "2")+r''';
+}
+''').encode()
+
+
+def yaz0_native_fixture(row):
+    return r'''
+#define PORT_RGDS_NATIVE 1
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+#include "src/boot/yaz0.c"
+int main(void) {
+    uint8_t buffer[64]={0},storage[32];
+    uint8_t *src=buffer+1;
+    memcpy(src,"Yaz0",4);src[7]=6;src[16]=0xe0;
+    src[17]='A';src[18]='B';src[19]='C';src[20]=0x10;src[21]=2;
+    memset(storage,0x5a,sizeof(storage));size_t n=999;
+    if(!PortYaz0_DecodeBounded(src,22,storage+1,6,&n)||n!=6||
+       memcmp(storage+1,"ABCABC",6)||storage[0]!=0x5a||storage[7]!=0x5a)return 1;
+    memset(storage,0x5a,sizeof(storage));n=999;
+    for(size_t shortSize=0;shortSize<22;++shortSize)
+        if(PortYaz0_DecodeBounded(src,shortSize,storage+1,6,&n))return 2;
+    if(PortYaz0_DecodeBounded(src,22,storage+1,5,&n)||
+       PortYaz0_DecodeBounded(src,22,src+1,6,&n))return 3;
+    src[21]=7;
+    if(PortYaz0_DecodeBounded(src,22,storage+1,6,&n))return 4;
+    src[21]=2;src[7]=5;
+    if(PortYaz0_DecodeBounded(src,22,storage+1,6,&n))return 5;
+    src[0]='X';
+    if(PortYaz0_DecodeBounded(src,22,storage+1,6,&n))return 6;
+    if(n!=999)return 7;
+    for(size_t i=0;i<sizeof(storage);++i)if(storage[i]!=0x5a)return 8;
+    memset(src,0,32);memcpy(src,"Yaz0",4);src[7]=19;src[16]=0x80;src[17]='Z';
+    if(!PortYaz0_DecodeBounded(src,21,storage+1,19,&n)||n!=19)return 9;
+    for(size_t i=1;i<=19;++i)if(storage[i]!='Z')return 10;
+    if(storage[0]!=0x5a||storage[20]!=0x5a)return 11;
+    src[7]=0;
+    if(!PortYaz0_DecodeBounded(src,16,NULL,0,&n)||n)return 12;
+    return 0;
+}
+'''.encode()
+
+
+def native_consumer_test(scratch,tree,source,row):
+    yaz=row["test_profile"]=="wire-yaz0-bounded"
+    text=yaz0_native_fixture(row) if yaz else native_consumer_fixture(tree,row)
+    p=scratch/"native-consumer.c";exe=scratch/"native-consumer"
+    flags=["-std=gnu11","-Wall","-Wextra","-Werror","-O1","-fsanitize=undefined","-fno-sanitize-recover=undefined",
+           "-I",str(tree),"-I",str(tree/"include")]
+    p.write_bytes(text)
+    subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)
+    if not yaz:
+        p.write_bytes(native_consumer_fixture(source,row,original=True))
+        subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+        subprocess.run([str(exe)],check=True)
+    return {"host_lp64":"PASS","ubsan":"PASS","negative_original":"NOT APPLICABLE: new bounded API" if yaz else "PASS",
+            "consumer_rejection":"PASS","scope":"bounded wire decoder" if yaz else "actual donor consumer region"},text
+
+
 def rule_test(typedef, scratch, tree, source, row):
+    if row["test_profile"] in ("overlay-native-profile","overlay-kaleido-reset","wire-yaz0-bounded"):
+        return native_consumer_test(scratch,tree,source,row)
     if row["test_profile"] in ("overlay-native-statics","overlay-native-load"):
         return overlay_native_test(scratch,tree,source,row)
     if row["test_profile"]=="vrom-map-count":

@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "overlay.kaleido-reset",
+  "requires": [
+    "dma.vrom"
+  ],
+  "depends_on": [
+    "overlay.native-load-abi@1"
+  ],
+  "conflicts": [
+    "unsupported source blob",
+    "missing prerequisite"
+  ],
+  "origin": {
+    "description": "Restore static overlay state before publishing loaded identity.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/port/src/kaleido_shim.c",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/port/src/kaleido_shim.c"
+    ]
+  },
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "port/src/kaleido_shim.c",
+      "blob": "d277318f122d0e45ca2111ddb1cf1808ea1732ab",
+      "layout": "overlay-kaleido-reset",
+      "gbi_header": "include/PR/gbi.h",
+      "edits": [
+        {
+          "before": "void KaleidoManager_LoadOvl(KaleidoMgrOverlay* ovl) {\n    ovl->loadedRamAddr = ovl->vramStart; /* identity: offset stays 0 */",
+          "after": "void KaleidoManager_LoadOvl(KaleidoMgrOverlay* ovl) {\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__) && !defined(__3DS__)\n    extern void PortOverlayStatics_Reset(uintptr_t);\n    PortOverlayStatics_Reset(ovl->file.vromStart);\n#endif\n    ovl->loadedRamAddr = ovl->vramStart; /* identity: offset stays 0 */"
+        }
+      ]
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "port/src/kaleido_shim.c",
+      "blob": "e75e38ad4eed5eb30248ca9b0b253b0b4a1f4338",
+      "layout": "overlay-kaleido-reset",
+      "gbi_header": "include/ultra64/gbi.h",
+      "edits": [
+        {
+          "before": "void KaleidoManager_LoadOvl(KaleidoMgrOverlay* ovl) {\n    ovl->loadedRamAddr = ovl->vramStart; /* identity: offset stays 0 */",
+          "after": "void KaleidoManager_LoadOvl(KaleidoMgrOverlay* ovl) {\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__) && !defined(__3DS__)\n    extern void PortOverlayStatics_Reset(uintptr_t);\n    PortOverlayStatics_Reset(ovl->file.vromStart);\n#endif\n    ovl->loadedRamAddr = ovl->vramStart; /* identity: offset stays 0 */"
+        }
+      ]
+    }
+  ],
+  "transform": "Restore static overlay state before publishing loaded identity.",
+  "test": {
+    "positive": "Real converted source region with native host and ARM64 probe.",
+    "negative": "Original source branch fails to preserve native semantics.",
+    "scope": "Isolated actual converted source; full title link, generated assets and hardware remain unproven."
+  }
+}

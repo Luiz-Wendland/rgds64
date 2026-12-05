@@ -39,7 +39,11 @@
     "dma.request-abi@1",
     "dma.vrom-map-count@1",
     "overlay.native-statics@1",
-    "overlay.native-load-abi@1"
+    "overlay.native-load-abi@1",
+    "overlay.actor-profile@1",
+    "overlay.effect-profile@1",
+    "overlay.kaleido-reset@1",
+    "wire.yaz0-bounded@1"
   ],
   "dependencies": {
     "resolved": [],
@@ -61,6 +65,7 @@
     "P1.4 first lot: bounded native DMA copy and raw reads; public DmaRequest size_t ABI, real blob extent/alignment, map generation, overlay relocation, ROM-free storage and endian use-site census remain open.",
     "P1.4 second lot: native DMA public API and request fields, checked wide sizes and typed ROM loading. Audit remaining DMA/PI call sites, queue failure handling, overlays, real generated blob lengths, endian/alignment and ROM-free store; audit legacy bzero/bcopy definitions before full link.",
     "P1.4 third lot: audited generated VROM metadata and native array count. Linked native storage extents and adjusted symbol bases remain a final asset/link gate; do not equate VROM length with allocated native bytes.",
-    "P1.4 fourth lot: checked native overlay reset and load ABI. Final native section generation and weak-pair completeness, actor/profile/pause/transition call sites, initialization ordering and actual game link remain blocked; no MIPS relocation is allowed in the native shim."
+    "P1.4 fourth lot: checked native overlay reset and load ABI. Final native section generation and weak-pair completeness, actor/profile/pause/transition call sites, initialization ordering and actual game link remain blocked; no MIPS relocation is allowed in the native shim.",
+    "P1.4 fifth lot: native profile identity, pause/player overlay reset and bounded Yaz0 decoder. Full-title build must select bounded preparer API and exclude legacy compressed-ROM callers; linked native extents and asset-specific wire layouts remain unverified."
   ]
 }

@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "overlay.effect-profile",
+  "requires": [
+    "dma.vrom"
+  ],
+  "depends_on": [
+    "overlay.native-load-abi@1"
+  ],
+  "conflicts": [
+    "unsupported source blob",
+    "missing prerequisite"
+  ],
+  "origin": {
+    "description": "Use donor static native profile identity on LP64, without pretending to be 3DS.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/src/code/z_effect_soft_sprite.c",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/src/code/z_effect_soft_sprite.c"
+    ]
+  },
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "src/code/z_effect_soft_sprite.c",
+      "blob": "339dc2f9d8a241233c45891294c2cfbed48f8ebb",
+      "layout": "overlay-native-profile",
+      "gbi_header": "include/PR/gbi.h",
+      "edits": [
+        {
+          "before": "#ifdef __3DS__\n        // PORT (the OoT 3DS port's fix): overlays are linked into the program, so the profile is a real pointer; the\n        // N64 vram->ram relocation (vramStart is an N64 address) gave a bit-31 pointer\n        profile = overlayEntry->profile;\n#else\n        profile = (void*)(uintptr_t)((overlayEntry->profile != NULL)\n                                         ? (void*)((uintptr_t)overlayEntry->profile -\n                                                   (intptr_t)((uintptr_t)overlayEntry->vramStart -\n                                                              (uintptr_t)overlayEntry->loadedRamAddr))\n                                         : NULL);\n#endif",
+          "after": "#if defined(__3DS__) || (defined(PORT_RGDS_NATIVE) && defined(__LP64__))\n        // PORT (the OoT 3DS port's fix): overlays are linked into the program, so the profile is a real pointer; the\n        // N64 vram->ram relocation (vramStart is an N64 address) gave a bit-31 pointer\n        profile = overlayEntry->profile;\n#else\n        profile = (void*)(uintptr_t)((overlayEntry->profile != NULL)\n                                         ? (void*)((uintptr_t)overlayEntry->profile -\n                                                   (intptr_t)((uintptr_t)overlayEntry->vramStart -\n                                                              (uintptr_t)overlayEntry->loadedRamAddr))\n                                         : NULL);\n#endif"
+        }
+      ]
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "src/code/z_effect_soft_sprite.c",
+      "blob": "8fd55748171dcf3acce053516a0ab5ab4e9fbb87",
+      "layout": "overlay-native-profile",
+      "gbi_header": "include/ultra64/gbi.h",
+      "edits": [
+        {
+          "before": "#ifdef __3DS__\n        /* PORT: effect-ss overlays are statically linked, so overlayEntry->profile\n         * is already a native pointer. Unlike the other overlay loaders (z_DLF.c),\n         * this one mallocs loadedRamAddr directly instead of using the port's\n         * Overlay_AllocateAndLoad (which returns vramStart), so the N64 relocation\n         * delta (vramStart - loadedRamAddr) is NOT zero and would offset the native\n         * profile into a KSEG0 address -> crash in EffectSs_Spawn. Use it as-is,\n         * same as z_actor.c Actor_Spawn. */\n        profile = overlayEntry->profile;\n#else\n        profile = (void*)(uintptr_t)((overlayEntry->profile != NULL)\n                                         ? (void*)((uintptr_t)overlayEntry->profile -\n                                                   (intptr_t)((uintptr_t)overlayEntry->vramStart -\n                                                              (uintptr_t)overlayEntry->loadedRamAddr))\n                                         : NULL);\n#endif",
+          "after": "#if defined(__3DS__) || (defined(PORT_RGDS_NATIVE) && defined(__LP64__))\n        /* PORT: effect-ss overlays are statically linked, so overlayEntry->profile\n         * is already a native pointer. Unlike the other overlay loaders (z_DLF.c),\n         * this one mallocs loadedRamAddr directly instead of using the port's\n         * Overlay_AllocateAndLoad (which returns vramStart), so the N64 relocation\n         * delta (vramStart - loadedRamAddr) is NOT zero and would offset the native\n         * profile into a KSEG0 address -> crash in EffectSs_Spawn. Use it as-is,\n         * same as z_actor.c Actor_Spawn. */\n        profile = overlayEntry->profile;\n#else\n        profile = (void*)(uintptr_t)((overlayEntry->profile != NULL)\n                                         ? (void*)((uintptr_t)overlayEntry->profile -\n                                                   (intptr_t)((uintptr_t)overlayEntry->vramStart -\n                                                              (uintptr_t)overlayEntry->loadedRamAddr))\n                                         : NULL);\n#endif"
+        }
+      ]
+    }
+  ],
+  "transform": "Use donor static native profile identity on LP64, without pretending to be 3DS.",
+  "test": {
+    "positive": "Real converted source region with native host and ARM64 probe.",
+    "negative": "Original source branch fails to preserve native semantics.",
+    "scope": "Isolated actual converted source; full title link, generated assets and hardware remain unproven."
+  }
+}
