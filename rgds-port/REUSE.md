@@ -139,14 +139,69 @@ Auditoria somente leitura sobre os repositórios locais em `/home/luiz/dev/` par
 
 ## P2.3 – P2.9 — Inventário de Candidatos para Próximas Fases
 
-### P2.3 — Reconstrução de Assets no Primeiro Boot
+### P2.3 — Reconstrução de Assets no Primeiro Boot (Auditoria Profunda)
 
-- **Implementações existentes:**
-  - `oot-rgds-wt-unified/port/native_external_load.h` & `native_external_load.c` + `native_external_boot.c`: contrato `PortRgds_ExternalRestore` com reserva de seções graváveis não-executáveis (`.rgds.asset.*`), autenticação criptográfica *antes* da primeira escrita, e transição para somente leitura.
-  - `sm64ex-bananaos-experimental` (`b20e339`): `tools/collision.ld`, `tools/link_collision.py`, `tools/prepare_rom.py`, `src/banana_rom_tables.c` — moveu 47 tabelas de colisão (396.204 bytes) para `.banana_collision` (`NOBITS` page-aligned, sem overlap com GNU RELRO), com verificação SHA-256 da ROM e `mprotect(..., PROT_READ)` após restauração; validado em QEMU AArch64 e no RG DS Plus.
-- **Decisão:** **Reutilização/Adaptação** do padrão `PortRgds_ExternalRestore` + `.banana_collision` (`NOBITS` + `mprotect(PROT_READ)`) integrado ao `FirstBootReconstructor` de `rgds-port/source_assets.py`.
-- **Problemas conhecidos:** No SM64, `audit_elf.py` ainda detectou 384 bytes de vértices convertidos no ELF convencional se não forem movidos para reserva externa; manter auditoria automática obrigatória.
-- **Testes necessários:** Fixture AArch64 em QEMU testando restauração byte-a-byte, rejeição de arquivo ausente/adulterado antes de qualquer escrita e confirmação de `PROT_READ` pós-carga.
+#### 2.3.1 Boot Externo Autenticado, Tabela de Overlays & Payload `RGDSXP1`
+
+- **Componente necessário:** Loader de primeiro boot (`PortRgds_ExternalBoot`, `PortRgds_ExternalRestore`) que valide o registro de confiança selado (`.rgds_boot_trust`), autentique `external-data.bin` via SHA-256 **antes** da primeira escrita em memória, e restaure reservas de dados residentes e spans de overlays (`.rgds_overlay_restore`).
+- **Implementações existentes encontradas:**
+  1. `native_external_load.h` / `native_external_load.c` + `native_external_boot.c` (`oot-rgds-wt-unified`): formato `RGDSXP1\0` (header 48B little-endian: magic 8B + `page_size` u32 + `count` u32 + `runtime_id` 32B; entradas 48B com `dest` u64 + `size` u64), janela estrita `[0x20000000, 0x40000000)`, checagem de sobreposição com `data` e `ranges`, SHA-256 próprio antes de `memcpy`.
+  2. `native_external_boot.c` (`oot-rgds-native-consolidation`) + `tools/native_overlay_restore.py` + `tools/native_rom_overlay.py`: estende o boot com `.rgds_overlay_restore` (256 spans max, `ovld_ovl_*` RW não-executável, fora de `PT_GNU_RELRO`), e deriva spans in-place para `ovl_En_Sth`, `ovl_Magic_Wind`, `ovl_Boss_Ganon` a partir da ROM.
+- **Repositório, branch, commit e caminho de origem:**
+  - `oot-rgds-wt-unified` (`feat/unified-candidate` @ `fe66d9af3e4f070498f7d1a5d2d1466438f56088`): `port/native_external_load.h` (linhas 1–45), `port/native_external_load.c` (linhas 1–66), `port/native_external_boot.c` (linhas 1–206).
+  - `oot-rgds-native-consolidation` (`refactor/native-consolidation` @ `ab2118931891a3a7edb86abe2932c9864ffe42bc`): `port/native_external_boot.c` (linhas 1–204), `tools/native_overlay_restore.py` (linhas 1–67), `tools/native_rom_overlay.py` (linhas 1–220).
+- **Evidência de funcionamento:** Integrado ao boot de `oot-rgds-wt-unified` (`banana_main.c`) e auditado por `native_overlay_restore.py` / `native_rom_overlay.py` em builds ARM64 USA 1.0.
+- **Problemas conhecidos:**
+  - `oot-rgds-wt-unified/port/native_external_boot.c:135-137` abre `"cache/external-data.bin"` e faz fallback para `"external-data.bin"`, enquanto `oot-rgds-native-consolidation/port/native_external_boot.c:135` abre apenas `"external-data.bin"`; ambos usam `O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK` + `fstat` (`S_ISREG`).
+  - `native_external_load.c` não chama `mprotect(..., PROT_READ)` após restaurar porque as seções `.rgds_resident_*` são `SHF_WRITE`; proteção RO pós-carga precisa de isolamento por página (como no padrão SM64 abaixo).
+  - `native_rom_overlay.py` contém regras específicas de OoT (`ovl_Magic_Wind`, `ovl_Boss_Ganon`, `ovl_En_Sth`) e depende de `PIN` do donor OoT; não pode ir para o core compartilhado sem parametrização por família.
+- **Decisão:** **Adaptação** do protocolo `PortRgds_ExternalRestore` + `.rgds_boot_trust` + `.rgds_overlay_restore` para o núcleo compartilhado `firstboot` em `rgds-port/runtime/`, combinando a autenticação pré-escrita com o isolamento `NOBITS` + `mprotect(PROT_READ)` abaixo.
+- **Justificativa técnica:** Garante fail-closed antes de qualquer escrita em memória (rejeitando `runtime_id`, `page_size` `{4096, 16384, 65536}`, tamanho ou SHA-256 inválidos) e suporta restauração in-place de `.data` de overlays antes de `rgds_overlay_statics_register`.
+- **Testes necessários:**
+  - Rejeição pré-escrita de magic/runtime_id/page_size/tamanho/SHA-256 inválido ou sobreposição de destino; validação de `gRgdsExternalBootTrust` não selado (`zero_digest`).
+
+#### 2.3.2 Reservas `NOBITS`, `mprotect(PROT_READ)` & Auditoria de ELF
+
+- **Componente necessário:** Isolamento de seções de dados reconstruídos em `NOBITS` page-aligned no ELF distribuível (0 bytes proprietários no binário), verificação estrutural do ELF (`PT_LOAD` RW NX, sem sobreposição com `PT_GNU_RELRO`), e transição para `PROT_READ` após reconstrução.
+- **Implementações existentes encontradas:**
+  1. `collision.ld` + `link_collision.py` + `banana_rom_tables.c` (`sm64ex-bananaos-experimental`): move 47 tabelas de colisão via `objcopy --rename-section=.rodata.<sym>=.banana_collision.<sym>,alloc,data` para `.banana_collision (NOLOAD) : ALIGN(CONSTANT(MAXPAGESIZE))` inserida `AFTER .bss`. No boot, `banana_rom_collision_init()` lê `collision.arm64` (`SM64COL1`), valida CRC32 por span e chama `mprotect(__banana_collision_start, length, PROT_READ)`.
+  2. `prepare_rom.py` + `audit_elf.py` (`sm64ex-bananaos-experimental`): decompressor `MIO0`, conversão de sprites (`rgba16`/`red_ia16` -> `BMMP`), animações/demos DMA ARM64 (`<I4xQ` + `<6h4xQQI4x`, byte-swap s16), escrita atômica (`NamedTemporaryFile` + `fsync` + `os.replace`) e scanner negativo `audit_elf.py` (que ainda detectou 384B de vértices nativos no ELF convencional).
+  3. `source_static.py` + `source_vrom.py` (`rgds-port`): lowering de `Gfx.words.w1` (`.rgds_addr_fixups`) e auditoria fail-closed de `.rgds.asset.<segment>` (`gVromMap` / `gVromMapCount`, `base_subtract`, sem relocações dinâmicas/RELR sobrepondo fixups ou mapa VROM).
+  4. `rgds_dma_vrom.h` / `rgds_dma_vrom.c` (`rgds-port/runtime/`): `rgds_vrom_bind_reconstructor(ctx, fn, user_ctx)` e `rgds_vrom_read` / `rgds_vrom_resolve` (que exigem `reconstructed == true` e `provenance_size > 0 && provenance_digest != 0`, invocando `g_dma.reconstructor` quando `!reconstructed` em `rgds_vrom_read`).
+- **Repositório, branch, commit e caminho de origem:**
+  - `sm64ex-bananaos-experimental` (`experimental/rgds-rom-later` @ `b20e339f593947eafa13f3797d2109cd84f5d335`): `tools/collision.ld` (linhas 1–12), `tools/link_collision.py` (linhas 1–93), `tools/prepare_rom.py` (linhas 1–153), `tools/audit_elf.py` (linhas 1–75), `src/banana_rom_tables.c` (linhas 1–109).
+  - `rgds-port-workspace/rgds-port` (`feat/rgds-port-convert` @ `4c502433039bb60891347cc9c77c5333fdf3b214`): `source_static.py` (linhas 1–286), `source_vrom.py` (linhas 1–148), `runtime/include/rgds_dma_vrom.h` (linhas 1–112), `runtime/src/rgds_dma_vrom.c` (linhas 165–260).
+- **Evidência de funcionamento:** `.banana_collision` + `mprotect(PROT_READ)` validados em QEMU AArch64 e hardware RG DS Plus (`b20e339`). `source_static.py`, `source_vrom.py` e `rgds_dma_vrom.c` passam em todos os testes P1/P2.2 host e ARM64.
+- **Problemas conhecidos:**
+  - `source_vrom.py:49` atualmente exige `typ == 1` (`SHT_PROGBITS`) para `.rgds.asset.<segment>`. Para reservas `NOBITS` (`SHT_NOBITS`, `typ == 8`) reconstruídas no primeiro boot, o auditor e o linker script precisam aceitar `NOBITS` page-aligned (`ALIGN(CONSTANT(MAXPAGESIZE))` pós-`.bss`, fora de `PT_GNU_RELRO`).
+  - `audit_elf.py` (SM64) usa `crc32` por span de colisão; para `rgds-port` manter SHA-256 (consistente com `source_assets.py` e `native_external_boot.c`).
+- **Decisão:** **Reutilização/Adaptação** do padrão `collision.ld` (`NOLOAD` / `ALIGN(CONSTANT(MAXPAGESIZE))` `AFTER .bss`) + `link_collision.py` (verificação ELF64 AArch64 sem overlap com `PT_GNU_RELRO` ou file-backed) + `mprotect(PROT_READ)` para `.rgds.asset.*`, integrando ao `rgds_vrom_bind_reconstructor` existente.
+- **Justificativa técnica:** Elimina qualquer byte proprietário do ELF distribuível, impede escrita acidental após o boot via MMU (`PROT_READ`), e mantém o contrato já auditado por `source_vrom.py` e `rgds_dma_vrom.c`.
+- **Testes necessários:**
+  - Fixture AArch64 em QEMU validando seção `NOBITS` page-aligned pós-`.bss`, ausência de overlap com `PT_GNU_RELRO`, restauração via `rgds_vrom_bind_reconstructor`, `mprotect(PROT_READ)` e falha controlada (`SIGSEGV` ou rejeição) em escrita pós-selo.
+
+#### 2.3.3 Pipeline de Assets P1.7.3 & Extratores Doadores (OoT vs MM)
+
+- **Componente necessário:** Separação entre motor compartilhado de conversão/layout (`source_assets.py`) e regras específicas por título (OoT vs MM): identificação de ROM, descompressão Yaz0/zlib/`.yar`, XMLs/ZAPD vs `extase_oot64`, texto e áudio.
+- **Implementações existentes encontradas:**
+  1. `source_assets.py`, `source_asset_headers.py`, `source_geometry_headers.py` (`rgds-port`): contratos explícitos N64 (32-bit BE) -> ARM64 (LP64 LE) para 10 categorias (`texture_tlut`, `vertex`, `display_list`, `matrix`, `collision`, `skeleton_limb`, `animation`, `scene_room`, `message`, `audio`) e `FirstBootReconstructor` determinístico.
+  2. `oot-3ds-reference`: `Makefile.3ds` (`VERSION=ntsc-1.0`, `OOT_VERSION=NTSC_1_0`), `baseroms/*/checksum*.md5` + `config.yml`, `tools/decompress_baserom.py` (`crunch64.yaz0` / `zlib` para iQue, CRC `CIC_X105`/`CIC_6102_7101`, swap `.v64` `0x37` / `.n64` `0x40` -> `.z64` `0x80`), `tools/assets/extract/extract_xml_z64.py` (`extase_oot64`, sem `ZAPD`), `tools/extract_text.py` (mensagens OoT terminadas em `0x02`), `tools/extract_audio.py` + `tools/audio/extraction/audio_extract.py`.
+  3. `mm-3ds-reference`: `Makefile.3ds` (`VERSION=n64-us`, `MM_VERSION=N64_US`), `baseroms/n64-us` & `n64-jp-1.1` (`checksum*.md5` + `config.yml`), `tools/decompress_baserom.py` (mesmo padrão Yaz0/`CIC_X105` + `pad_rom` `0xFF`), `tools/extract_assets.py` (usa `tools/ZAPD/ZAPD.out` + `tools/ZAPDConfigs/MM/Config.xml` `--cs-float both`), `tools/extract_yars.py` (exclusivo MM: arquivos `.yar` em `archives:` com tabela BE de offsets + blocos Yaz0 concatenados), `tools/extract_text.py` + `tools/text/msgdis.py` (itens/opcodes MM), `tools/extract_audio.py` + `tools/audio/extraction/audio_extract.py` (idêntico ao OoT!).
+- **Repositório, branch, commit e caminho de origem:**
+  - `rgds-port-workspace/rgds-port` (`feat/rgds-port-convert` @ `4c502433039bb60891347cc9c77c5333fdf3b214`): `source_assets.py` (linhas 1–1140), `source_asset_headers.py` (linhas 1–135), `source_geometry_headers.py` (linhas 1–117).
+  - `oot-3ds-reference` (`main` @ `2e5f586466b95fd64eb82914a1fc5e83e3de3f94`): `Makefile.3ds`, `port/asset_srcs.mk`, `baseroms/*/checksum*.md5`, `baseroms/ntsc-1.0/config.yml`, `tools/decompress_baserom.py`, `tools/extract_assets.sh`, `tools/assets/extract/extract_xml_z64.py`, `tools/extract_text.py`, `tools/extract_audio.py`, `tools/audio/extraction/audio_extract.py`.
+  - `mm-3ds-reference` (`main` @ `f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8`): `Makefile.3ds`, `port/asset_srcs.mk`, `baseroms/*/checksum*.md5`, `baseroms/n64-us/config.yml`, `tools/decompress_baserom.py`, `tools/extract_assets.py`, `tools/extract_yars.py`, `tools/extract_text.py`, `tools/text/msgdis.py`, `tools/extract_audio.py`, `tools/audio/extraction/audio_extract.py`.
+- **Evidência de funcionamento:** `source_assets.py`, `source_asset_headers.py`, `source_geometry_headers.py` e `conversion.py` passam na suíte P1 com `--mm /home/luiz/dev/mm-3ds-reference --oot /home/luiz/dev/oot-3ds-reference`. `audio/extraction/audio_extract.py` é byte-a-byte idêntico entre OoT e MM (`diff -q` sem diferenças).
+- **Problemas conhecidos:**
+  - **Extrator diferente por família:** OoT usa Python puro (`extase_oot64`), enquanto MM ainda invoca `ZAPD.out` + `extract_yars.py` (`.yar`). Em runtime C no dispositivo alvo, não se pode depender de `ZAPD.out`; `FirstBootReconstructor` precisa ler diretamente os segmentos/`.yar` descomprimidos usando os contratos de `source_assets.py`.
+  - **ROMs de entrada:** `decompress_baserom.py` aceita `.z64` (`0x80`), `.n64` (`0x40`, word-swap 32-bit), `.v64` (`0x37`, byte-swap 16-bit) e valida MD5 antes/depois da descompressão Yaz0 (`dmadata_start`: `0x7430` OoT NTSC 1.0, `0x1A500` MM n64-us).
+  - **Diferenças de texto e áudio:** `MessagePayload` tem tabelas de itens/comandos distintas entre OoT e MM; em áudio, `Sequence` / `AudioTable` / `SampleBank` / `SoundFont` compartilham o mesmo motor (`audio_extract.py`), mudando apenas os endereços VRAM de `gSoundFontTable`, `gSequenceFontTable`, `gSequenceTable`, `gSampleBankTable` no `config.yml` de cada título.
+- **Decisão:** **Reutilização** do núcleo de `source_assets.py` + `audio_extract.py` como motor compartilhado (`shared core`), com tabelas de versão/ROM, descompressor `.yar` (MM) e decodificadores de mensagem isolados em perfis por família (`oot` vs `mm`).
+- **Justificativa técnica:** Separa 100% as regras invariantes N64->LP64 (GBI, Vtx, Mtx, CollisionHeader, Skeleton, Animation, Scene/Room, AudioTable/SoundFont) das especificidades de cada ROM (`dmadata_start`, checksums, `.yar` no MM, tabelas de mensagem).
+- **Testes necessários:**
+  - Testes de regressão de `FirstBootReconstructor` cobrindo as 10 categorias em buffers sintéticos BE -> LE/LP64, normalização `.z64`/`.n64`/`.v64`, descompressão Yaz0 + `.yar` (MM), e rejeição de ROMs com checksum inválido ou `DList`/`Scene`/`Message` sem terminador.
+
+---
 
 ### P2.4 — Integração RGDS64 / GLES3 / Panfrost
 
