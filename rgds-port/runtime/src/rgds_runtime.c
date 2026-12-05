@@ -589,6 +589,14 @@ rgds_status_t rgds_runtime_get_hooks(const rgds_runtime_ctx_t* ctx, rgds_port_ho
     return RGDS_OK;
 }
 
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((weak))
+#endif
+rgds_status_t rgds_runtime_register_builtin_subsystems(rgds_runtime_ctx_t* ctx) {
+    (void)ctx;
+    return RGDS_OK;
+}
+
 int rgds_runtime_main(int argc, char** argv, const rgds_game_descriptor_t* game) {
     (void)argc;
     (void)argv;
@@ -601,6 +609,15 @@ int rgds_runtime_main(int argc, char** argv, const rgds_game_descriptor_t* game)
 
     rgds_runtime_ctx_t* prev_active = rgds_runtime_active();
     rgds_runtime_set_active(ctx);
+
+    rgds_status_t reg_st = rgds_runtime_register_builtin_subsystems(ctx);
+    if (reg_st != RGDS_OK) {
+        fprintf(stderr, "[rgds-runtime] builtin subsystem registration failed: %s\n",
+                rgds_status_str(reg_st));
+        rgds_runtime_set_active(prev_active);
+        rgds_runtime_destroy(ctx);
+        return 2;
+    }
 
     rgds_status_t st = rgds_runtime_init(ctx, game);
     if (st != RGDS_OK) {
