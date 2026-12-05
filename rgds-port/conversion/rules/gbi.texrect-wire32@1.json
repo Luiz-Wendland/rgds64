@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": "gbi.texrect-wire32",
+  "version": 1,
+  "origin": {
+    "description": "Independent contextual implementation of the public donors' documented 128-bit TexRect wire contract; same class as OoT native GBI packet-width fix. No private source copied.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/include/PR/gbi.h",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/include/ultra64/gbi.h"
+    ]
+  },
+  "requires": [
+    "gbi.texrect"
+  ],
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "include/PR/gbi.h",
+      "blob": "058fcb3cd2d2afa1a562b8d70ee48338c64ae193",
+      "tag": ""
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "include/ultra64/gbi.h",
+      "blob": "fe248cdf69e242f1f54d3a87804c75be3f37ab7f",
+      "tag": " TexRect"
+    }
+  ],
+  "transform": "Four exact unsigned long wire fields become unsigned int; preserve all other fields and source text; target C ABI must have 32-bit unsigned int.",
+  "conflicts": [
+    "unknown header revision",
+    "changed TexRect field layout",
+    "multiple matching definitions"
+  ],
+  "test": {
+    "positive": "actual converted typedef: sizeof 16; four offsets 0/4/8/12; word values unchanged; native host pointer remains LP64; host execution and independent AArch64 link",
+    "negative": "reject changed revision/blob, ambiguous or missing type; original LP64 wire size fails",
+    "scope": "TexRect only; no claim about full Gfx, display-list decode, endian conversion or game link"
+  }
+}

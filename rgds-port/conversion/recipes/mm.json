@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "game": "mm",
+  "family_hint": "zelda3ds",
+  "source": {
+    "url": "https://github.com/andresac90/mm-64-3ds-port.git",
+    "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8"
+  },
+  "target": {
+    "board": "rgds-plus",
+    "arch": "aarch64",
+    "firmware_candidates": [
+      "0.5.3.6",
+      "0.6.0"
+    ],
+    "verified_firmware": []
+  },
+  "rules": [
+    "gbi.texrect-wire32@1"
+  ],
+  "dependencies": {
+    "resolved": [],
+    "unresolved": [
+      "ROM-derived build headers, overlays and VROM metadata",
+      "native build/link closure; SDL2/GLES/ALSA adapter"
+    ]
+  },
+  "manual": [
+    "native Gfx packet/pointer boundary beyond TexRect",
+    "DMA/VROM and overlays",
+    "F3DEX_GBI_PL positional lighting and black world baseline",
+    "audio mixer and runtime",
+    "FlashRAM",
+    "MM masks/map/notebook and touch",
+    "20 Hz logic and true frame interpolation",
+    "ROM-free full link, asset reconstruction, ELF/ZIP audit and hardware"
+  ]
+}

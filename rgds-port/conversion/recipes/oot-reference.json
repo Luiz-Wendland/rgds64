@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "game": "oot-reference",
+  "family_hint": "zelda3ds",
+  "source": {
+    "url": "https://github.com/Andresac90/OOT-64-3DS-Port.git",
+    "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94"
+  },
+  "target": {
+    "board": "rgds-plus",
+    "arch": "aarch64",
+    "firmware_candidates": [
+      "0.5.3.6",
+      "0.6.0"
+    ],
+    "verified_firmware": []
+  },
+  "rules": [
+    "gbi.texrect-wire32@1"
+  ],
+  "dependencies": {
+    "resolved": [],
+    "unresolved": [
+      "ROM-derived build headers, overlays and VROM metadata",
+      "native build/link closure; SDL2/GLES/ALSA adapter"
+    ]
+  },
+  "manual": [
+    "reference only: no change to oot-rgds-native",
+    "remaining full GBI/DMA/renderer/runtime and ROM-free integration outside this rule"
+  ]
+}
