@@ -85,6 +85,9 @@
       "port/src/3ds_compat.c": "3DS-only compatibility layer",
       "port/src/audio_3ds.c": "3DS audio backend"
     },
-    "missing_generated": []
+    "missing_generated": [],
+    "u32_asset_blob": "e392cd0a779913a462c98a3c3e8fe4ea9b7559a5",
+    "u32_header_blob": "5803847172c828f1aba5e29e3dd182520a9c0c70",
+    "u32_rows": 86
   }
 }

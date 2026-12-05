@@ -38,7 +38,7 @@ def symbols(data):
         elif ndx=="COM":role="common"
         elif ndx=="ABS" or ndx.isdigit():role="definition"
         else:continue
-        result.append({"name":name,"binding":bind,"role":role,"type":typ})
+        result.append({"name":name,"binding":bind,"role":role,"type":typ,"size":int(size,0)})
     return sorted(result,key=lambda x:(x["name"],x["role"],x["binding"],x["type"]))
 def dependency_paths(dep,tree):
     text=dep.read_text().replace("\\\n"," ")
@@ -130,7 +130,93 @@ def analyze_unit(cc,tree,stage,path,row,flags):
         report["symbols"]=symbols(raw)
         report["compile"]="PASS";report["status"]="PASS"
         return done("compile",0)
-def attribute(units,ld,required):
+SONAMES={"libc.so.6","libm.so.6","libdl.so.2","libpthread.so.0","librt.so.1",
+         "libgcc_s.so.1","libasound.so.2","libEGL.so.1","libGLESv2.so.2","libSDL2-2.0.so.0"}
+DSO_NAME=re.compile(r"lib(?:c|m|dl|pthread|rt|gcc_s|asound|EGL|GLESv2|SDL2-2\.0)(?:-[0-9.]+)?\.so(?:\.[0-9.]+)?$")
+def dynamic_exports(data):
+    out={}
+    for line in data.decode(errors="replace").splitlines():
+        r=line.strip().split(None,7)
+        if len(r)!=8 or not re.fullmatch(r"\d+:",r[0]):continue
+        _,value,size,typ,bind,vis,ndx,name=r
+        if ndx=="UND" or bind not in ("GLOBAL","WEAK","UNIQUE","GNU_UNIQUE") or vis not in ("DEFAULT","PROTECTED"):
+            continue
+        if typ in ("FILE","SECTION"):continue
+        name=name.split()[0]
+        base,sep,version=name.partition("@@")
+        if "@" in base:continue  # a nondefault version cannot satisfy an unversioned reference by assumption
+        if not base:continue
+        out.setdefault(base,set()).add(version if sep else "")
+    return {k:sorted(v) for k,v in out.items()}
+
+def sdk_exports(sdk):
+    root=Path(sdk).resolve(strict=True)/"rootfs"
+    libraries={};index={}
+    for path in sorted(root.rglob("*.so*")):
+        if not DSO_NAME.fullmatch(path.name) or path.is_symlink() or not path.is_file():continue
+        if not path.resolve().is_relative_to(root):raise ValueError("DSO escapes SDK rootfs")
+        with path.open("rb") as f:header=f.read(64)
+        if len(header)!=64 or header[:7]!=b"\x7fELF\x02\x01\x01" or struct.unpack_from("<HH",header,16)!=(3,183):continue
+        rc,dynamic,err=invoke(["readelf","-dW",path],root)
+        if rc:raise ValueError("readelf failed for firmware DSO")
+        names=re.findall(rb"\(SONAME\).*?\[([^\]]+)\]",dynamic)
+        if len(names)!=1:continue
+        soname=names[0].decode()
+        if soname not in SONAMES:continue
+        rc,data,err=invoke(["readelf","--dyn-syms","--wide",path],root)
+        if rc:raise ValueError("firmware export census failed")
+        exports=dynamic_exports(data)
+        rel=path.relative_to(root).as_posix()
+        libraries[rel]={"soname":soname,"sha256":digest(path.read_bytes()),"default_exports":len(exports)}
+        for name,versions in exports.items():
+            index.setdefault(name,[]).append({"library":rel,"soname":soname,"versions":versions})
+    seen={r["soname"] for r in libraries.values()}
+    required={"libEGL.so.1","libGLESv2.so.2","libSDL2-2.0.so.0","libc.so.6"}
+    if not required<=seen:raise ValueError("verified SDK export census missing "+", ".join(sorted(required-seen)))
+    return libraries,index,sorted(SONAMES-seen)
+
+def missing_header_candidates(headers,graph):
+    results={}
+    for name in headers:
+        n=name.replace("\\","/")
+        if n in ("3ds.h","citro3d.h","citro2d.h") or n.startswith(("3ds/","citro3d/")):
+            kind="legacy-platform-header"
+        elif n.startswith(("assets/","extracted/","build/")):
+            kind="asset-or-generated-header"
+        else:kind="unattributed-header"
+        # A same-directory declared missing asset source is evidence of
+        # related generation work, never an inferred exact header producer.
+        directory=n.rsplit("/",1)[0] if "/" in n else ""
+        related=[p for p,r in graph["units"].items() if directory and r["state"]=="missing-generated"
+                 and ("/"+directory+"/") in ("/"+p)]
+        results[name]={"classification":kind,"related_missing_asset_sources":related[:20],
+                       "related_count":len(related)}
+    return results
+
+def wire_receipt(units,metadata):
+    row=units.get(metadata["source"],{})
+    if row.get("status")!="PASS":raise ValueError("required u32 asset metadata TU failed")
+    defs={x["name"]:x for x in row["symbols"] if x["role"]=="definition"}
+    if defs.get("gPortU32Assets",{}).get("size")!=metadata["row_count"]*metadata["native_record_bytes_expected"] or defs.get("gPortU32AssetCount",{}).get("size")!=4:
+        raise ValueError("native u32 asset table ABI differs")
+    found={}
+    for p,r in units.items():
+        if r["status"]!="PASS":continue
+        for x in r["symbols"]:
+            if x["role"]=="definition" and x["name"] in metadata["rows"]:
+                found.setdefault(x["name"],[]).append({"unit":p,"size":x["size"],"type":x["type"]})
+    spans={}
+    for name,size in metadata["rows"].items():
+        candidates=found.get(name,[])
+        status=("NOT PRESENT IN COMPILED OBJECTS" if not candidates else
+                "MATCHING OBJECT SIZE" if len(candidates)==1 and candidates[0]["size"]==size and candidates[0]["type"]=="OBJECT" else
+                "SIZE OR PROVIDER MISMATCH")
+        spans[name]={"declared_bytes":size,"object_candidates":candidates,"status":status}
+    return {"table_native_abi":"PASS","rows":metadata["row_count"],"asset_spans":spans,
+            "linked_asset_extents":"NOT RUN"}
+
+def attribute(units,ld,required,sdk_index=None):
+    sdk_index=sdk_index or {}
     providers={};consumers={}
     for path,row in sorted(units.items()):
         if row["status"]!="PASS":continue
@@ -145,14 +231,15 @@ def attribute(units,ld,required):
         elif defs:kind="object-provider-candidate"
         elif name in required:kind="required-runtime-hook"
         elif name in ld:kind="donor-linker-metadata-candidate"
+        elif name in sdk_index:kind="firmware-export-candidate"
         elif all(x["binding"]=="WEAK" for x in refs):kind="weak-undefined"
         else:kind="unattributed-undefined"
         result[name]={"classification":kind,"consumers":refs,"object_providers":defs,
-                      "linker_candidates":ld.get(name,[])}
+                      "linker_candidates":ld.get(name,[]),"firmware_candidates":sdk_index.get(name,[])}
     duplicates={name:defs for name,defs in sorted(providers.items())
                 if len([x for x in defs if x["binding"]!="WEAK" and x["role"]=="definition"])>1}
     return result,duplicates
-def diagnose(cc,tree,stage,graph,required):
+def diagnose(cc,tree,stage,graph,required,sdk):
     work=sorted((p,r) for p,r in graph["units"].items() if r["state"]=="candidate")
     if not work:raise ValueError("empty candidate build graph")
     flags=["-mcpu=cortex-a55","-std=gnu11","-O0","-fno-common","-fno-strict-aliasing",
@@ -161,13 +248,19 @@ def diagnose(cc,tree,stage,graph,required):
            "-Werror=int-conversion","-Werror=pointer-to-int-cast","-Werror=int-to-pointer-cast"]
     flags+=graph["defines"]
     for path in graph["include_dirs"]:flags+=["-I",path]
+    # SDK directories were already verified by the caller. These are the
+    # release-derived headers, never workstation libraries.
+    for path in (Path(sdk)/"headers",Path(sdk)/"headers/SDL2"):flags+=["-isystem",str(path.resolve())]
+    libraries,sdk_index,absent_libraries=sdk_exports(sdk)
     def task(item):
         p,r=item
         return p,analyze_unit(cc,tree,stage,p,r,flags)
     with ThreadPoolExecutor(max_workers=min(4,os.cpu_count() or 1)) as pool:
         units=dict(pool.map(task,work))
     if set(units)!=set(p for p,_ in work):raise ValueError("incomplete diagnostic coverage")
-    attributed,duplicates=attribute(units,graph["linker_symbol_candidates"],set(required))
+    attributed,duplicates=attribute(units,graph["linker_symbol_candidates"],set(required),sdk_index)
+    missing_headers=missing_header_candidates(sorted({h for r in units.values() for h in r.get("missing_headers",[])}),graph)
+    wire=wire_receipt(units,graph["asset_wire_metadata"])
     counts={};markers=0;unknown=0
     for r in units.values():
         k="PASS" if r["status"]=="PASS" else r["reason"]
@@ -183,5 +276,7 @@ def diagnose(cc,tree,stage,graph,required):
             "counts":counts,"units":units,"missing_generated":sorted(p for p,r in graph["units"].items() if r["state"]=="missing-generated"),
             "static_markers_observed":markers,"static_marker_unknown_candidate_units":unknown,
             "symbols":attributed,"symbol_counts":symbol_counts,"duplicate_strong_candidates":duplicates,
+            "firmware_export_libraries":libraries,"optional_firmware_libraries_not_found":absent_libraries,
+            "missing_header_candidates":missing_headers,"asset_wire_receipt":wire,
             "full_game_link":False,"release_allowed":False,
-            "scope":"actual native SDK preprocessing and compilation of all present candidate C units; no ROM generation, SDK runtime resolution, or game link"}
+            "scope":"actual native SDK preprocessing and compilation of all present candidate C units; no ROM generation, final symbol resolution, or game link"}

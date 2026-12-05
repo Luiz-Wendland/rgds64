@@ -36,7 +36,10 @@ def match_make(path,pattern):
 def expand_wildcards(s,manifest):
     def expansion(m):
         root=checked_path(m.group(1))
-        return " ".join(p for p in files_under(manifest,root) if p.count("/")==root.count("/")+1)
+        # GNU Make wildcard includes .inc.c; the find expression alone excludes it.
+        return " ".join(sorted(p for p,r in manifest.items() if p.startswith(root+"/")
+                               and p.endswith(".c") and r["mode"]!="120000"
+                               and p.count("/")==root.count("/")+1))
     s=re.sub(r"\$\(\s*wildcard\s+([A-Za-z0-9_./+-]+)/\*\.c\s*\)",expansion,s)
     return [checked_path(p) for p in s.split()]
 def parse_lists(make,assets,manifest,profile):
@@ -74,7 +77,7 @@ def linker_metadata(tree,make,manifest):
         need(p in manifest and manifest[p]["mode"]!="120000","missing linker metadata "+p)
         raw=(tree/p).read_bytes()
         need(blob(raw)==manifest[p]["blob"],"changed linker input "+p)
-        text=re.sub(r"/\*[\s\S]*?\*/","",raw.decode())
+        text=re.sub(r"/\*[\s\S]*?\*/",lambda m:"\n"*m.group(0).count("\n"),raw.decode())
         unresolved=[]
         local=0
         for n,line in enumerate(text.splitlines(),1):
@@ -89,6 +92,38 @@ def linker_metadata(tree,make,manifest):
             local+=1
         result[p]={"blob":manifest[p]["blob"],"assignments":local,"unparsed_lines":unresolved}
     return result,symbols
+def parse_u32_assets(text):
+    stripped=re.sub(r"/\*[\s\S]*?\*/","",text)
+    decl=re.findall(r"extern const unsigned int ([A-Za-z_]\w*)\[\] __attribute__\(\(weak\)\);",stripped)
+    m=re.search(r"const PortU32Asset gPortU32Assets\[\]\s*=\s*\{([\s\S]*?)\};",stripped)
+    count=re.findall(r"const int gPortU32AssetCount\s*=\s*(\d+)\s*;",stripped)
+    need(m is not None and len(count)==1,"unreviewed u32 asset table")
+    rows={}
+    for line in m.group(1).splitlines():
+        if not line.strip():continue
+        r=re.fullmatch(r"\s*\{\s*([A-Za-z_]\w*)\s*,\s*(\d+)\s*\},\s*",line)
+        need(r is not None,"unreviewed u32 asset row")
+        name,size=r.group(1),int(r.group(2))
+        need(name not in rows and 0<size<=0xffffffff and size%4==0,"invalid u32 asset span "+name)
+        rows[name]=size
+    need(len(rows)==int(count[0])==len(decl) and set(rows)==set(decl),
+         "u32 asset declaration/row/count mismatch")
+    return rows
+
+def asset_wire_metadata(tree,manifest,profile):
+    p="port/src_gen/u32_asset_ranges.c";hdr="port/include/port_u32_assets.h"
+    need(manifest.get(p,{}).get("blob")==profile["u32_asset_blob"],"unreviewed u32 asset table")
+    need(manifest.get(hdr,{}).get("blob")==profile["u32_header_blob"],"unreviewed u32 asset header")
+    for path in (p,hdr):
+        need(blob((tree/path).read_bytes())==manifest[path]["blob"],"asset metadata source changed")
+    rows=parse_u32_assets((tree/p).read_text())
+    need(len(rows)==profile["u32_rows"],"u32 asset count differs from reviewed donor")
+    return {"source":p,"source_blob":profile["u32_asset_blob"],"header_blob":profile["u32_header_blob"],
+            "rows":rows,"row_count":len(rows),"declared_bytes":sum(rows.values()),
+            "wire_word_bytes":4,"native_record_bytes_expected":16,
+            "source_metadata":"PASS","linked_asset_extents":"NOT RUN",
+            "scope":"declared u32 texture/TLUT byte spans; absent generated arrays are not verified"}
+
 def make_graph(tree,manifest,recipe,rule_rows):
     profile=recipe["source_graph"]
     makepath="Makefile.3ds";assetpath="port/asset_srcs.mk"
@@ -149,7 +184,8 @@ def make_graph(tree,manifest,recipe,rule_rows):
             "asset_list_blob":profile["asset_list_blob"],"version":profile["version"],
             "defines":defs,"removed_donor_defines":removed,"include_dirs":include_dirs,
             "donor_exclusions":exclude,"units":dict(sorted(rows.items())),"counts":counts,
-            "declared_asset_sources":len(asset_list),"linker_metadata":ld,
+            "declared_asset_sources":len(asset_list),"asset_wire_metadata":asset_wire_metadata(tree,manifest,profile),
+            "linker_metadata":ld,
             "linker_symbol_candidates":symbols,"native_build_selection":"CANDIDATE",
             "scope":"pinned source-list grammar and source inventory; no donor make execution, no game link",
             "release_allowed":False}

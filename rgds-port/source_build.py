@@ -140,13 +140,15 @@ def build(game,workspace,sdk,verify_elf,verify_sdk,downloads=None):
         source_graph_receipt={"status":"NOT RUN"}
         if "source_graph" in report:
             import source_diagnose
-            result=source_diagnose.diagnose(cc,tree,stage,report["source_graph"],report["platform_audit"]["required_native_hooks"])
+            result=source_diagnose.diagnose(cc,tree,stage,report["source_graph"],report["platform_audit"]["required_native_hooks"],sdk)
             (stage/"source-build-graph.json").write_bytes(flow.canonical(result))
             source_graph_receipt={"status":result["coverage"],"candidate_units":result["candidate_units"],
                                   "counts":result["counts"],"symbol_counts":result["symbol_counts"],
                                   "missing_generated":len(result["missing_generated"]),
                                   "static_markers_observed":result["static_markers_observed"],
                                   "static_marker_unknown_candidate_units":result["static_marker_unknown_candidate_units"],
+                                  "asset_table_native_abi":result["asset_wire_receipt"]["table_native_abi"],
+                                  "firmware_export_libraries":len(result["firmware_export_libraries"]),
                                   "report_sha256":sha(stage/"source-build-graph.json")}
         receipt={"schema":1,"game":game,"source":r["source"],"converted_tree":report["converted_tree"],
                  "sdk":sdk_receipt,"kind":"probe","probe_elf":elf,"rule_probes":rule_probes,

@@ -97,6 +97,9 @@
     },
     "missing_generated": [
       "port/src_gen/sequence_font_table_data.c"
-    ]
+    ],
+    "u32_asset_blob": "e7244fe81176c61876abd0aef7b879a008ba6144",
+    "u32_header_blob": "5803847172c828f1aba5e29e3dd182520a9c0c70",
+    "u32_rows": 10
   }
 }

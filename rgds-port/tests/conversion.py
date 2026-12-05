@@ -206,6 +206,7 @@ def main():
             assert graph["units"]["port/src/dma_shim.c"]["state"]=="candidate"
             assert "-D__3DS__" not in graph["defines"] and "-DPORT_RGDS_NATIVE" in graph["defines"]
             assert graph["linker_symbol_candidates"] and not graph["release_allowed"]
+            assert graph["asset_wire_metadata"]["row_count"]==(10 if game=="mm" else 86)
             assert any(x["id"]=="raw-flash-driver-selection" for x in audit["obligations"])==(game=="mm")
             assert source.read_bytes()==before
             assert result["rules"][0]["after_blob"]==flow.blob(after)
@@ -265,6 +266,8 @@ def main():
                 assert set(detail["units"])=={p for p,v in graph["units"].items() if v["state"]=="candidate"}
                 assert diag["candidate_units"]==graph["counts"]["candidate"]==sum(detail["counts"].values())
                 assert detail["counts"].get("PASS",0)>0 and detail["symbols"] and not detail["full_game_link"]
+                assert diag["asset_table_native_abi"]=="PASS" and diag["firmware_export_libraries"]>=4
+                assert detail["asset_wire_receipt"]["rows"]==graph["asset_wire_metadata"]["row_count"]
                 for name in ("build-report.json","renderer.log","vrom-map.log","source-build-graph.json",*(x["log"] for x in units.values())):
                     (args.report_dir/(game+"-"+name)).write_bytes((built_dir/name).read_bytes())
                 for name in built["rule_probes"]:
