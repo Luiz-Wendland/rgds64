@@ -92,6 +92,7 @@ def main():
             assert "actual complete GBI header" in result["rules"][0]["tests"]["scope"]
             scalar_row=next(x for x in result["rules"] if x["rule"]=="abi.n64-scalars@1")
             assert scalar_row["tests"]["host_lp64"]=="PASS" and scalar_row["tests"]["negative_original"]=="PASS"
+            assert scalar_row["tests"]["libc_include_orders"]=="PASS"
             _,scalar_rule,_=flow.read_rules(r)[1]
             sc=next(x for x in scalar_rule["contexts"] if x["commit"]==r["source"]["commit"])
             sc_before=(work/"source"/sc["path"]).read_bytes()
@@ -157,6 +158,13 @@ def main():
                     assert rule_compat["elf_sha256"]==built["rule_probes"][name]["elf"]["sha256"]
                     assert rule_compat["all_static_abi_passed"]
                     (args.report_dir/(game+"-"+Path(name).stem+"-compat.json")).write_text(json.dumps(rule_compat,indent=2)+"\n")
+                alt_args=list(compat_args)
+                alt_args[3]=built_dir/"abi.n64-scalars-1-libc-first"
+                alt=cli(*alt_args)
+                assert alt["elf_sha256"]==built["rule_probes"]["abi.n64-scalars-1.c"]["libc_first_elf"]["sha256"]
+                assert alt["all_static_abi_passed"]
+                (args.report_dir/(game+"-scalar-libc-first-compat.json")).write_text(json.dumps(alt,indent=2)+"\n")
+                print(game+": all scalar widths, native libc include orders and separate ARM64 probes verified")
                 print(game+": same ELF ABI checked across "+", ".join(sorted(compat["firmware_results"])))
                 print(game+": actual gfx_pc.c compile diagnostic "+built["renderer_translation_unit"]["status"])
             # Reports only; no donor source archive, game executable or ROM data.

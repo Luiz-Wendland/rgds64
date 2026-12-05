@@ -50,6 +50,11 @@ def build(game,workspace,sdk,verify_elf,verify_sdk,downloads=None):
             rc,log=command([cc,*flags,src,"-o",rule_elf])
             flow.require(rc==0,"rule probe link failed "+name+":\n"+log)
             rule_probes[name]={"source_sha256":expected_hash,"elf":verify_elf(rule_elf,sdk,())}
+            if name=="abi.n64-scalars-1.c":
+                alternate=stage/(Path(name).stem+"-libc-first")
+                rc,log=command([cc,*flags,"-DRGDS_PROBE_LIBC_FIRST",src,"-o",alternate])
+                flow.require(rc==0,"scalar libc-first probe link failed:\n"+log)
+                rule_probes[name]["libc_first_elf"]=verify_elf(alternate,sdk,())
         renderer="port/src/gfx/gfx_pc.c"
         target=tree/renderer
         # Select flags from detected GBI dialect; do not pretend to be 3DS.
@@ -85,7 +90,7 @@ def build(game,workspace,sdk,verify_elf,verify_sdk,downloads=None):
         (stage/"build-report.json").write_bytes(flow.canonical(receipt))
         publish=stage/"publish"
         publish.mkdir()
-        for name in ("abi-probe","renderer.log","gfx_pc.o","build-report.json",*(Path(n).stem for n in rule_probes)):
+        for name in ("abi-probe","renderer.log","gfx_pc.o","build-report.json",*(Path(n).stem for n in rule_probes),"abi.n64-scalars-1-libc-first"):
             if (stage/name).exists():
                 (stage/name).rename(publish/name)
         publish.rename(out)

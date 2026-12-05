@@ -397,15 +397,32 @@ def full_fixture(header):
             '      host==UINT64_C(0x123456789a));\n}\n').encode()
 
 def scalar_fixture(header):
-    return ("#define _LANGUAGE_C 1\n#include \""+header+"\"\n"
-            "#include <stddef.h>\n#include <stdint.h>\n#include <limits.h>\n"
+    hosted = ("#include <stddef.h>\n#include <stdint.h>\n#include <limits.h>\n"
+              "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n")
+    return ("#define _LANGUAGE_C 1\n#ifdef RGDS_PROBE_LIBC_FIRST\n"+hosted+
+            "#endif\n#include \""+header+"\"\n"+hosted+
+            "_Static_assert(CHAR_BIT==8,\"eight-bit byte\");\n"
             "_Static_assert(sizeof(s32)==4 && sizeof(u32)==4,\"N64 scalar width\");\n"
             "_Static_assert(sizeof(vs32)==4 && sizeof(vu32)==4,\"volatile scalar width\");\n"
-            "_Static_assert(sizeof(u8)==1 && sizeof(u16)==2 && sizeof(u64)==8,\"other scalar widths\");\n"
-            "_Static_assert((s32)-1<0 && (u32)-1>0,\"scalar signedness\");\n"
+            "_Static_assert(sizeof(s8)==1 && sizeof(u8)==1 && sizeof(s16)==2 && sizeof(u16)==2 && sizeof(s64)==8 && sizeof(u64)==8,\"other scalar widths\");\n"
+            "_Static_assert(sizeof(vs8)==1 && sizeof(vu8)==1 && sizeof(vs16)==2 && sizeof(vu16)==2 && sizeof(vs64)==8 && sizeof(vu64)==8,\"other volatile widths\");\n"
+            "_Static_assert((s8)-1<0 && (s16)-1<0 && (s32)-1<0 && (s64)-1<0,\"signed aliases\");\n"
+            "_Static_assert((u8)-1>0 && (u16)-1>0 && (u32)-1>0 && (u64)-1>0,\"unsigned aliases\");\n"
+            "_Static_assert(sizeof(f32)==4 && sizeof(f64)==8,\"float widths\");\n"
             "_Static_assert(sizeof(size_t)==8 && sizeof(uintptr_t)==8 && sizeof(void*)==8,\"host LP64\");\n"
-            "int main(void){u32 word=(u32)UINT32_MAX; word++; uintptr_t p=UINT64_C(0x123456789a);"
-            "return !(word==0 && p==UINT64_C(0x123456789a));}\n").encode()
+            "int main(void){\n"
+            "    volatile u32 word=(u32)UINT32_MAX; word++;\n"
+            "    volatile s32 signed_word=(s32)INT32_MIN; signed_word++;\n"
+            "    uintptr_t high=UINT64_C(0x123456789a); size_t big=(size_t)UINT64_C(0x100000001);\n"
+            "    u32 *p=malloc(sizeof(*p)); if(!p)return 1;\n"
+            "    u32 input=UINT32_C(0x89abcdef); memcpy(p,&input,sizeof(input));\n"
+            "    uintptr_t native=(uintptr_t)p; u32 *roundtrip=(u32*)native;\n"
+            "    char label[32]; int n=snprintf(label,sizeof(label),\"%zu\",big);\n"
+            "    int ok=(word==0 && signed_word==INT32_MIN+1 && high==UINT64_C(0x123456789a) &&\n"
+            "            big==UINT64_C(0x100000001) && roundtrip==p && *roundtrip==input &&\n"
+            "            n==10 && strcmp(label,\"4294967297\")==0);\n"
+            "    free(p); return !ok;\n"
+            "}\n").encode()
 
 def rule_test(typedef, scratch, tree, source, row):
     p=scratch/"fixture.c"
@@ -417,10 +434,9 @@ def rule_test(typedef, scratch, tree, source, row):
     flags=["-std=gnu11","-Wall","-Wextra","-Werror"]
     if full or scalar:
         flags+=["-Wno-unused-parameter","-Wno-missing-braces"]
-        # For the negative control only, load the host size_t before the legacy MM header.
-        if scalar:
-            p.write_bytes(b"#include <stddef.h>\n"+text)
-        bad=subprocess.run(["cc",*flags,"-I",str(source),"-I",str(source/"include"),"-c",str(p),"-o",str(scratch/"bad.o")],
+        # The negative control must fail on scalar width, not libc include order.
+        negative_flags=["-DRGDS_PROBE_LIBC_FIRST"] if scalar else []
+        bad=subprocess.run(["cc",*flags,*negative_flags,"-I",str(source),"-I",str(source/"include"),"-c",str(p),"-o",str(scratch/"bad.o")],
                            text=True,capture_output=True)
         marker="N64 scalar width" if scalar else "Gfx packet stride"
         require(bad.returncode!=0 and marker in bad.stderr,
@@ -428,7 +444,11 @@ def rule_test(typedef, scratch, tree, source, row):
         p.write_bytes(text)
     subprocess.run(["cc",*flags,"-I",str(tree),"-I",str(tree/"include"),str(p),"-o",str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
+    if scalar:
+        subprocess.run(["cc",*flags,"-DRGDS_PROBE_LIBC_FIRST","-I",str(tree),"-I",str(tree/"include"),str(p),"-o",str(exe)],check=True)
+        subprocess.run([str(exe)],check=True)
     return {"host_lp64":"PASS","negative_original":"PASS" if full or scalar else "NOT RUN",
+            "libc_include_orders":"PASS" if scalar else "NOT APPLICABLE",
             "scope":"actual N64 scalar header with hosted LP64 types" if scalar else
             "actual complete GBI header and selected command macros" if full else
             "extracted actual converted TexRect declaration only"},text
