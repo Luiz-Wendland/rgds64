@@ -341,7 +341,7 @@ def plan(r,rules,lock,source):
         try:
             require(all(k in lock["detected"]["capabilities"] for k in rule["requires"]),
                     "required capability missing")
-            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1"),"unimplemented rule")
+            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1"),"unimplemented rule")
             completed={x["rule"] for x in rows if x["status"] in ("applicable","already-adapted")}
             require(all(n in completed for n in rule.get("depends_on",[])),"rule dependency missing or blocked")
             choices=[c for c in rule["contexts"] if c["commit"]==r["source"]["commit"]]
@@ -366,11 +366,11 @@ def plan(r,rules,lock,source):
                 row["original_blob"]=blob(original)
             else:
                 require(path not in changes,"conflicting rule target")
-            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1")
+            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1","dma.vrom-map-count@1","overlay.native-statics@1","overlay.native-load-abi@1")
                                   else texrect(current,active_context))
             row.update(status=status,before_blob=blob(current),after_blob=blob(after),
                        test_profile=ctx.get("layout","texrect-only"))
-            for field in ("headers","gu_path","type_header","static_matrix","gbi_header","convert_header","return_type","segment_constants_blob","map_entry_count"):
+            for field in ("headers","gu_path","type_header","static_matrix","gbi_header","convert_header","return_type","segment_constants_blob","map_entry_count","overlay_table_blob","overlay_count","overlay_key"):
                 if field in ctx:
                     row[field]=ctx[field]
             if path in changes:
@@ -1544,7 +1544,150 @@ def vrom_map_test(scratch,tree,source,row):
             "scope":"actual complete VROM source metadata, relocatable TU and native count probe"},text
 
 
+def overlay_fixture(row, load=False, original=False):
+    # Explicit linker aliases to synthetic section bytes, not a fake overlay
+    # implementation. All other real table entries retain their weak symbols.
+    intro=(r'''
+#define PORT_RGDS_NATIVE 1
+#define _LANGUAGE_C 1
+#define F3DEX_GBI_2 1
+#define GBI_DOWHILE 1
+'''+("#define F3DEX_GBI_PL 1\n" if row["gbi_header"].startswith("include/PR/") else "")+r'''
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+#include <stdlib.h>
+#include <stdio.h>
+unsigned char rgds_fixture_data[8] __attribute__((used))={1,2,3,4,5,6,7,8};
+unsigned char rgds_fixture_bss[8] __attribute__((used));
+__asm__(".globl __start_ovld_ovl_Arms_Hook\n"
+        ".set __start_ovld_ovl_Arms_Hook, rgds_fixture_data\n"
+#ifndef RGDS_BAD_OVERLAY
+        ".globl __stop_ovld_ovl_Arms_Hook\n"
+        ".set __stop_ovld_ovl_Arms_Hook, rgds_fixture_data+8\n"
+#endif
+        ".globl __start_ovlb_ovl_Arms_Hook\n"
+        ".set __start_ovlb_ovl_Arms_Hook, rgds_fixture_bss\n"
+        ".globl __stop_ovlb_ovl_Arms_Hook\n"
+        ".set __stop_ovlb_ovl_Arms_Hook, rgds_fixture_bss+8\n");
+static unsigned hook_calls;
+void Cutscene_ForgetNormalizedRange(void* first,void* last) {
+    if((uintptr_t)first!=(uintptr_t)rgds_fixture_data ||
+       (uintptr_t)last!=(uintptr_t)rgds_fixture_data+8)abort();
+    ++hook_calls;
+}
+#define KEY '''+row["overlay_key"]+r'''u
+#include "port/src/overlay_statics.c"
+''')
+    if original:
+        return (intro+r'''
+int main(void) {
+    memset(rgds_fixture_bss,0x77,8);
+    PortOverlayStatics_Reset(KEY);
+    return rgds_fixture_bss[0]!=0;
+}
+''').encode()
+    if load:
+        return (intro+r'''
+#include "port/src/loadfragment_shim.c"
+_Static_assert(__builtin_types_compatible_p(__typeof__(&Overlay_Load),
+    size_t (*)(uintptr_t,uintptr_t,void*,void*,void*)),"native overlay load ABI");
+int main(int argc,char**argv) {
+    PortOverlayStatics_Init();
+    if(argc>1) {
+        if(strcmp(argv[1],"relocate")==0)Overlay_Relocate(NULL,NULL,NULL);
+        else if(strcmp(argv[1],"vrom")==0)Overlay_Load(KEY+1,KEY,(void*)1,(void*)2,NULL);
+        else Overlay_AllocateAndLoad(KEY,KEY+1,(void*)2,(void*)1);
+        return 0;
+    }
+    memset(rgds_fixture_data,0xaa,8);memset(rgds_fixture_bss,0x77,8);
+    uintptr_t start=UINT64_C(0x100000000),end=start+UINT64_C(0x100000008);
+    if(Overlay_Load(KEY,KEY+1,(void*)start,(void*)end,NULL)!=UINT64_C(0x100000008))return 1;
+    if(rgds_fixture_data[0]!=1||rgds_fixture_bss[0]!=0)return 2;
+    memset(rgds_fixture_data,0xaa,8);
+    if(Overlay_AllocateAndLoad(KEY,KEY+1,(void*)start,(void*)end)!=(void*)start)return 3;
+    return rgds_fixture_data[7]!=8;
+}
+''').encode()
+    return (intro+r'''
+int main(int argc,char**argv) {
+    if(argc>1 && strcmp(argv[1],"uninitialized")==0) {
+        PortOverlayStatics_Reset(KEY);return 0;
+    }
+    PortOverlayStatics_Init();
+    if(argc>1) {
+        PortOverlayStatics_Reset(strcmp(argv[1],"wide")==0?UINT64_C(0x100000000):UINT32_MAX);
+        return 0;
+    }
+    memset(rgds_fixture_data,0x55,8);memset(rgds_fixture_bss,0x77,8);
+    PortOverlayStatics_Init(); /* must not capture the mutated data */
+    PortOverlayStatics_Reset(KEY);
+    for(unsigned i=0;i<8;++i)
+        if(rgds_fixture_data[i]!=i+1||rgds_fixture_bss[i]!=0)return 1;
+    memset(rgds_fixture_data,0x22,8);memset(rgds_fixture_bss,0x33,8);
+    PortOverlayStatics_Reset(KEY);
+    for(unsigned i=0;i<8;++i)
+        if(rgds_fixture_data[i]!=i+1||rgds_fixture_bss[i]!=0)return 2;
+    return hook_calls!='''+("0" if row["gbi_header"].startswith("include/PR/") else "2")+r''';
+}
+''').encode()
+
+
+def overlay_native_test(scratch,tree,source,row):
+    load=row["test_profile"]=="overlay-native-load"
+    if not load:
+        table=tree/"port/src_gen/overlay_statics_table.inc"
+        require(blob(table.read_bytes())==row["overlay_table_blob"],"overlay table changed")
+        content=table.read_text()
+        marker="static const OverlayStatics sOverlayStatics[] = {"
+        require(content.count(marker)==1,"overlay table marker changed")
+        body=content.split(marker,1)[1].split("};",1)[0]
+        pat=re.compile(r"\s*\{\s*(0x[0-9a-fA-F]+),\s*__start_ovld_(\w+),\s*__stop_ovld_(\w+),\s*__start_ovlb_(\w+),\s*__stop_ovlb_(\w+)\s*\},")
+        pos=0;keys=set();names=set()
+        while body[pos:].strip():
+            m=pat.match(body,pos)
+            require(m is not None,"unsupported overlay table row")
+            key,*parts=m.groups()
+            require(len(set(parts))==1,"overlay section names disagree")
+            require(int(key,16) not in keys and parts[0] not in names,"duplicate overlay row")
+            keys.add(int(key,16));names.add(parts[0]);pos=m.end()
+        require(len(keys)==row["overlay_count"] and int(row["overlay_key"],16) in keys,"overlay table census differs")
+    text=overlay_fixture(row,load)
+    p=scratch/"overlay-native.c";exe=scratch/"overlay-native"
+    flags=["-std=gnu11","-Werror","-O1","-fsanitize=undefined","-fno-sanitize-recover=undefined",
+           "-I",str(tree),"-I",str(tree/"include")]
+    p.write_bytes(text)
+    subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)
+    for arg in (("relocate","vrom","vram") if load else ("uninitialized","wide","unknown")):
+        bad=subprocess.run([str(exe),arg],capture_output=True,text=True)
+        require(bad.returncode==1 and "[rgds-overlay]" in bad.stderr,"invalid overlay accepted")
+    if load:
+        header="libu64/loadfragment.h" if row["gbi_header"].startswith("include/PR/") else "libu64/overlay.h"
+        prefix=("#define PORT_RGDS_NATIVE 1\n#define _LANGUAGE_C 1\n#define F3DEX_GBI_2 1\n#define GBI_DOWHILE 1\n"+
+                ("#define F3DEX_GBI_PL 1\n" if header.endswith("loadfragment.h") else "")+'#include "'+header+'"\n')
+        p.write_text(prefix+(source/row["path"]).read_text())
+        bad=subprocess.run(["cc",*flags,"-c",str(p),"-o",str(scratch/"bad-overlay.o")],
+                           capture_output=True,text=True)
+        require(bad.returncode!=0 and "Overlay_Load" in bad.stderr,"old narrow Overlay_Load negative control")
+    else:
+        subprocess.run(["cc",*flags,"-DRGDS_BAD_OVERLAY",str(p),"-o",str(exe)],check=True)
+        bad=subprocess.run([str(exe)],capture_output=True,text=True)
+        require(bad.returncode==1 and "invalid linker span" in bad.stderr,"partial weak pair accepted")
+        p.write_bytes(overlay_fixture(row,original=True))
+        # Use original real overlay implementation while retaining the actual pinned table.
+        subprocess.run(["cc","-std=gnu11","-Werror","-I",str(source),"-I",str(source/"include"),
+                        str(p),"-o",str(exe)],check=True)
+        subprocess.run([str(exe)],check=True)
+    result={"host_lp64":"PASS","ubsan":"PASS","negative_original":"PASS",
+            "overlay_rejection":"PASS","scope":"actual native overlay source with synthetic linked section bounds"}
+    if not load:result.update(overlay_rows=len(keys),final_link_sections="NOT RUN")
+    return result,text
+
+
 def rule_test(typedef, scratch, tree, source, row):
+    if row["test_profile"] in ("overlay-native-statics","overlay-native-load"):
+        return overlay_native_test(scratch,tree,source,row)
     if row["test_profile"]=="vrom-map-count":
         return vrom_map_test(scratch,tree,source,row)
     if row["test_profile"]=="host-libc-copy":

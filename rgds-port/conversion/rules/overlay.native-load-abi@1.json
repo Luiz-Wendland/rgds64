@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "overlay.native-load-abi",
+  "requires": [
+    "dma.vrom"
+  ],
+  "depends_on": [
+    "overlay.native-statics@1",
+    "abi.host-stdint@1"
+  ],
+  "conflicts": [
+    "unknown source blob",
+    "unexpected guest relocation"
+  ],
+  "origin": {
+    "description": "Use donor actual overlay header; static native code must not run MIPS relocation.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/port/src/loadfragment_shim.c",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/port/src/loadfragment_shim.c",
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/include/libu64/loadfragment.h",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/include/libu64/overlay.h"
+    ]
+  },
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "port/src/loadfragment_shim.c",
+      "blob": "f9f15cede1d8c630745e5e8184653501f73a6b5e",
+      "layout": "overlay-native-load",
+      "gbi_header": "include/PR/gbi.h",
+      "overlay_key": "0x00d3b220",
+      "edits": [
+        {
+          "before": "#include \"ultra64.h\"\n\nvoid Overlay_Relocate(void* allocatedRamAddr, void* ovlRelocs, void* vramStart) {\n    (void)allocatedRamAddr; (void)ovlRelocs; (void)vramStart;\n}\n\nextern void PortOverlayStatics_Reset(uintptr_t vromStart);\n\n/* A (re)load restarts the overlay's static variables, like copying .data/.bss fresh from ROM on N64\n * (overlay_statics.c). */\nu32 Overlay_Load(uintptr_t vromStart, uintptr_t vromEnd, void* vramStart, void* vramEnd,\n                 void* allocatedRamAddr) {\n    (void)vromEnd; (void)allocatedRamAddr;\n    PortOverlayStatics_Reset(vromStart);\n    return (u32)((uintptr_t)vramEnd - (uintptr_t)vramStart);\n}\n\nvoid* Overlay_AllocateAndLoad(uintptr_t vromStart, uintptr_t vromEnd, void* vramStart, void* vramEnd) {\n    (void)vromEnd; (void)vramEnd;\n    PortOverlayStatics_Reset(vromStart);\n    return vramStart;\n}\n",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__) && !defined(__3DS__)\n\n#include <stddef.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include \"libu64/loadfragment.h\"\n\nextern void PortOverlayStatics_Reset(uintptr_t vromStart);\n\nstatic size_t PortOverlay_CheckedSpan(uintptr_t vromStart, uintptr_t vromEnd,\n                                     void* vramStart, void* vramEnd) {\n    uintptr_t lo=(uintptr_t)vramStart, hi=(uintptr_t)vramEnd;\n    if (vromStart>UINT32_MAX || vromEnd>UINT32_MAX || vromEnd<vromStart || lo==0 || hi<lo) {\n        fprintf(stderr,\"[rgds-overlay] invalid overlay span\\n\");\n        exit(1);\n    }\n    return (size_t)(hi-lo);\n}\n\n/* AArch64 code has already been linked and relocated by the native linker.\n * Applying N64/MIPS runtime relocations is a build-selection bug. */\nvoid Overlay_Relocate(void* allocatedRamAddr, OverlayRelocationSection* ovlRelocs, void* vramStart) {\n    (void)allocatedRamAddr; (void)ovlRelocs; (void)vramStart;\n    fprintf(stderr,\"[rgds-overlay] unexpected MIPS relocation in native build\\n\");\n    exit(1);\n}\n\nsize_t Overlay_Load(uintptr_t vromStart, uintptr_t vromEnd, void* vramStart, void* vramEnd,\n                    void* allocatedRamAddr) {\n    (void)allocatedRamAddr;\n    size_t size=PortOverlay_CheckedSpan(vromStart,vromEnd,vramStart,vramEnd);\n    PortOverlayStatics_Reset(vromStart);\n    return size;\n}\n\nvoid* Overlay_AllocateAndLoad(uintptr_t vromStart, uintptr_t vromEnd, void* vramStart, void* vramEnd) {\n    (void)PortOverlay_CheckedSpan(vromStart,vromEnd,vramStart,vramEnd);\n    PortOverlayStatics_Reset(vromStart);\n    return vramStart;\n}\n#else\n#include \"ultra64.h\"\n\nvoid Overlay_Relocate(void* allocatedRamAddr, void* ovlRelocs, void* vramStart) {\n    (void)allocatedRamAddr; (void)ovlRelocs; (void)vramStart;\n}\n\nextern void PortOverlayStatics_Reset(uintptr_t vromStart);\n\n/* A (re)load restarts the overlay's static variables, like copying .data/.bss fresh from ROM on N64\n * (overlay_statics.c). */\nu32 Overlay_Load(uintptr_t vromStart, uintptr_t vromEnd, void* vramStart, void* vramEnd,\n                 void* allocatedRamAddr) {\n    (void)vromEnd; (void)allocatedRamAddr;\n    PortOverlayStatics_Reset(vromStart);\n    return (u32)((uintptr_t)vramEnd - (uintptr_t)vramStart);\n}\n\nvoid* Overlay_AllocateAndLoad(uintptr_t vromStart, uintptr_t vromEnd, void* vramStart, void* vramEnd) {\n    (void)vromEnd; (void)vramEnd;\n    PortOverlayStatics_Reset(vromStart);\n    return vramStart;\n}\n#endif\n"
+        }
+      ]
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "port/src/loadfragment_shim.c",
+      "blob": "f9f15cede1d8c630745e5e8184653501f73a6b5e",
+      "layout": "overlay-native-load",
+      "gbi_header": "include/ultra64/gbi.h",
+      "overlay_key": "0x00cad2c0",
+      "edits": [
+        {
+          "before": "#include \"ultra64.h\"\n\nvoid Overlay_Relocate(void* allocatedRamAddr, void* ovlRelocs, void* vramStart) {\n    (void)allocatedRamAddr; (void)ovlRelocs; (void)vramStart;\n}\n\nextern void PortOverlayStatics_Reset(uintptr_t vromStart);\n\n/* A (re)load restarts the overlay's static variables, like copying .data/.bss fresh from ROM on N64\n * (overlay_statics.c). */\nu32 Overlay_Load(uintptr_t vromStart, uintptr_t vromEnd, void* vramStart, void* vramEnd,\n                 void* allocatedRamAddr) {\n    (void)vromEnd; (void)allocatedRamAddr;\n    PortOverlayStatics_Reset(vromStart);\n    return (u32)((uintptr_t)vramEnd - (uintptr_t)vramStart);\n}\n\nvoid* Overlay_AllocateAndLoad(uintptr_t vromStart, uintptr_t vromEnd, void* vramStart, void* vramEnd) {\n    (void)vromEnd; (void)vramEnd;\n    PortOverlayStatics_Reset(vromStart);\n    return vramStart;\n}\n",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__) && !defined(__3DS__)\n\n#include <stddef.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include \"libu64/overlay.h\"\n\nextern void PortOverlayStatics_Reset(uintptr_t vromStart);\n\nstatic size_t PortOverlay_CheckedSpan(uintptr_t vromStart, uintptr_t vromEnd,\n                                     void* vramStart, void* vramEnd) {\n    uintptr_t lo=(uintptr_t)vramStart, hi=(uintptr_t)vramEnd;\n    if (vromStart>UINT32_MAX || vromEnd>UINT32_MAX || vromEnd<vromStart || lo==0 || hi<lo) {\n        fprintf(stderr,\"[rgds-overlay] invalid overlay span\\n\");\n        exit(1);\n    }\n    return (size_t)(hi-lo);\n}\n\n/* AArch64 code has already been linked and relocated by the native linker.\n * Applying N64/MIPS runtime relocations is a build-selection bug. */\nvoid Overlay_Relocate(void* allocatedRamAddr, OverlayRelocationSection* ovlRelocs, void* vramStart) {\n    (void)allocatedRamAddr; (void)ovlRelocs; (void)vramStart;\n    fprintf(stderr,\"[rgds-overlay] unexpected MIPS relocation in native build\\n\");\n    exit(1);\n}\n\nsize_t Overlay_Load(uintptr_t vromStart, uintptr_t vromEnd, void* vramStart, void* vramEnd,\n                    void* allocatedRamAddr) {\n    (void)allocatedRamAddr;\n    size_t size=PortOverlay_CheckedSpan(vromStart,vromEnd,vramStart,vramEnd);\n    PortOverlayStatics_Reset(vromStart);\n    return size;\n}\n\nvoid* Overlay_AllocateAndLoad(uintptr_t vromStart, uintptr_t vromEnd, void* vramStart, void* vramEnd) {\n    (void)PortOverlay_CheckedSpan(vromStart,vromEnd,vramStart,vramEnd);\n    PortOverlayStatics_Reset(vromStart);\n    return vramStart;\n}\n#else\n#include \"ultra64.h\"\n\nvoid Overlay_Relocate(void* allocatedRamAddr, void* ovlRelocs, void* vramStart) {\n    (void)allocatedRamAddr; (void)ovlRelocs; (void)vramStart;\n}\n\nextern void PortOverlayStatics_Reset(uintptr_t vromStart);\n\n/* A (re)load restarts the overlay's static variables, like copying .data/.bss fresh from ROM on N64\n * (overlay_statics.c). */\nu32 Overlay_Load(uintptr_t vromStart, uintptr_t vromEnd, void* vramStart, void* vramEnd,\n                 void* allocatedRamAddr) {\n    (void)vromEnd; (void)allocatedRamAddr;\n    PortOverlayStatics_Reset(vromStart);\n    return (u32)((uintptr_t)vramEnd - (uintptr_t)vramStart);\n}\n\nvoid* Overlay_AllocateAndLoad(uintptr_t vromStart, uintptr_t vromEnd, void* vramStart, void* vramEnd) {\n    (void)vromEnd; (void)vramEnd;\n    PortOverlayStatics_Reset(vromStart);\n    return vramStart;\n}\n#endif\n"
+        }
+      ]
+    }
+  ],
+  "transform": "Use native size_t public return type, checked numeric VROM/VRAM span, preserve static allocation and reject accidental guest relocation.",
+  "test": {
+    "positive": "Compile actual shim with actual public header and actual reset implementation; verify native 64-bit span and pointer identity.",
+    "negative": "Original shim conflicts with native size_t prototype; reject inverted VROM/VRAM and direct MIPS relocation.",
+    "scope": "Shim only; native actor/profile/pause/transition callers and final section link selection remain open."
+  }
+}

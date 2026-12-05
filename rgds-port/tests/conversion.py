@@ -143,7 +143,12 @@ def main():
             for index,name in enumerate(r["rules"][5:],5):
                 row=next(x for x in result["rules"] if x["rule"]==name)
                 assert all(row["tests"][key]=="PASS" for key in ("host_lp64","ubsan"))
-                if name=="dma.vrom-map-count@1":
+                if name.startswith("overlay."):
+                    assert row["tests"]["overlay_rejection"]=="PASS" and row["tests"]["negative_original"]=="PASS"
+                    if name=="overlay.native-statics@1":
+                        assert row["tests"]["overlay_rows"]==(617 if game=="mm" else 469)
+                        assert row["tests"]["final_link_sections"]=="NOT RUN"
+                elif name=="dma.vrom-map-count@1":
                     assert row["tests"]["map_rejection"]=="PASS"
                     assert row["tests"]["map_translation_unit"]=="PASS"
                     audit=row["tests"]["source_map"]
