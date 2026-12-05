@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""rgds-port: read-only SDK, ELF and package gate; never executes game code."""
+"""rgds-port: pinned source conversion and SDK/ELF/package gates; never executes donor game code."""
 import argparse
 import hashlib
 import json
@@ -13,6 +13,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 from rgds_sdk import RELEASE_HASHES, sdk_paths, sdk_release
 import source_flow
