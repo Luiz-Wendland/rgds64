@@ -147,9 +147,8 @@ def test_python_firstboot(tmp: Path):
     assert fb.reconstruct_dmadata_segment(bytes(rom_dma), dma_entries[1]) == seg1
 
     # MM .yar archive
-    yar_off0 = 8
-    yar_off1 = yar_off0 + len(yaz0_seg1)
-    yar_blob = struct.pack(">II", yar_off0, yar_off1) + yaz0_seg1 + fb.encode_yaz0_literal(seg0)
+    yaz0_seg0 = fb.encode_yaz0_literal(seg0)
+    yar_blob = struct.pack(">III", 12, len(yaz0_seg1), len(yaz0_seg1) + len(yaz0_seg0)) + yaz0_seg1 + yaz0_seg0
     yar_blocks = fb.unpack_yar(yar_blob)
     assert yar_blocks == [seg1, seg0]
 

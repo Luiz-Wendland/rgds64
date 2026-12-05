@@ -175,3 +175,8 @@ P2.4–P2.7 acceptance (runtime subsystems):
 - P2.6 (`RGDS_SUBSYS_INPUT`, `rgds_presentation.c`): Dobra dual-screen presentation (`swap_failed` latch/recovery), per-game bottom callback, `320x240` touch transforms, RG DS Plus physical mapping + axial/radial deadzones + remapping + rumble, BananaOS hotkeys (no `F+X`/`F+Y`), host ASan/UBSan + ARM64 `qemu-aarch64` PASS.
 - P2.7 (`RGDS_SUBSYS_SAVE`, `rgds_save.c`): atomic `temp`+`fsync`+`rename`+dir-`fsync` + `.bak` + CRC32, 32 KiB SRAM (`PortRgds_SramTransfer`), 128 KiB MM FlashRAM (`PortRgds_FlashOpen/Read/WriteAtomic/Erase` preserving `dst` on `FlashRead` failure), autosave gate, suspend/resume flush, fault-injection recovery, host ASan/UBSan + ARM64 `qemu-aarch64` PASS.
 P2.8–P2.10 remain open.
+
+
+### P2.3 corrective audit (pre-P2.10)
+
+Corrected MM YAR framing against the pinned donor's `tools/extract_yars.py`: first word is header length, following words are relative block end offsets, not absolute starts. Bounded Yaz0 output; reject overrun rather than clipping backreferences. DMA now requires a complete terminator and valid physical extents; SYMS entries are not readable ROM payloads. ROM byte swapping avoids boxing millions of Python integers. Corrected donor JP metadata (MM DMA 0x1C050 and the pinned decompressed checksum for each JP profile); USA builds remain the target, JP runtime support is not certified. `tests/rom-formats.py` passed locally with the exact new decoder blob and synthetic donor-format controls. The older P2.3 Python test fixture is corrected; complete suite and real title reconstruction still pending. P2.10 remains not started as a cumulative acceptance gate; finish the individual subsystem corrections first.

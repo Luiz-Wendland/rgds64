@@ -7,6 +7,9 @@ from pathlib import Path
 import struct
 import tempfile
 
+from source_rom_formats import (detect_rom_format, normalize_rom, decompress_yaz0,
+                                parse_dmadata, reconstruct_dmadata_segment, unpack_yar)
+
 CACHE_MAGIC = b"RGDSFB1\x00"
 CACHE_FORMAT_VERSION = 1
 CACHE_HEADER_STRUCT = struct.Struct("<8sII32s32s32s32sQ32s32s")  # 216 bytes
@@ -40,7 +43,7 @@ FAMILY_PROFILES = {
                 "region": "J",
                 "revision": 0,
                 "compressed_md5": "9f04c8e68534b870f707c247fa4b50fc",
-                "decompressed_md5": None,
+                "decompressed_md5": "963d8ee3bd921f4d3c833b82004a76d2",
             },
         },
     },
@@ -62,41 +65,15 @@ FAMILY_PROFILES = {
             "n64-jp-1.1": {
                 "title_id": "mm",
                 "donor_id": "mm-n64-jp-1.1",
-                "dmadata_start": 0x1A500,
+                "dmadata_start": 0x1C050,
                 "region": "J",
                 "revision": 1,
                 "compressed_md5": "c38a7f6f6b61862ea383a75cdf888279",
-                "decompressed_md5": None,
+                "decompressed_md5": "2052c9070d3101fc0a73daf48c834d16",
             },
         },
     },
 }
-
-
-def detect_rom_format(data):
-    need(len(data) >= 0x1000 and len(data) % 4 == 0, "invalid ROM size")
-    sig = bytes(data[:4])
-    if sig == b"\x80\x37\x12\x40":
-        return "z64"
-    if sig == b"\x40\x12\x37\x80":
-        return "n64"
-    if sig == b"\x37\x80\x40\x12":
-        return "v64"
-    raise ValueError("unrecognized N64 ROM magic: " + sig.hex())
-
-
-def normalize_rom(data):
-    fmt = detect_rom_format(data)
-    if fmt == "z64":
-        return bytes(data), fmt
-    if fmt == "n64":
-        count = len(data) // 4
-        words = struct.unpack(f"<{count}I", data)
-        return struct.pack(f">{count}I", *words), fmt
-    # v64: 16-bit byte swap
-    count = len(data) // 2
-    halfs = struct.unpack(f"<{count}H", data)
-    return struct.pack(f">{count}H", *halfs), fmt
 
 
 def inspect_rom(raw_data):
@@ -140,46 +117,6 @@ def inspect_rom(raw_data):
     }
 
 
-def decompress_yaz0(data):
-    need(len(data) >= 16 and data[:4] == b"Yaz0", "invalid Yaz0 header")
-    uncompressed_size = struct.unpack_from(">I", data, 4)[0]
-    out = bytearray()
-    src = 16
-    code = 0
-    bits = 0
-    while len(out) < uncompressed_size:
-        if bits == 0:
-            need(src < len(data), "truncated Yaz0 stream")
-            code = data[src]
-            src += 1
-            bits = 8
-        if code & 0x80:
-            need(src < len(data), "truncated Yaz0 literal")
-            out.append(data[src])
-            src += 1
-        else:
-            need(src + 1 < len(data), "truncated Yaz0 backreference")
-            b1 = data[src]
-            b2 = data[src + 1]
-            src += 2
-            dist = (((b1 & 0x0F) << 8) | b2) + 1
-            count = b1 >> 4
-            if count == 0:
-                need(src < len(data), "truncated Yaz0 extended length")
-                count = data[src] + 0x12
-                src += 1
-            else:
-                count += 2
-            need(dist <= len(out), "Yaz0 backreference before start")
-            for _ in range(count):
-                out.append(out[-dist])
-                if len(out) >= uncompressed_size:
-                    break
-        code = (code << 1) & 0xFF
-        bits -= 1
-    return bytes(out)
-
-
 def encode_yaz0_literal(payload):
     """Minimal deterministic Yaz0 encoder (literal blocks) for synthetic tests."""
     out = bytearray(b"Yaz0")
@@ -190,69 +127,6 @@ def encode_yaz0_literal(payload):
         out.append(0xFF)
         out.extend(chunk)
     return bytes(out)
-
-
-def parse_dmadata(rom_bytes, dmadata_start, max_entries=4096):
-    need(0 <= dmadata_start < len(rom_bytes), "dmadata_start out of ROM bounds")
-    entries = []
-    off = dmadata_start
-    for idx in range(max_entries):
-        if off + 16 > len(rom_bytes):
-            break
-        v_start, v_end, p_start, p_end = struct.unpack_from(">IIII", rom_bytes, off)
-        if v_start == 0 and v_end == 0 and p_start == 0 and p_end == 0:
-            break
-        need(v_end >= v_start, f"invalid dmadata entry {idx}: v_end < v_start")
-        compressed = (p_end != 0 and p_start != 0xFFFFFFFF)
-        entries.append({
-            "index": idx,
-            "vrom_start": v_start,
-            "vrom_end": v_end,
-            "prom_start": p_start,
-            "prom_end": p_end,
-            "compressed": compressed,
-            "deleted": (p_start == 0xFFFFFFFF),
-            "uncompressed_size": v_end - v_start,
-        })
-        off += 16
-    need(entries, "empty dmadata table")
-    return entries
-
-
-def reconstruct_dmadata_segment(rom_bytes, entry):
-    if entry["deleted"]:
-        return b""
-    vsize = entry["uncompressed_size"]
-    p_start = entry["prom_start"]
-    if entry["compressed"]:
-        p_end = entry["prom_end"]
-        need(p_start < p_end <= len(rom_bytes), "compressed dmadata span out of ROM bounds")
-        raw = rom_bytes[p_start:p_end]
-        dec = decompress_yaz0(raw)
-        need(len(dec) == vsize, f"decompressed size mismatch: {len(dec)} != {vsize}")
-        return dec
-    need(p_start + vsize <= len(rom_bytes), "uncompressed dmadata span out of ROM bounds")
-    return rom_bytes[p_start : p_start + vsize]
-
-
-def unpack_yar(data):
-    """Unpack MM-style .yar archive (BE u32 offsets + Yaz0 blocks) without ZAPD.out."""
-    need(len(data) >= 8, "truncated .yar archive")
-    first_off = struct.unpack_from(">I", data, 0)[0]
-    need(first_off >= 4 and first_off % 4 == 0 and first_off <= len(data), "invalid .yar header")
-    count = first_off // 4
-    offsets = list(struct.unpack_from(f">{count}I", data, 0))
-    blocks = []
-    for i, off in enumerate(offsets):
-        if off == 0 or off >= len(data):
-            continue
-        end = offsets[i + 1] if i + 1 < len(offsets) and offsets[i + 1] > off else len(data)
-        chunk = data[off:end]
-        if chunk[:4] == b"Yaz0":
-            blocks.append(decompress_yaz0(chunk))
-        else:
-            blocks.append(chunk)
-    return blocks
 
 
 def _pack_id32(text):

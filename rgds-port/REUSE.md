@@ -257,3 +257,8 @@ Auditoria somente leitura sobre os repositórios locais em `/home/luiz/dev/` par
 - **Decisão:** **Reutilização** direta de `frame_clock.c` (parametrizando `UPDATE_NS` pelo título: 50 ms para Zelda, 33.33 ms para SM64).
 - **Problemas conhecidos:** Em `rgds64/docs/NATIVE-RUNTIME.md`, o replay misto em hardware atingiu ~26.04 ms/frame com perfil normal de CPU/GPU vs 33.98 ms sob menu/SSH; a medição real de gameplay 60 FPS depende de P2.4 + P2.5 integrados.
 - **Testes necessários:** Simulação determinística com clock mockado verificando invariância da cadência lógica após overruns e cálculo de percentis p95/p99.
+
+
+### P2.3 corrective audit (pre-P2.10)
+
+Corrected MM YAR framing against the pinned donor's `tools/extract_yars.py`: first word is header length, following words are relative block end offsets, not absolute starts. Bounded Yaz0 output; reject overrun rather than clipping backreferences. DMA now requires a complete terminator and valid physical extents; SYMS entries are not readable ROM payloads. ROM byte swapping avoids boxing millions of Python integers. Corrected donor JP metadata (MM DMA 0x1C050 and the pinned decompressed checksum for each JP profile); USA builds remain the target, JP runtime support is not certified. `tests/rom-formats.py` passed locally with the exact new decoder blob and synthetic donor-format controls. The older P2.3 Python test fixture is corrected; complete suite and real title reconstruction still pending. P2.10 remains not started as a cumulative acceptance gate; finish the individual subsystem corrections first.
