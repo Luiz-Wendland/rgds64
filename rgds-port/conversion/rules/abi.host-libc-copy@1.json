@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "abi.host-libc-copy",
+  "requires": [
+    "dma.vrom"
+  ],
+  "depends_on": [
+    "abi.n64-scalars@1"
+  ],
+  "conflicts": [
+    "changed blob or unsupported revision"
+  ],
+  "origin": {
+    "description": "Legacy libultra byte-copy declarations conflict with hosted GNU libc on LP64.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/include/PR/os_libc.h",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/include/ultra64/libc.h"
+    ]
+  },
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "include/PR/os_libc.h",
+      "blob": "aaff9fea99f1b83a5535c0b9ffa511d40e12a607",
+      "layout": "host-libc-copy",
+      "edits": [
+        {
+          "before": "#ifdef __GNUC__\nvoid bzero(void* begin, unsigned int length);\nint bcmp(const void* __s1, const void* __s2, unsigned int __n);\nvoid bcopy(const void* __src, void* __dest, unsigned int __n);\n#else\nvoid bzero(void* begin, int length);\nint bcmp(const void* __s1, const void* __s2, int __n);\nvoid bcopy(const void* __src, void* __dest, int __n);\n#endif",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#include <stddef.h>\n/* These are hosted BSD libc interfaces; the count follows native size_t. */\nvoid bzero(void*, size_t);\nint bcmp(const void*, const void*, size_t);\nvoid bcopy(const void*, void*, size_t);\n#else\n#ifdef __GNUC__\nvoid bzero(void* begin, unsigned int length);\nint bcmp(const void* __s1, const void* __s2, unsigned int __n);\nvoid bcopy(const void* __src, void* __dest, unsigned int __n);\n#else\nvoid bzero(void* begin, int length);\nint bcmp(const void* __s1, const void* __s2, int __n);\nvoid bcopy(const void* __src, void* __dest, int __n);\n#endif\n#endif"
+        }
+      ]
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "include/ultra64/libc.h",
+      "blob": "3480f101adaa612aa35c24d16dc45073f5f10b4a",
+      "layout": "host-libc-copy",
+      "edits": [
+        {
+          "before": "#if defined(__GNUC__) && defined(NON_MATCHING)\nvoid bzero(void* __s, unsigned int __n);\nint bcmp(const void* __sl, const void* __s2, unsigned int __n);\nvoid bcopy(const void* __src, void* __dest, unsigned int __n);\n#else\nvoid bzero(void* __s, int __n);\nint bcmp(const void* __sl, const void* __s2, int __n);\nvoid bcopy(const void* __src, void* __dest, int __n);\n#endif",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#include <stddef.h>\n/* These are hosted BSD libc interfaces; the count follows native size_t. */\nvoid bzero(void*, size_t);\nint bcmp(const void*, const void*, size_t);\nvoid bcopy(const void*, void*, size_t);\n#else\n#if defined(__GNUC__) && defined(NON_MATCHING)\nvoid bzero(void* __s, unsigned int __n);\nint bcmp(const void* __sl, const void* __s2, unsigned int __n);\nvoid bcopy(const void* __src, void* __dest, unsigned int __n);\n#else\nvoid bzero(void* __s, int __n);\nint bcmp(const void* __sl, const void* __s2, int __n);\nvoid bcopy(const void* __src, void* __dest, int __n);\n#endif\n#endif"
+        }
+      ]
+    }
+  ],
+  "transform": "Select size_t for BSD byte-copy API on native LP64; preserve legacy branch.",
+  "test": {
+    "positive": "Compile actual header together with hosted strings.h; execute actual libc functions and type assertions.",
+    "negative": "Original donor header must fail with hosted declarations.",
+    "scope": "Header ABI only; legacy copy implementation selection is not a full-title link."
+  }
+}

@@ -341,7 +341,7 @@ def plan(r,rules,lock,source):
         try:
             require(all(k in lock["detected"]["capabilities"] for k in rule["requires"]),
                     "required capability missing")
-            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1"),"unimplemented rule")
+            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1"),"unimplemented rule")
             completed={x["rule"] for x in rows if x["status"] in ("applicable","already-adapted")}
             require(all(n in completed for n in rule.get("depends_on",[])),"rule dependency missing or blocked")
             choices=[c for c in rule["contexts"] if c["commit"]==r["source"]["commit"]]
@@ -366,7 +366,7 @@ def plan(r,rules,lock,source):
                 row["original_blob"]=blob(original)
             else:
                 require(path not in changes,"conflicting rule target")
-            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1")
+            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1","abi.host-libc-copy@1","dma.request-abi@1")
                                   else texrect(current,active_context))
             row.update(status=status,before_blob=blob(current),after_blob=blob(after),
                        test_profile=ctx.get("layout","texrect-only"))
@@ -1276,7 +1276,147 @@ def dma_bounds_test(scratch,tree,source,row):
             "dma_bounds":"PASS","scope":"real extracted donor copy path and PC raw read, synthetic backing stores"},text
 
 
+def host_libc_copy_fixture(row):
+    return (r'''
+#define PORT_RGDS_NATIVE 1
+#include <stddef.h>
+#include <strings.h>
+#include "'''+row["path"]+r'''"
+_Static_assert(__builtin_types_compatible_p(__typeof__(&bzero),void (*)(void*,size_t)),"bzero ABI");
+_Static_assert(__builtin_types_compatible_p(__typeof__(&bcmp),int (*)(const void*,const void*,size_t)),"bcmp ABI");
+_Static_assert(__builtin_types_compatible_p(__typeof__(&bcopy),void (*)(const void*,void*,size_t)),"bcopy ABI");
+int main(void) {
+    char a[4]={1,2,3,4}, b[4]={0};
+    bcopy(a,b,sizeof(a));
+    if(bcmp(a,b,sizeof(a)))return 1;
+    bzero(b,sizeof(b));
+    return b[0]||b[1]||b[2]||b[3];
+}
+''').encode()
+
+
+def host_libc_copy_test(scratch,tree,source,row):
+    text=host_libc_copy_fixture(row)
+    p=scratch/"host-libc-copy.c"; exe=scratch/"host-libc-copy"
+    p.write_bytes(text)
+    flags=["-std=gnu11","-Wall","-Wextra","-Werror","-fsanitize=undefined","-fno-sanitize-recover=undefined"]
+    subprocess.run(["cc",*flags,"-I",str(tree),"-I",str(tree/"include"),str(p),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)
+    bad=subprocess.run(["cc",*flags,"-I",str(source),"-I",str(source/"include"),str(p),"-o",str(exe)],
+                       capture_output=True,text=True)
+    require(bad.returncode!=0 and ("bzero" in bad.stderr or "bcopy" in bad.stderr),"legacy libc ABI negative control")
+    return {"host_lp64":"PASS","ubsan":"PASS","negative_original":"PASS","scope":"actual copy declarations and hosted libc"},text
+
+
+def dma_request_fixture(row):
+    return (r'''
+#define PORT_RGDS_NATIVE 1
+#define _LANGUAGE_C 1
+#define F3DEX_GBI_2 1
+#define GBI_DOWHILE 1
+'''+("#define F3DEX_GBI_PL 1\n" if row["gbi_header"].startswith("include/PR/") else "")+r'''
+#include "port/src/dma_shim.c"
+VromMapEntry gVromMap[1];
+u32 gVromMapCount=0;
+static unsigned invalidations, notifications;
+static int queue_result;
+static DmaRequest* observed;
+static void* observed_dst;
+static size_t observed_size;
+static OSMesg observed_msg;
+void gfx_texture_cache_invalidate_range(const void* start,u32 size) {
+    (void)start;(void)size;++invalidations;
+}
+s32 osSendMesg(OSMesgQueue* q,OSMesg msg,s32 flags) {
+    if(!q||flags!=OS_MESG_NOBLOCK)abort();
+    if(observed && (observed->dramAddr!=observed_dst||observed->size!=observed_size||
+                    observed->notifyQueue!=q||observed->notifyMsg!=msg||msg!=observed_msg))abort();
+    ++notifications;
+    return queue_result;
+}
+_Static_assert(sizeof(((DmaRequest*)0)->size)==sizeof(size_t),"public DMA size_t");
+_Static_assert(sizeof(((OSIoMesg*)0)->size)==sizeof(size_t),"audio DMA size_t");
+int main(int argc,char**argv) {
+    unsigned char rom[32],dst[8];
+    for(unsigned i=0;i<32;++i)rom[i]=(unsigned char)i;
+    if(argc>1 && strcmp(argv[1],"file")==0) {
+        if(argc!=3)return 99;
+        PortDma_Init(argv[2]);
+        PortDma_ReadRomRaw(dst,0,8);
+        int ok=sRomSize==32 && memcmp(dst,rom,8)==0;
+        free(sRomImage);
+        return !ok;
+    }
+    sRomImage=rom;sRomSize=sizeof(rom);
+    memset(dst,0x55,sizeof(dst));
+    struct { DmaRequest req; uint64_t canary; } box={0};
+    box.canary=UINT64_C(0xaabbccddeeff1234);
+    OSMesgQueue q={0};
+    OSIoMesg mb={0};
+    if(argc>1) {
+        if(strcmp(argv[1],"audio-wide")==0) {
+            mb.dramAddr=dst; mb.size=UINT64_C(1)<<32;
+            DmaMgr_AudioDmaHandler(NULL,&mb,OS_READ);
+        } else if(strcmp(argv[1],"async-wide")==0) {
+            DmaMgr_RequestAsync(&box.req,dst,0,UINT64_C(1)<<32,0,&q,NULL);
+        } else DmaMgr_RequestSync(dst,0,UINT64_C(1)<<32);
+        return 0;
+    }
+    observed=&box.req;observed_dst=dst;observed_size=4;observed_msg=dst+1;
+    if(DmaMgr_RequestAsync(&box.req,dst,2,4,0,&q,observed_msg)!=0)return 1;
+    if(box.req.vromAddr!=2||memcmp(dst,rom+2,4)||dst[4]!=0x55||
+       box.canary!=UINT64_C(0xaabbccddeeff1234)||notifications!=1||invalidations!=1)return 2;
+    queue_result=-1;
+    if(DmaMgr_RequestAsync(&box.req,dst,3,4,0,&q,observed_msg)!=-1||notifications!=2)return 3;
+    observed=NULL;
+    queue_result=0;
+    if(DmaMgr_RequestSync(dst,4,4)||memcmp(dst,rom+4,4))return 4;
+    mb.dramAddr=dst;mb.devAddr=5;mb.size=4;mb.hdr.retQueue=&q;
+    if(DmaMgr_AudioDmaHandler(NULL,&mb,OS_READ)||memcmp(dst,rom+5,4)||notifications!=3)return 5;
+    if(DmaMgr_AudioDmaHandler(NULL,&mb,OS_WRITE)!=-1||DmaMgr_AudioDmaHandler(NULL,NULL,OS_READ)!=-1||notifications!=3)return 6;
+    return invalidations!=4;
+}
+''').encode()
+
+
+def dma_request_test(scratch,tree,source,row):
+    text=dma_request_fixture(row)
+    p=scratch/"dma-request.c";exe=scratch/"dma-request"
+    p.write_bytes(text)
+    flags=["-std=gnu11","-Werror","-O1","-fsanitize=undefined","-fno-sanitize-recover=undefined",
+           "-I",str(tree),"-I",str(tree/"include")]
+    subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)
+    for arg in ("sync-wide","async-wide","audio-wide"):
+        bad=subprocess.run([str(exe),arg],capture_output=True,text=True)
+        require(bad.returncode==1 and "[rgds-dma] oversized" in bad.stderr,"wide DMA reached a narrow interface")
+    image=scratch/"rom-fixture.bin";image.write_bytes(bytes(range(32)))
+    subprocess.run([str(exe),"file",str(image)],check=True)
+    image.write_bytes(b"")
+    bad=subprocess.run([str(exe),"file",str(image)],capture_output=True,text=True)
+    require(bad.returncode==1 and "[rgds-dma] invalid ROM" in bad.stderr,"empty file accepted")
+    bad=subprocess.run([str(exe),"file",str(scratch/"missing-rom")],capture_output=True,text=True)
+    require(bad.returncode==1 and "[rgds-dma] cannot open ROM" in bad.stderr,"missing file accepted")
+    # Compile the unmodified shim with the real converted headers forcibly included:
+    # its local request declaration and size_t signatures cannot agree.
+    header="z64dma.h" if row["gbi_header"].startswith("include/PR/") else "dma.h"
+    negative=scratch/"dma-request-original.c"
+    prefix=("#define PORT_RGDS_NATIVE 1\n#define _LANGUAGE_C 1\n#define F3DEX_GBI_2 1\n#define GBI_DOWHILE 1\n"+
+            ("#define F3DEX_GBI_PL 1\n" if header=="z64dma.h" else "")+'#include "'+header+'"\n')
+    negative.write_text(prefix+(source/row["path"]).read_text())
+    failed=subprocess.run(["cc",*flags,"-c",str(negative),"-o",str(scratch/"bad-dma.o")],
+                          capture_output=True,text=True)
+    require(failed.returncode!=0 and ("DmaRequest" in failed.stderr or "DmaMgr_RequestSync" in failed.stderr),
+            "original DMA ABI mismatch not detected")
+    return {"host_lp64":"PASS","ubsan":"PASS","negative_original":"PASS",
+            "dma_request_abi":"PASS","scope":"full native donor DMA translation unit with real game headers and synthetic ROM/queue"},text
+
+
 def rule_test(typedef, scratch, tree, source, row):
+    if row["test_profile"]=="host-libc-copy":
+        return host_libc_copy_test(scratch,tree,source,row)
+    if row["test_profile"]=="dma-request-abi":
+        return dma_request_test(scratch,tree,source,row)
     if row["test_profile"]=="dma-vrom-bounds":
         return dma_bounds_test(scratch,tree,source,row)
     if row["test_profile"]=="address-static":
