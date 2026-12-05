@@ -40,6 +40,15 @@ struct rgds_runtime_ctx_s {
 
 static rgds_runtime_ctx_t* g_active_runtime = NULL;
 
+static void rgds_clear_hooks(rgds_runtime_ctx_t* ctx) {
+    ctx->hooks = (rgds_port_hooks_t){0};
+    ctx->has_hooks = 0;
+}
+
+static rgds_status_t rgds_fault_status(const rgds_runtime_ctx_t* ctx) {
+    return ctx->last_error != RGDS_OK ? ctx->last_error : RGDS_ERR_GAME_FAULT;
+}
+
 static void rgds_copy_detail(char* dst, size_t dst_size, const char* src) {
     if (dst == NULL || dst_size == 0u) {
         return;
@@ -157,14 +166,20 @@ void rgds_runtime_destroy(rgds_runtime_ctx_t* ctx) {
     if (ctx == NULL) {
         return;
     }
+    if (ctx->state == RGDS_STATE_INITIALIZING || ctx->state == RGDS_STATE_SHUTTING_DOWN) {
+        rgds_runtime_set_error(ctx, RGDS_ERR_BAD_STATE, "cannot destroy runtime during lifecycle callback");
+        return;
+    }
     if (ctx->state == RGDS_STATE_READY ||
         ctx->state == RGDS_STATE_RUNNING ||
         ctx->state == RGDS_STATE_SUSPENDED ||
         ctx->state == RGDS_STATE_FAULTED) {
         (void)rgds_runtime_shutdown(ctx);
     } else {
+        ctx->state = RGDS_STATE_SHUTTING_DOWN;
         rgds_rollback_subsystems(ctx, ctx->init_count);
         rgds_cleanup_resources_lifo(ctx);
+        rgds_clear_hooks(ctx);
     }
     if (g_active_runtime == ctx) {
         g_active_runtime = NULL;
@@ -227,9 +242,9 @@ rgds_status_t rgds_runtime_register_resource(
     void* resource,
     rgds_resource_cleanup_fn cleanup,
     void* owner_ctx) {
-    if (ctx == NULL || cleanup == NULL) {
+    if (ctx == NULL || cleanup == NULL || resource == NULL) {
         if (ctx != NULL) {
-            rgds_runtime_set_error(ctx, RGDS_ERR_INVALID_ARG, "null resource cleanup callback");
+            rgds_runtime_set_error(ctx, RGDS_ERR_INVALID_ARG, "null resource or cleanup callback");
         }
         return RGDS_ERR_INVALID_ARG;
     }
@@ -242,6 +257,14 @@ rgds_status_t rgds_runtime_register_resource(
         return RGDS_ERR_RESOURCE_LIMIT;
     }
 
+    /* release_resource is keyed by address; duplicate ownership is ambiguous
+     * and would invoke a destructor twice. */
+    for (size_t i = 0; i < ctx->resource_count; ++i) {
+        if (ctx->resources[i].resource == resource) {
+            rgds_runtime_set_error(ctx, RGDS_ERR_ALREADY_INIT, "resource already registered");
+            return RGDS_ERR_ALREADY_INIT;
+        }
+    }
     rgds_resource_entry_t* slot = &ctx->resources[ctx->resource_count++];
     slot->tag = tag;
     slot->resource = resource;
@@ -312,7 +335,9 @@ rgds_status_t rgds_runtime_init(rgds_runtime_ctx_t* ctx, const rgds_game_descrip
         if (ctx->subsystems[i].registered && color[i] == 0u) {
             st = rgds_dfs_topo(ctx, (rgds_subsystem_id_t)i, color);
             if (st != RGDS_OK) {
+                ctx->state = RGDS_STATE_SHUTTING_DOWN;
                 rgds_cleanup_resources_lifo(ctx);
+                rgds_clear_hooks(ctx);
                 ctx->init_count = 0u;
                 ctx->has_game = 0;
                 ctx->game = (rgds_game_descriptor_t){0};
@@ -327,9 +352,18 @@ rgds_status_t rgds_runtime_init(rgds_runtime_ctx_t* ctx, const rgds_game_descrip
         rgds_subsys_slot_t* slot = &ctx->subsystems[id];
         if (slot->desc.init != NULL) {
             st = slot->desc.init(slot->desc.impl_ctx, ctx);
-            if (st != RGDS_OK) {
-                rgds_rollback_subsystems(ctx, i);
+            if (st != RGDS_OK || ctx->state == RGDS_STATE_FAULTED) {
+                /* A successful callback which explicitly faults the runtime
+                 * still owns initialized resources and must be shut down. */
+                const uint32_t done = i + (st == RGDS_OK ? 1u : 0u);
+                if (st == RGDS_OK) {
+                    slot->initialized = 1;
+                    st = rgds_fault_status(ctx);
+                }
+                ctx->state = RGDS_STATE_SHUTTING_DOWN;
+                rgds_rollback_subsystems(ctx, done);
                 rgds_cleanup_resources_lifo(ctx);
+                rgds_clear_hooks(ctx);
                 ctx->has_game = 0;
                 ctx->game = (rgds_game_descriptor_t){0};
                 ctx->state = RGDS_STATE_UNINITIALIZED;
@@ -369,10 +403,13 @@ rgds_status_t rgds_runtime_run(rgds_runtime_ctx_t* ctx) {
         }
     }
 
+    if (ctx->state == RGDS_STATE_FAULTED) {
+        return rgds_fault_status(ctx);
+    }
     ctx->game.main_entry(ctx->game.main_arg);
 
     if (ctx->state == RGDS_STATE_FAULTED) {
-        return ctx->last_error != RGDS_OK ? ctx->last_error : RGDS_ERR_GAME_FAULT;
+        return rgds_fault_status(ctx);
     }
 
     if (ctx->game.post_main != NULL) {
@@ -383,6 +420,9 @@ rgds_status_t rgds_runtime_run(rgds_runtime_ctx_t* ctx) {
         }
     }
 
+    if (ctx->state == RGDS_STATE_FAULTED) {
+        return rgds_fault_status(ctx);
+    }
     if (ctx->state == RGDS_STATE_RUNNING) {
         ctx->state = RGDS_STATE_READY;
     }
@@ -409,6 +449,9 @@ rgds_status_t rgds_runtime_suspend(rgds_runtime_ctx_t* ctx) {
                 rgds_runtime_fault(ctx, st, "subsystem suspend failed");
                 return st;
             }
+            if (ctx->state == RGDS_STATE_FAULTED) {
+                return rgds_fault_status(ctx);
+            }
         }
     }
 
@@ -417,6 +460,9 @@ rgds_status_t rgds_runtime_suspend(rgds_runtime_ctx_t* ctx) {
         if (st != RGDS_OK) {
             rgds_runtime_fault(ctx, st, "game on_suspend failed");
             return st;
+        }
+        if (ctx->state == RGDS_STATE_FAULTED) {
+            return rgds_fault_status(ctx);
         }
     }
 
@@ -442,6 +488,9 @@ rgds_status_t rgds_runtime_resume(rgds_runtime_ctx_t* ctx) {
                 rgds_runtime_fault(ctx, st, "subsystem resume failed");
                 return st;
             }
+            if (ctx->state == RGDS_STATE_FAULTED) {
+                return rgds_fault_status(ctx);
+            }
         }
     }
 
@@ -450,6 +499,9 @@ rgds_status_t rgds_runtime_resume(rgds_runtime_ctx_t* ctx) {
         if (st != RGDS_OK) {
             rgds_runtime_fault(ctx, st, "game on_resume failed");
             return st;
+        }
+        if (ctx->state == RGDS_STATE_FAULTED) {
+            return rgds_fault_status(ctx);
         }
     }
 
@@ -477,6 +529,7 @@ rgds_status_t rgds_runtime_shutdown(rgds_runtime_ctx_t* ctx) {
 
     rgds_rollback_subsystems(ctx, ctx->init_count);
     rgds_cleanup_resources_lifo(ctx);
+    rgds_clear_hooks(ctx);
 
     ctx->has_game = 0;
     ctx->game = (rgds_game_descriptor_t){0};
@@ -488,7 +541,9 @@ void rgds_runtime_fault(rgds_runtime_ctx_t* ctx, rgds_status_t reason, const cha
     if (ctx == NULL) {
         return;
     }
-    ctx->state = RGDS_STATE_FAULTED;
+    if (ctx->state != RGDS_STATE_SHUTTING_DOWN && ctx->state != RGDS_STATE_STOPPED) {
+        ctx->state = RGDS_STATE_FAULTED;
+    }
     ctx->last_error = (reason == RGDS_OK) ? RGDS_ERR_GAME_FAULT : reason;
     rgds_copy_detail(ctx->last_error_detail, sizeof(ctx->last_error_detail), detail);
 }
@@ -572,6 +627,9 @@ rgds_status_t rgds_runtime_bind_hooks(rgds_runtime_ctx_t* ctx, const rgds_port_h
         rgds_validate_abi_version(hooks->abi_version) != RGDS_OK) {
         rgds_runtime_set_error(ctx, RGDS_ERR_ABI_MISMATCH, "hooks table ABI mismatch");
         return RGDS_ERR_ABI_MISMATCH;
+    }
+    if (ctx->state == RGDS_STATE_STOPPED) {
+        return RGDS_ERR_BAD_STATE;
     }
     ctx->hooks = *hooks;
     ctx->has_hooks = 1;

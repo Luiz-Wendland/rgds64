@@ -89,3 +89,8 @@ Corrected MM YAR framing against the pinned donor's `tools/extract_yars.py`: fir
 ### P2.2 corrective audit (pre-P2.10)
 
 The MM donor n64-us `tools/filelists/n64-us/all.csv` (blob `568749e0`) lists 1552 rows; actor/effect tables contain 574 `DEFINE_ACTOR` and 32 `DEFINE_EFFECT_SS` declarations (OoT 426 and 36 respectively, source census, not a runtime count). Previous 256 VROM / 128 overlay caps could not represent title-scale tables. Bounded caps now 4096 / 1024. VROM and overlay table registration roll back a rejected batch; conflicting duplicate overlay keys are rejected, identical registration preserves the original snapshot. Reconstructed VROM requires nonzero caller provenance marker and checked span (not cryptographic content verification). Exact patched module/header and `test_vrom_atomic.c` ran on host GCC `-Wall -Wextra -Werror -fsanitize=address,undefined -no-pie`, with 1552 VROM and 606 overlay synthetic rows, rollback, missing provenance and reset controls: PASS. Full SDK and real donor runtime remain pending.
+
+
+### P2.1 corrective audit (pre-P2.10)
+
+Fixed stale hook ownership after failed initialization/shutdown, duplicate resource addresses, registration during cleanup, and callbacks that fault the runtime while returning RGDS_OK (init/pre-main/post-main/suspend/resume). A successful init callback that faults is included in rollback; STOPPED is not resurrected by a late fault. Existing resource-cap fixture now registers distinct addresses instead of 128 duplicate ownership claims. Exact patched runtime + `test_runtime_faults.c` passed isolated host GCC `-Wall -Wextra -Werror -fsanitize=address,undefined -no-pie`. Full existing lifecycle suite, SDK and title integration still require rerun. No P2.10 cumulative acceptance claimed.

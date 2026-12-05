@@ -369,10 +369,11 @@ static void test_dag_cycle_and_rollback(void) {
     /* 3. Resource limit check */
     rgds_runtime_ctx_t* lim_ctx = rgds_runtime_create();
     size_t cleaned_count = 0u;
+    unsigned char resources[RGDS_RUNTIME_MAX_RESOURCES + 1u] = {0};
     for (size_t i = 0; i < RGDS_RUNTIME_MAX_RESOURCES; ++i) {
-        assert(rgds_runtime_register_resource(lim_ctx, "x", "x", count_resource_cleanup, &cleaned_count) == RGDS_OK);
+        assert(rgds_runtime_register_resource(lim_ctx, "x", &resources[i], count_resource_cleanup, &cleaned_count) == RGDS_OK);
     }
-    assert(rgds_runtime_register_resource(lim_ctx, "overflow", "x", count_resource_cleanup, &cleaned_count) == RGDS_ERR_RESOURCE_LIMIT);
+    assert(rgds_runtime_register_resource(lim_ctx, "overflow", &resources[RGDS_RUNTIME_MAX_RESOURCES], count_resource_cleanup, &cleaned_count) == RGDS_ERR_RESOURCE_LIMIT);
     rgds_runtime_destroy(lim_ctx);
     assert(cleaned_count == RGDS_RUNTIME_MAX_RESOURCES);
 }

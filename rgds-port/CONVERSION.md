@@ -172,3 +172,8 @@ Following `REUSE.md` sections `2.3.1–2.3.3`, P2.3 implements `RGDS_SUBSYS_ASSE
 ### P2 integration recovery (current)
 
 The P2.4–P2.9 module implementations and historical isolated tests are not production acceptance. See ROADMAP.md, Active execution plan (P2.10.1–P2.10.6), for corrective validation and dependency order. The diagnostic GBI decoder is now opt-in only; real RGDS64, SDL output, Dobra, actual donor builders and cumulative startup remain integration obligations. Save data+CRC now use a complete authoritative envelope; raw SRAM/Flash files are compatibility mirrors. Both corrective commits require fresh host/SDK regression evidence. No physical acceptance or complete title build is claimed.
+
+
+### P2.1 corrective audit (pre-P2.10)
+
+Fixed stale hook ownership after failed initialization/shutdown, duplicate resource addresses, registration during cleanup, and callbacks that fault the runtime while returning RGDS_OK (init/pre-main/post-main/suspend/resume). A successful init callback that faults is included in rollback; STOPPED is not resurrected by a late fault. Existing resource-cap fixture now registers distinct addresses instead of 128 duplicate ownership claims. Exact patched runtime + `test_runtime_faults.c` passed isolated host GCC `-Wall -Wextra -Werror -fsanitize=address,undefined -no-pie`. Full existing lifecycle suite, SDK and title integration still require rerun. No P2.10 cumulative acceptance claimed.
