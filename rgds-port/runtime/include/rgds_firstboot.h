@@ -14,7 +14,8 @@ extern "C" {
 
 #define RGDS_FIRSTBOOT_CACHE_MAGIC "RGDSFB1\0"
 #define RGDS_FIRSTBOOT_CACHE_MAGIC_LEN 8u
-#define RGDS_FIRSTBOOT_CACHE_FORMAT_VERSION 1u
+#define RGDS_FIRSTBOOT_CACHE_FORMAT_VERSION 2u
+#define RGDS_FIRSTBOOT_MAX_CACHE_SIZE (128u * 1024u * 1024u)
 #define RGDS_FIRSTBOOT_ID_MAX 32u
 #define RGDS_FIRSTBOOT_SHA256_LEN 32u
 #define RGDS_FIRSTBOOT_ROM_HEADER_MIN 0x1000u
@@ -140,7 +141,12 @@ rgds_status_t rgds_firstboot_validate_rom(
     const rgds_rom_info_t* info,
     const rgds_firstboot_manifest_t* manifest);
 
-/* Atomic cache publish & load/invalidation */
+/* Atomic cache publish & load/invalidation. SHA-256 binds cache identity and
+ * detects accidental corruption; it is not a signature. A cache-only load
+ * requires a ROM digest pinned by the caller or manifest. Version 2 rejects
+ * old reconstruction semantics (notably texture storage order). After rename,
+ * a directory-fsync error means publication durability is unknown; the new
+ * complete generation may already be visible. */
 rgds_status_t rgds_firstboot_publish_cache(
     const char* cache_path,
     const rgds_firstboot_manifest_t* manifest,

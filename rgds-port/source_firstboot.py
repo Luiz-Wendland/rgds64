@@ -2,17 +2,14 @@
 atomic cache, and OoT/MM family profiles (without invoking ZAPD.out).
 """
 import hashlib
-import os
 from pathlib import Path
 import struct
-import tempfile
 
 from source_rom_formats import (detect_rom_format, normalize_rom, decompress_yaz0,
                                 parse_dmadata, reconstruct_dmadata_segment, unpack_yar)
 
-CACHE_MAGIC = b"RGDSFB1\x00"
-CACHE_FORMAT_VERSION = 1
-CACHE_HEADER_STRUCT = struct.Struct("<8sII32s32s32s32sQ32s32s")  # 216 bytes
+from source_firstboot_cache import (CACHE_MAGIC, CACHE_FORMAT_VERSION, CACHE_HEADER_STRUCT,
+                                    CACHE_MAX_BYTES, publish_cache, load_cache)
 
 
 def need(ok, message):
@@ -127,78 +124,6 @@ def encode_yaz0_literal(payload):
         out.append(0xFF)
         out.extend(chunk)
     return bytes(out)
-
-
-def _pack_id32(text):
-    raw = text.encode("utf-8")
-    need(0 < len(raw) < 32, "invalid id length: " + text)
-    return raw.ljust(32, b"\x00")
-
-
-def publish_cache(cache_path, title_id, donor_id, reconstructor_version, rules_digest, rom_sha256, payload):
-    cache_path = Path(cache_path)
-    cache_path.parent.mkdir(parents=True, exist_ok=True)
-    need(len(rules_digest) == 32 and len(rom_sha256) == 32 and len(payload) > 0, "invalid cache inputs")
-    payload_sha = hashlib.sha256(payload).digest()
-    hdr_wo_sha = struct.pack(
-        "<8sII32s32s32s32sQ32s",
-        CACHE_MAGIC,
-        CACHE_FORMAT_VERSION,
-        reconstructor_version,
-        _pack_id32(title_id),
-        _pack_id32(donor_id),
-        rom_sha256,
-        rules_digest,
-        len(payload),
-        payload_sha,
-    )
-    hdr_sha = hashlib.sha256(hdr_wo_sha).digest()
-    header = hdr_wo_sha + hdr_sha
-    need(len(header) == CACHE_HEADER_STRUCT.size, "internal header size mismatch")
-
-    tmp_path = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="wb",
-            dir=str(cache_path.parent),
-            prefix=cache_path.name + ".tmp.",
-            delete=False,
-        ) as tf:
-            tmp_path = Path(tf.name)
-            tf.write(header)
-            tf.write(payload)
-            tf.flush()
-            os.fsync(tf.fileno())
-        os.replace(tmp_path, cache_path)
-        tmp_path = None
-        dir_fd = os.open(str(cache_path.parent), os.O_RDONLY)
-        try:
-            os.fsync(dir_fd)
-        finally:
-            os.close(dir_fd)
-    finally:
-        if tmp_path is not None and tmp_path.exists():
-            tmp_path.unlink(missing_ok=True)
-
-
-def load_cache(cache_path, title_id, donor_id, reconstructor_version, rules_digest, expected_rom_sha256=None):
-    cache_path = Path(cache_path)
-    raw = cache_path.read_bytes()
-    need(len(raw) > CACHE_HEADER_STRUCT.size, "corrupt/truncated cache")
-    hdr_bytes = raw[: CACHE_HEADER_STRUCT.size]
-    magic, fmt_ver, recon_ver, tid_b, did_b, rom_sha, r_dig, plen, p_sha, h_sha = (
-        CACHE_HEADER_STRUCT.unpack(hdr_bytes)
-    )
-    need(hashlib.sha256(hdr_bytes[:184]).digest() == h_sha, "corrupt cache header digest")
-    need(magic == CACHE_MAGIC and fmt_ver == CACHE_FORMAT_VERSION, "invalid cache magic/version")
-    payload = raw[CACHE_HEADER_STRUCT.size :]
-    need(plen == len(payload) and hashlib.sha256(payload).digest() == p_sha, "corrupt cache payload")
-    need(recon_ver == reconstructor_version, "cache invalidated: reconstructor_version mismatch")
-    need(tid_b == _pack_id32(title_id) and did_b == _pack_id32(donor_id) and r_dig == rules_digest,
-         "cache invalidated: rules/manifest mismatch")
-    if expected_rom_sha256 is not None:
-        need(rom_sha == expected_rom_sha256, "cache invalidated: ROM digest mismatch")
-    return payload
 
 
 def diagnose_donors(mm_root, oot_root):

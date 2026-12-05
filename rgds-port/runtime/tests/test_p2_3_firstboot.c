@@ -243,7 +243,8 @@ static void test_firstboot_flow_cache_and_faults(void) {
     CHECK(memcmp(res2.payload, res1.payload, res1.payload_size) == 0);
     rgds_firstboot_result_free(&res2);
 
-    /* 3. Fault injections during publish must preserve existing valid cache */
+    /* 3. Faults before rename preserve the prior generation. A directory
+     * fsync failure after rename may already have installed a complete one. */
     const rgds_firstboot_fault_point_t faults[] = {
         RGDS_FB_FAULT_SHORT_WRITE,
         RGDS_FB_FAULT_DISK_FULL,
@@ -299,6 +300,8 @@ static void test_firstboot_flow_cache_and_faults(void) {
     uint8_t garbage[64] = {0xDE, 0xAD, 0xBE, 0xEF};
     write_file_bytes(cache_path, garbage, sizeof(garbage));
     cfg.rom_path = NULL;
+    manifest.check_sha256 = true;
+    memcpy(manifest.expected_rom_sha256, res1.rom_info.sha256, RGDS_FIRSTBOOT_SHA256_LEN);
     rgds_firstboot_result_t res_bad;
     CHECK(rgds_firstboot_run(&cfg, &res_bad) == RGDS_ERR_ABI_MISMATCH);
     CHECK(res_bad.cache_status == RGDS_FB_CACHE_INVALIDATED_CORRUPT);

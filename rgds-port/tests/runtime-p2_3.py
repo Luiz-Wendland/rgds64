@@ -34,6 +34,8 @@ RUNTIME_C_UNITS = [
     ROOT / "runtime/src/rgds_scheduler.c",
     ROOT / "runtime/src/rgds_core_subsystem.c",
     ROOT / "runtime/src/rgds_firstboot.c",
+    ROOT / "runtime/src/rgds_firstboot_cache.c",
+    ROOT / "runtime/src/rgds_firstboot_sha256.c",
     ROOT / "runtime/tests/test_p2_3_firstboot.c",
 ]
 
@@ -94,6 +96,39 @@ def run_c_tests(tmp: Path):
         preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_CORE, (0, 0)),
     )
     assert "test_p2_3_firstboot: PASS" in arm_res.stdout
+
+    # Cache tests link the real cache/SHA implementation and count payload allocations.
+    cache_units = [str(ROOT / "runtime/src/rgds_firstboot_cache.c"),
+                   str(ROOT / "runtime/src/rgds_firstboot_sha256.c"),
+                   str(ROOT / "runtime/tests/test_firstboot_cache.c")]
+    host_cache = tmp / "cache_host"
+    subprocess.run(["cc", "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
+                    "-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-no-pie",
+                    "-Wl,--wrap=malloc", f"-I{inc}", *cache_units, "-o", str(host_cache)], check=True)
+    subprocess.run([str(host_cache)], check=True)
+    subprocess.run([sys.executable, str(ROOT / "tests/test_firstboot_cache.py"), str(host_cache)], check=True)
+    arm_cache = tmp / "cache_arm64"
+    subprocess.run([str(arm_cc), "-mcpu=cortex-a55", "-std=c11", "-O2", "-Wall",
+                    "-Wextra", "-Werror", "-no-pie", "-Wl,-Ttext-segment=0x10000000",
+                    "-Wl,--wrap=malloc", f"-I{inc}", *cache_units, "-o", str(arm_cache)], check=True)
+    subprocess.run([QEMU, "-L", sysroot, str(arm_cache)], check=True)
+
+    # Exercise the actual full firstboot flow with a synthetic builder.
+    flow_units = [str(ROOT / f"runtime/src/{name}.c") for name in
+                  ("rgds_firstboot", "rgds_firstboot_cache", "rgds_firstboot_sha256", "rgds_dma_vrom")]
+    flow_units.append(str(ROOT / "runtime/tests/test_firstboot_flow.c"))
+    host_flow = tmp / "firstboot_flow_host"
+    subprocess.run(["cc", "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
+                    "-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-no-pie",
+                    "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
+                    f"-I{inc}", *flow_units, "-o", str(host_flow)], check=True)
+    subprocess.run([str(host_flow)], check=True)
+    arm_flow = tmp / "firstboot_flow_arm64"
+    subprocess.run([str(arm_cc), "-mcpu=cortex-a55", "-std=c11", "-O2", "-Wall",
+                    "-Wextra", "-Werror", "-no-pie", "-Wl,-Ttext-segment=0x10000000",
+                    "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
+                    f"-I{inc}", *flow_units, "-o", str(arm_flow)], check=True)
+    subprocess.run([QEMU, "-L", sysroot, str(arm_flow)], check=True)
 
     # Native ROM containers: independent fixture, no ROM/SDK download.
     wire_sources = [str(ROOT / "runtime/src/rgds_rom_wire.c"),

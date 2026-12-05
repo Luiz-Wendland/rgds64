@@ -12,207 +12,11 @@
 #include <unistd.h>
 
 #define RGDS_FB_MAX_ROM_SIZE (128u * 1024u * 1024u)
-#define RGDS_FB_MAX_CACHE_SIZE (128u * 1024u * 1024u)
-#define RGDS_FB_CACHE_HEADER_SIZE 216u
-
-typedef struct rgds_fb_cache_header_s {
-    uint8_t magic[RGDS_FIRSTBOOT_CACHE_MAGIC_LEN];
-    uint32_t format_version;
-    uint32_t reconstructor_version;
-    char title_id[RGDS_FIRSTBOOT_ID_MAX];
-    char donor_id[RGDS_FIRSTBOOT_ID_MAX];
-    uint8_t rom_sha256[RGDS_FIRSTBOOT_SHA256_LEN];
-    uint8_t rules_digest[RGDS_FIRSTBOOT_SHA256_LEN];
-    uint64_t payload_size;
-    uint8_t payload_sha256[RGDS_FIRSTBOOT_SHA256_LEN];
-    uint8_t header_sha256[RGDS_FIRSTBOOT_SHA256_LEN];
-} rgds_fb_cache_header_t;
-
-/* -------------------------------------------------------------------------- */
-/* Self-contained SHA-256 (FIPS 180-4)                                        */
-/* -------------------------------------------------------------------------- */
-
-typedef struct rgds_sha256_ctx_s {
-    uint32_t state[8];
-    uint64_t bitlen;
-    uint8_t data[64];
-    size_t datalen;
-} rgds_sha256_ctx_t;
-
-static inline uint32_t rotr32(uint32_t x, uint32_t n) {
-    return (x >> n) | (x << (32u - n));
-}
-
-static void sha256_transform(rgds_sha256_ctx_t* ctx, const uint8_t block[64]) {
-    static const uint32_t k[64] = {
-        0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u,
-        0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
-        0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u,
-        0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
-        0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu,
-        0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
-        0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u,
-        0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
-        0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u,
-        0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
-        0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u,
-        0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
-        0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u,
-        0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
-        0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u,
-        0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
-    };
-    uint32_t m[64];
-    for (size_t i = 0u; i < 16u; ++i) {
-        size_t j = i * 4u;
-        m[i] = ((uint32_t)block[j] << 24) |
-               ((uint32_t)block[j + 1u] << 16) |
-               ((uint32_t)block[j + 2u] << 8) |
-               ((uint32_t)block[j + 3u]);
-    }
-    for (size_t i = 16u; i < 64u; ++i) {
-        uint32_t s0 = rotr32(m[i - 15u], 7u) ^ rotr32(m[i - 15u], 18u) ^ (m[i - 15u] >> 3);
-        uint32_t s1 = rotr32(m[i - 2u], 17u) ^ rotr32(m[i - 2u], 19u) ^ (m[i - 2u] >> 10);
-        m[i] = m[i - 16u] + s0 + m[i - 7u] + s1;
-    }
-    uint32_t a = ctx->state[0];
-    uint32_t b = ctx->state[1];
-    uint32_t c = ctx->state[2];
-    uint32_t d = ctx->state[3];
-    uint32_t e = ctx->state[4];
-    uint32_t f = ctx->state[5];
-    uint32_t g = ctx->state[6];
-    uint32_t h = ctx->state[7];
-    for (size_t i = 0u; i < 64u; ++i) {
-        uint32_t S1 = rotr32(e, 6u) ^ rotr32(e, 11u) ^ rotr32(e, 25u);
-        uint32_t ch = (e & f) ^ ((~e) & g);
-        uint32_t temp1 = h + S1 + ch + k[i] + m[i];
-        uint32_t S0 = rotr32(a, 2u) ^ rotr32(a, 13u) ^ rotr32(a, 22u);
-        uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
-        uint32_t temp2 = S0 + maj;
-        h = g;
-        g = f;
-        f = e;
-        e = d + temp1;
-        d = c;
-        c = b;
-        b = a;
-        a = temp1 + temp2;
-    }
-    ctx->state[0] += a;
-    ctx->state[1] += b;
-    ctx->state[2] += c;
-    ctx->state[3] += d;
-    ctx->state[4] += e;
-    ctx->state[5] += f;
-    ctx->state[6] += g;
-    ctx->state[7] += h;
-}
-
-static void sha256_init(rgds_sha256_ctx_t* ctx) {
-    ctx->datalen = 0u;
-    ctx->bitlen = 0u;
-    ctx->state[0] = 0x6a09e667u;
-    ctx->state[1] = 0xbb67ae85u;
-    ctx->state[2] = 0x3c6ef372u;
-    ctx->state[3] = 0xa54ff53au;
-    ctx->state[4] = 0x510e527fu;
-    ctx->state[5] = 0x9b05688cu;
-    ctx->state[6] = 0x1f83d9abu;
-    ctx->state[7] = 0x5be0cd19u;
-}
-
-static void sha256_update(rgds_sha256_ctx_t* ctx, const uint8_t* data, size_t len) {
-    for (size_t i = 0u; i < len; ++i) {
-        ctx->data[ctx->datalen++] = data[i];
-        if (ctx->datalen == 64u) {
-            sha256_transform(ctx, ctx->data);
-            ctx->bitlen += 512u;
-            ctx->datalen = 0u;
-        }
-    }
-}
-
-static void sha256_final(rgds_sha256_ctx_t* ctx, uint8_t hash[32]) {
-    size_t i = ctx->datalen;
-    if (ctx->datalen < 56u) {
-        ctx->data[i++] = 0x80u;
-        while (i < 56u) {
-            ctx->data[i++] = 0x00u;
-        }
-    } else {
-        ctx->data[i++] = 0x80u;
-        while (i < 64u) {
-            ctx->data[i++] = 0x00u;
-        }
-        sha256_transform(ctx, ctx->data);
-        memset(ctx->data, 0, 56u);
-    }
-    ctx->bitlen += (uint64_t)ctx->datalen * 8u;
-    for (size_t b = 0u; b < 8u; ++b) {
-        ctx->data[63u - b] = (uint8_t)(ctx->bitlen >> (b * 8u));
-    }
-    sha256_transform(ctx, ctx->data);
-    for (size_t w = 0u; w < 8u; ++w) {
-        hash[w * 4u + 0u] = (uint8_t)(ctx->state[w] >> 24);
-        hash[w * 4u + 1u] = (uint8_t)(ctx->state[w] >> 16);
-        hash[w * 4u + 2u] = (uint8_t)(ctx->state[w] >> 8);
-        hash[w * 4u + 3u] = (uint8_t)(ctx->state[w]);
-    }
-}
-
-void rgds_firstboot_sha256(
-    const void* data,
-    size_t len,
-    uint8_t out_digest[RGDS_FIRSTBOOT_SHA256_LEN]) {
-    if (out_digest == NULL) {
-        return;
-    }
-    rgds_sha256_ctx_t ctx;
-    sha256_init(&ctx);
-    if (data != NULL && len > 0u) {
-        sha256_update(&ctx, (const uint8_t*)data, len);
-    }
-    sha256_final(&ctx, out_digest);
-}
-
-/* -------------------------------------------------------------------------- */
-/* Helpers                                                                    */
-/* -------------------------------------------------------------------------- */
-
 static uint32_t read_be32(const uint8_t* p) {
     return ((uint32_t)p[0] << 24) |
            ((uint32_t)p[1] << 16) |
            ((uint32_t)p[2] << 8) |
            ((uint32_t)p[3]);
-}
-
-static uint64_t read_le64(const uint8_t* p) {
-    uint64_t v = 0u;
-    for (size_t i = 0u; i < 8u; ++i) {
-        v |= ((uint64_t)p[i]) << (i * 8u);
-    }
-    return v;
-}
-
-static uint32_t read_le32(const uint8_t* p) {
-    return ((uint32_t)p[0]) |
-           ((uint32_t)p[1] << 8) |
-           ((uint32_t)p[2] << 16) |
-           ((uint32_t)p[3] << 24);
-}
-
-static void write_le32(uint8_t* p, uint32_t v) {
-    p[0] = (uint8_t)(v & 0xFFu);
-    p[1] = (uint8_t)((v >> 8) & 0xFFu);
-    p[2] = (uint8_t)((v >> 16) & 0xFFu);
-    p[3] = (uint8_t)((v >> 24) & 0xFFu);
-}
-
-static void write_le64(uint8_t* p, uint64_t v) {
-    for (size_t i = 0u; i < 8u; ++i) {
-        p[i] = (uint8_t)((v >> (i * 8u)) & 0xFFu);
-    }
 }
 
 static void report_progress(
@@ -224,56 +28,6 @@ static void report_progress(
     if (cfg != NULL && cfg->progress_fn != NULL) {
         cfg->progress_fn(cfg->progress_ctx, stage, completed, total, detail);
     }
-}
-
-static rgds_status_t copy_id_field(char dst[RGDS_FIRSTBOOT_ID_MAX], const char* src) {
-    memset(dst, 0, RGDS_FIRSTBOOT_ID_MAX);
-    if (src == NULL || src[0] == '\0') {
-        return RGDS_ERR_INVALID_ARG;
-    }
-    size_t len = strlen(src);
-    if (len >= RGDS_FIRSTBOOT_ID_MAX) {
-        return RGDS_ERR_INVALID_ARG;
-    }
-    memcpy(dst, src, len);
-    return RGDS_OK;
-}
-
-static void serialize_cache_header(
-    const rgds_fb_cache_header_t* hdr,
-    uint8_t out_buf[RGDS_FB_CACHE_HEADER_SIZE]) {
-    memset(out_buf, 0, RGDS_FB_CACHE_HEADER_SIZE);
-    memcpy(out_buf + 0u, hdr->magic, 8u);
-    write_le32(out_buf + 8u, hdr->format_version);
-    write_le32(out_buf + 12u, hdr->reconstructor_version);
-    memcpy(out_buf + 16u, hdr->title_id, 32u);
-    memcpy(out_buf + 48u, hdr->donor_id, 32u);
-    memcpy(out_buf + 80u, hdr->rom_sha256, 32u);
-    memcpy(out_buf + 112u, hdr->rules_digest, 32u);
-    write_le64(out_buf + 144u, hdr->payload_size);
-    memcpy(out_buf + 152u, hdr->payload_sha256, 32u);
-    rgds_firstboot_sha256(out_buf, 184u, out_buf + 184u);
-}
-
-static bool parse_cache_header(
-    const uint8_t buf[RGDS_FB_CACHE_HEADER_SIZE],
-    rgds_fb_cache_header_t* out_hdr) {
-    uint8_t expected_hdr_sha[32];
-    rgds_firstboot_sha256(buf, 184u, expected_hdr_sha);
-    if (memcmp(expected_hdr_sha, buf + 184u, 32u) != 0) {
-        return false;
-    }
-    memcpy(out_hdr->magic, buf + 0u, 8u);
-    out_hdr->format_version = read_le32(buf + 8u);
-    out_hdr->reconstructor_version = read_le32(buf + 12u);
-    memcpy(out_hdr->title_id, buf + 16u, 32u);
-    memcpy(out_hdr->donor_id, buf + 48u, 32u);
-    memcpy(out_hdr->rom_sha256, buf + 80u, 32u);
-    memcpy(out_hdr->rules_digest, buf + 112u, 32u);
-    out_hdr->payload_size = read_le64(buf + 144u);
-    memcpy(out_hdr->payload_sha256, buf + 152u, 32u);
-    memcpy(out_hdr->header_sha256, buf + 184u, 32u);
-    return true;
 }
 
 static rgds_status_t read_regular_file(
@@ -291,7 +45,7 @@ static rgds_status_t read_regular_file(
     *out_buf = NULL;
     *out_size = 0u;
 
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) {
         if (out_errno != NULL) {
             *out_errno = errno;
@@ -339,6 +93,7 @@ static rgds_status_t read_regular_file(
             return RGDS_ERR_SUBSYSTEM_FAIL;
         }
         if (n == 0) {
+            if (out_errno != NULL) *out_errno = EIO;
             free(buf);
             close(fd);
             return RGDS_ERR_SUBSYSTEM_FAIL;
@@ -346,6 +101,15 @@ static rgds_status_t read_regular_file(
         off += (size_t)n;
     }
 
+    uint8_t extra;
+    ssize_t tail;
+    do { tail = read(fd, &extra, 1u); } while (tail < 0 && errno == EINTR);
+    if (tail != 0) {
+        if (out_errno != NULL) *out_errno = tail < 0 ? errno : EIO;
+        free(buf);
+        close(fd);
+        return RGDS_ERR_SUBSYSTEM_FAIL;
+    }
     close(fd);
     *out_buf = buf;
     *out_size = total;
@@ -462,319 +226,7 @@ rgds_status_t rgds_firstboot_validate_rom(
 }
 
 /* -------------------------------------------------------------------------- */
-/* Atomic Cache Publish & Load                                                */
-/* -------------------------------------------------------------------------- */
-
-static rgds_status_t write_all_checked(
-    int fd,
-    const uint8_t* data,
-    size_t len,
-    rgds_firstboot_fault_point_t fault_point,
-    int* out_errno) {
-    size_t off = 0u;
-    while (off < len) {
-        size_t chunk = len - off;
-        if (fault_point == RGDS_FB_FAULT_SHORT_WRITE && off > 0u) {
-            if (out_errno != NULL) {
-                *out_errno = EIO;
-            }
-            return RGDS_ERR_SUBSYSTEM_FAIL;
-        }
-        if (fault_point == RGDS_FB_FAULT_DISK_FULL) {
-            if (out_errno != NULL) {
-                *out_errno = ENOSPC;
-            }
-            return RGDS_ERR_SUBSYSTEM_FAIL;
-        }
-        if (fault_point == RGDS_FB_FAULT_SHORT_WRITE && chunk > 16u) {
-            chunk = 16u;
-        }
-        ssize_t n = write(fd, data + off, chunk);
-        if (n < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            if (out_errno != NULL) {
-                *out_errno = errno;
-            }
-            return RGDS_ERR_SUBSYSTEM_FAIL;
-        }
-        if (n == 0) {
-            if (out_errno != NULL) {
-                *out_errno = EIO;
-            }
-            return RGDS_ERR_SUBSYSTEM_FAIL;
-        }
-        off += (size_t)n;
-    }
-    return RGDS_OK;
-}
-
-rgds_status_t rgds_firstboot_publish_cache(
-    const char* cache_path,
-    const rgds_firstboot_manifest_t* manifest,
-    const uint8_t rom_sha256[RGDS_FIRSTBOOT_SHA256_LEN],
-    const uint8_t* payload,
-    size_t payload_size,
-    rgds_firstboot_fault_point_t fault_point,
-    int* out_errno) {
-    if (out_errno != NULL) {
-        *out_errno = 0;
-    }
-    if (cache_path == NULL || cache_path[0] == '\0' || manifest == NULL ||
-        rom_sha256 == NULL || payload == NULL || payload_size == 0u ||
-        payload_size > RGDS_FB_MAX_CACHE_SIZE) {
-        return RGDS_ERR_INVALID_ARG;
-    }
-
-    rgds_fb_cache_header_t hdr;
-    memset(&hdr, 0, sizeof(hdr));
-    memcpy(hdr.magic, RGDS_FIRSTBOOT_CACHE_MAGIC, RGDS_FIRSTBOOT_CACHE_MAGIC_LEN);
-    hdr.format_version = RGDS_FIRSTBOOT_CACHE_FORMAT_VERSION;
-    hdr.reconstructor_version = manifest->reconstructor_version;
-    if (copy_id_field(hdr.title_id, manifest->title_id) != RGDS_OK ||
-        copy_id_field(hdr.donor_id, manifest->donor_id) != RGDS_OK) {
-        return RGDS_ERR_INVALID_ARG;
-    }
-    memcpy(hdr.rom_sha256, rom_sha256, RGDS_FIRSTBOOT_SHA256_LEN);
-    memcpy(hdr.rules_digest, manifest->rules_digest, RGDS_FIRSTBOOT_SHA256_LEN);
-    hdr.payload_size = (uint64_t)payload_size;
-    rgds_firstboot_sha256(payload, payload_size, hdr.payload_sha256);
-
-    uint8_t hdr_bytes[RGDS_FB_CACHE_HEADER_SIZE];
-    serialize_cache_header(&hdr, hdr_bytes);
-
-    size_t path_len = strlen(cache_path);
-    char* tmp_path = (char*)malloc(path_len + 64u);
-    char* dir_path = (char*)malloc(path_len + 4u);
-    if (tmp_path == NULL || dir_path == NULL) {
-        free(tmp_path);
-        free(dir_path);
-        return RGDS_ERR_OOM;
-    }
-
-    snprintf(tmp_path, path_len + 64u, "%s.tmp.%ld", cache_path, (long)getpid());
-    const char* slash = strrchr(cache_path, '/');
-    if (slash == NULL) {
-        strcpy(dir_path, ".");
-    } else if (slash == cache_path) {
-        strcpy(dir_path, "/");
-    } else {
-        size_t dlen = (size_t)(slash - cache_path);
-        memcpy(dir_path, cache_path, dlen);
-        dir_path[dlen] = '\0';
-    }
-
-    (void)unlink(tmp_path);
-    int fd = open(tmp_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
-    if (fd < 0) {
-        if (out_errno != NULL) {
-            *out_errno = errno;
-        }
-        free(tmp_path);
-        free(dir_path);
-        return RGDS_ERR_SUBSYSTEM_FAIL;
-    }
-
-    rgds_status_t st = write_all_checked(fd, hdr_bytes, sizeof(hdr_bytes), RGDS_FB_FAULT_NONE, out_errno);
-    if (st == RGDS_OK) {
-        if (fault_point == RGDS_FB_FAULT_INTERRUPTED) {
-            if (out_errno != NULL) {
-                *out_errno = EINTR;
-            }
-            st = RGDS_ERR_SUBSYSTEM_FAIL;
-        } else {
-            st = write_all_checked(fd, payload, payload_size, fault_point, out_errno);
-        }
-    }
-
-    if (st == RGDS_OK) {
-        if (fault_point == RGDS_FB_FAULT_FSYNC || fsync(fd) != 0) {
-            if (out_errno != NULL) {
-                *out_errno = (fault_point == RGDS_FB_FAULT_FSYNC) ? EIO : errno;
-            }
-            st = RGDS_ERR_SUBSYSTEM_FAIL;
-        }
-    }
-
-    if (close(fd) != 0 && st == RGDS_OK) {
-        if (out_errno != NULL) {
-            *out_errno = errno;
-        }
-        st = RGDS_ERR_SUBSYSTEM_FAIL;
-    }
-
-    if (st != RGDS_OK) {
-        (void)unlink(tmp_path);
-        free(tmp_path);
-        free(dir_path);
-        return st;
-    }
-
-    if (fault_point == RGDS_FB_FAULT_RENAME || rename(tmp_path, cache_path) != 0) {
-        if (out_errno != NULL) {
-            *out_errno = (fault_point == RGDS_FB_FAULT_RENAME) ? EIO : errno;
-        }
-        (void)unlink(tmp_path);
-        free(tmp_path);
-        free(dir_path);
-        return RGDS_ERR_SUBSYSTEM_FAIL;
-    }
-
-    int dir_fd = open(dir_path, O_RDONLY | O_CLOEXEC);
-    if (dir_fd < 0 || fault_point == RGDS_FB_FAULT_DIR_FSYNC || fsync(dir_fd) != 0) {
-        if (out_errno != NULL) {
-            *out_errno = (fault_point == RGDS_FB_FAULT_DIR_FSYNC) ? EIO : errno;
-        }
-        if (dir_fd >= 0) {
-            close(dir_fd);
-        }
-        free(tmp_path);
-        free(dir_path);
-        return RGDS_ERR_SUBSYSTEM_FAIL;
-    }
-    close(dir_fd);
-    free(tmp_path);
-    free(dir_path);
-    return RGDS_OK;
-}
-
-rgds_status_t rgds_firstboot_load_cache(
-    const char* cache_path,
-    const rgds_firstboot_manifest_t* manifest,
-    const uint8_t* expected_rom_sha256,
-    uint8_t** out_payload,
-    size_t* out_payload_size,
-    uint8_t out_payload_sha256[RGDS_FIRSTBOOT_SHA256_LEN],
-    rgds_firstboot_cache_status_t* out_status,
-    int* out_errno) {
-    if (out_errno != NULL) {
-        *out_errno = 0;
-    }
-    if (out_status != NULL) {
-        *out_status = RGDS_FB_CACHE_NONE;
-    }
-    if (out_payload == NULL || out_payload_size == NULL || manifest == NULL || cache_path == NULL) {
-        return RGDS_ERR_INVALID_ARG;
-    }
-    *out_payload = NULL;
-    *out_payload_size = 0u;
-
-    int io_err = 0;
-    uint8_t* raw = NULL;
-    size_t raw_size = 0u;
-    rgds_status_t st = read_regular_file(
-        cache_path,
-        RGDS_FB_CACHE_HEADER_SIZE + RGDS_FB_MAX_CACHE_SIZE,
-        &raw,
-        &raw_size,
-        &io_err);
-    if (st != RGDS_OK) {
-        if (out_errno != NULL) {
-            *out_errno = io_err;
-        }
-        if (io_err == ENOENT) {
-            if (out_status != NULL) {
-                *out_status = RGDS_FB_CACHE_NONE;
-            }
-            return RGDS_ERR_BAD_STATE;
-        }
-        if (io_err == EACCES || io_err == EPERM) {
-            return RGDS_ERR_SUBSYSTEM_FAIL;
-        }
-        if (out_status != NULL) {
-            *out_status = RGDS_FB_CACHE_INVALIDATED_CORRUPT;
-        }
-        return RGDS_ERR_ABI_MISMATCH;
-    }
-
-    if (raw_size <= RGDS_FB_CACHE_HEADER_SIZE) {
-        free(raw);
-        if (out_status != NULL) {
-            *out_status = RGDS_FB_CACHE_INVALIDATED_CORRUPT;
-        }
-        return RGDS_ERR_ABI_MISMATCH;
-    }
-
-    rgds_fb_cache_header_t hdr;
-    if (!parse_cache_header(raw, &hdr) ||
-        memcmp(hdr.magic, RGDS_FIRSTBOOT_CACHE_MAGIC, RGDS_FIRSTBOOT_CACHE_MAGIC_LEN) != 0 ||
-        hdr.format_version != RGDS_FIRSTBOOT_CACHE_FORMAT_VERSION ||
-        hdr.payload_size == 0u ||
-        hdr.payload_size != (uint64_t)(raw_size - RGDS_FB_CACHE_HEADER_SIZE)) {
-        free(raw);
-        if (out_status != NULL) {
-            *out_status = RGDS_FB_CACHE_INVALIDATED_CORRUPT;
-        }
-        return RGDS_ERR_ABI_MISMATCH;
-    }
-
-    uint8_t actual_payload_sha[32];
-    rgds_firstboot_sha256(raw + RGDS_FB_CACHE_HEADER_SIZE, (size_t)hdr.payload_size, actual_payload_sha);
-    if (memcmp(actual_payload_sha, hdr.payload_sha256, 32u) != 0) {
-        free(raw);
-        if (out_status != NULL) {
-            *out_status = RGDS_FB_CACHE_INVALIDATED_CORRUPT;
-        }
-        return RGDS_ERR_ABI_MISMATCH;
-    }
-
-    if (hdr.reconstructor_version != manifest->reconstructor_version) {
-        free(raw);
-        if (out_status != NULL) {
-            *out_status = RGDS_FB_CACHE_INVALIDATED_VERSION;
-        }
-        return RGDS_ERR_ABI_MISMATCH;
-    }
-
-    char expected_title[RGDS_FIRSTBOOT_ID_MAX];
-    char expected_donor[RGDS_FIRSTBOOT_ID_MAX];
-    if (copy_id_field(expected_title, manifest->title_id) != RGDS_OK ||
-        copy_id_field(expected_donor, manifest->donor_id) != RGDS_OK) {
-        free(raw);
-        return RGDS_ERR_INVALID_ARG;
-    }
-    if (memcmp(hdr.title_id, expected_title, RGDS_FIRSTBOOT_ID_MAX) != 0 ||
-        memcmp(hdr.donor_id, expected_donor, RGDS_FIRSTBOOT_ID_MAX) != 0 ||
-        memcmp(hdr.rules_digest, manifest->rules_digest, RGDS_FIRSTBOOT_SHA256_LEN) != 0) {
-        free(raw);
-        if (out_status != NULL) {
-            *out_status = RGDS_FB_CACHE_INVALIDATED_RULES;
-        }
-        return RGDS_ERR_ABI_MISMATCH;
-    }
-
-    if (expected_rom_sha256 != NULL &&
-        memcmp(hdr.rom_sha256, expected_rom_sha256, RGDS_FIRSTBOOT_SHA256_LEN) != 0) {
-        free(raw);
-        if (out_status != NULL) {
-            *out_status = RGDS_FB_CACHE_INVALIDATED_ROM;
-        }
-        return RGDS_ERR_ABI_MISMATCH;
-    }
-
-    size_t plen = (size_t)hdr.payload_size;
-    uint8_t* payload = (uint8_t*)malloc(plen);
-    if (payload == NULL) {
-        free(raw);
-        return RGDS_ERR_OOM;
-    }
-    memcpy(payload, raw + RGDS_FB_CACHE_HEADER_SIZE, plen);
-    free(raw);
-
-    if (out_payload_sha256 != NULL) {
-        memcpy(out_payload_sha256, actual_payload_sha, 32u);
-    }
-    if (out_status != NULL) {
-        *out_status = RGDS_FB_CACHE_HIT;
-    }
-    *out_payload = payload;
-    *out_payload_size = plen;
-    return RGDS_OK;
-}
-
-/* -------------------------------------------------------------------------- */
-/* Full First-Boot Flow                                                       */
+/* First-Boot Flow (cache IO and SHA-256 in separate runtime modules)         */
 /* -------------------------------------------------------------------------- */
 
 rgds_status_t rgds_firstboot_run(
@@ -799,12 +251,16 @@ rgds_status_t rgds_firstboot_run(
             &rom_buf,
             &rom_size,
             &io_err);
-        if (st != RGDS_OK) {
+        if (st == RGDS_OK) {
+            have_rom = true;
+        } else if (!(io_err == ENOENT && config->manifest->check_sha256 &&
+                     config->cache_path != NULL && config->cache_path[0] != '\0')) {
             config->last_errno = io_err;
             out_result->last_errno = io_err;
             return st;
         }
-        have_rom = true;
+        /* An absent cartridge is acceptable only through a pinned cache.
+         * Do not fall back for permission errors, bad ROMs or other I/O failures. */
     }
 
     if (have_rom) {
@@ -851,20 +307,21 @@ rgds_status_t rgds_firstboot_run(
             &cache_status,
             &io_err);
         if (cst == RGDS_OK) {
+            if (!have_rom) {
+                /* Only the pinned digest is known; do not invent header metadata. */
+                memcpy(out_result->rom_info.sha256, expected_sha, RGDS_FIRSTBOOT_SHA256_LEN);
+            }
             free(rom_buf);
             out_result->cache_status = RGDS_FB_CACHE_HIT;
             out_result->loaded_from_cache = true;
             report_progress(config, RGDS_FB_STAGE_DONE, 1u, 1u, "cache hit");
             return RGDS_OK;
         }
-        if (cst == RGDS_ERR_SUBSYSTEM_FAIL) {
+        if (!have_rom || (cst != RGDS_ERR_BAD_STATE && cst != RGDS_ERR_ABI_MISMATCH)) {
             free(rom_buf);
+            out_result->cache_status = cache_status;
             config->last_errno = io_err;
             out_result->last_errno = io_err;
-            return cst;
-        }
-        if (!have_rom) {
-            out_result->cache_status = cache_status;
             return cst;
         }
     }
@@ -888,6 +345,11 @@ rgds_status_t rgds_firstboot_run(
         free(built);
         free(rom_buf);
         return (bst != RGDS_OK) ? bst : RGDS_ERR_SUBSYSTEM_FAIL;
+    }
+    if (built_size > RGDS_FIRSTBOOT_MAX_CACHE_SIZE) {
+        free(built);
+        free(rom_buf);
+        return RGDS_ERR_RESOURCE_LIMIT;
     }
     report_progress(config, RGDS_FB_STAGE_RECONSTRUCT, 1u, 1u, "reconstructed");
 

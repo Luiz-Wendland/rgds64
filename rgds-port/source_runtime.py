@@ -41,6 +41,8 @@ REQUIRED_SOURCES = (
     "src/rgds_recon_gfx.c",
     "src/rgds_recon_game.c",
     "src/rgds_firstboot.c",
+    "src/rgds_firstboot_cache.c",
+    "src/rgds_firstboot_sha256.c",
     "src/rgds_rom_wire.c",
 )
 CORE_BOUND_HOOKS = (
@@ -82,6 +84,8 @@ SUBSYSTEM_STATUS = {
             "src/rgds_recon_gfx.c",
             "src/rgds_recon_game.c",
             "src/rgds_firstboot.c",
+            "src/rgds_firstboot_cache.c",
+            "src/rgds_firstboot_sha256.c",
             "src/rgds_rom_wire.c",
         ],
     },
