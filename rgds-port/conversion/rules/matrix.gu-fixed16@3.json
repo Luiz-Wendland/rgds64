@@ -1,0 +1,100 @@
+{
+  "schema": 1,
+  "id": "matrix.gu-fixed16",
+  "version": 3,
+  "origin": {
+    "description": "Public donors share the exact guMtxF2L/guMtxL2F translation-unit blob. Preserve the N64 packed s15.16 representation; remove signed shift UB and type-punning/out-of-subarray pointer arithmetic. Independent contextual implementation, no private source copied. Version 2 also preserves gu.h-before-gbi.h macro ownership on OoT.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/port/src/libultra_mgu/mtxutil.c",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/src/libultra/gu/mtxutil.c"
+    ]
+  },
+  "requires": [
+    "matrix.gu-pack",
+    "abi.legacy-n64-scalars",
+    "gbi.texrect"
+  ],
+  "depends_on": [
+    "gbi.packet-layout@2",
+    "abi.n64-scalars@1"
+  ],
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "port/src/libultra_mgu/mtxutil.c",
+      "blob": "a6a3defa0098d306cf99dc84d694d849a4a59745",
+      "layout": "matrix-gu",
+      "headers": "PR",
+      "edits": [
+        {
+          "before": "#include \"ultra64.h\"",
+          "after": "#include <stddef.h>\n#include \"PR/ultratypes.h\"\n#include \"PR/gu.h\"\n#include \"PR/gbi.h\"\n\n/* N64 signed fixed-point representation without signed shifts or aliasing. */\nstatic s32 rgds_mtx_signed_word(u32 value) {\n    return value <= 0x7fffffffu ? (s32)value : -1 - (s32)(~value);\n}"
+        },
+        {
+          "before": "    s32 e1, e2;\n    s32 *ai, *af;\n\n    ai = (s32*)&m->m[0][0];\n    af = (s32*)&m->m[2][0];",
+          "after": "    u32 e1, e2; /* fixed-point words, not host addresses */"
+        },
+        {
+          "before": "            e1 = FTOFIX32(mf[i][j * 2]);\n            e2 = FTOFIX32(mf[i][j * 2 + 1]);",
+          "after": "            e1 = (u32)(s32)FTOFIX32(mf[i][j * 2]);\n            e2 = (u32)(s32)FTOFIX32(mf[i][j * 2 + 1]);"
+        },
+        {
+          "before": "            *(ai++) = (e1 & 0xFFFF0000) | ((e2 >> 16) & 0xFFFF);\n            *(af++) = ((e1 << 16) & 0xFFFF0000) | (e2 & 0xFFFF);",
+          "after": "            const s32 row = i / 2, col = (i % 2) * 2 + j;\n            m->m[row][col] = rgds_mtx_signed_word((e1 & 0xffff0000u) | (e2 >> 16));\n            m->m[row + 2][col] = rgds_mtx_signed_word((e1 << 16) | (e2 & 0xffffu));"
+        },
+        {
+          "before": "    u32 e1, e2;\n    u32 *ai, *af;\n    s32 q1, q2;\n\n    ai = (u32*)&m->m[0][0];\n    af = (u32*)&m->m[2][0];",
+          "after": "    u32 e1, e2; /* unpacked fixed-point words */"
+        },
+        {
+          "before": "            e1 = (*ai & 0xFFFF0000) | ((*af >> 16) & 0xFFFF);\n            e2 = ((*(ai++) << 16) & 0xFFFF0000) | (*(af++) & 0xFFFF);\n            q1 = *((s32*)&e1);\n            q2 = *((s32*)&e2);\n\n            mf[i][j * 2] = FIX32TOF(q1);\n            mf[i][j * 2 + 1] = FIX32TOF(q2);",
+          "after": "            const s32 row = i / 2, col = (i % 2) * 2 + j;\n            const u32 integer_word = (u32)m->m[row][col];\n            const u32 fraction_word = (u32)m->m[row + 2][col];\n            e1 = (integer_word & 0xffff0000u) | (fraction_word >> 16);\n            e2 = (integer_word << 16) | (fraction_word & 0xffffu);\n            mf[i][j * 2] = FIX32TOF(rgds_mtx_signed_word(e1));\n            mf[i][j * 2 + 1] = FIX32TOF(rgds_mtx_signed_word(e2));"
+        }
+      ]
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "src/libultra/gu/mtxutil.c",
+      "blob": "a6a3defa0098d306cf99dc84d694d849a4a59745",
+      "layout": "matrix-gu",
+      "headers": "ultra64",
+      "edits": [
+        {
+          "before": "#include \"ultra64.h\"",
+          "after": "#include <stddef.h>\n#include \"ultra64/ultratypes.h\"\n#include \"ultra64/gu.h\"\n#include \"ultra64/gbi.h\"\n\n/* N64 signed fixed-point representation without signed shifts or aliasing. */\nstatic s32 rgds_mtx_signed_word(u32 value) {\n    return value <= 0x7fffffffu ? (s32)value : -1 - (s32)(~value);\n}"
+        },
+        {
+          "before": "    s32 e1, e2;\n    s32 *ai, *af;\n\n    ai = (s32*)&m->m[0][0];\n    af = (s32*)&m->m[2][0];",
+          "after": "    u32 e1, e2; /* fixed-point words, not host addresses */"
+        },
+        {
+          "before": "            e1 = FTOFIX32(mf[i][j * 2]);\n            e2 = FTOFIX32(mf[i][j * 2 + 1]);",
+          "after": "            e1 = (u32)(s32)FTOFIX32(mf[i][j * 2]);\n            e2 = (u32)(s32)FTOFIX32(mf[i][j * 2 + 1]);"
+        },
+        {
+          "before": "            *(ai++) = (e1 & 0xFFFF0000) | ((e2 >> 16) & 0xFFFF);\n            *(af++) = ((e1 << 16) & 0xFFFF0000) | (e2 & 0xFFFF);",
+          "after": "            const s32 row = i / 2, col = (i % 2) * 2 + j;\n            m->m[row][col] = rgds_mtx_signed_word((e1 & 0xffff0000u) | (e2 >> 16));\n            m->m[row + 2][col] = rgds_mtx_signed_word((e1 << 16) | (e2 & 0xffffu));"
+        },
+        {
+          "before": "    u32 e1, e2;\n    u32 *ai, *af;\n    s32 q1, q2;\n\n    ai = (u32*)&m->m[0][0];\n    af = (u32*)&m->m[2][0];",
+          "after": "    u32 e1, e2; /* unpacked fixed-point words */"
+        },
+        {
+          "before": "            e1 = (*ai & 0xFFFF0000) | ((*af >> 16) & 0xFFFF);\n            e2 = ((*(ai++) << 16) & 0xFFFF0000) | (*(af++) & 0xFFFF);\n            q1 = *((s32*)&e1);\n            q2 = *((s32*)&e2);\n\n            mf[i][j * 2] = FIX32TOF(q1);\n            mf[i][j * 2 + 1] = FIX32TOF(q2);",
+          "after": "            const s32 row = i / 2, col = (i % 2) * 2 + j;\n            const u32 integer_word = (u32)m->m[row][col];\n            const u32 fraction_word = (u32)m->m[row + 2][col];\n            e1 = (integer_word & 0xffff0000u) | (fraction_word >> 16);\n            e2 = (integer_word << 16) | (fraction_word & 0xffffu);\n            mf[i][j * 2] = FIX32TOF(rgds_mtx_signed_word(e1));\n            mf[i][j * 2 + 1] = FIX32TOF(rgds_mtx_signed_word(e2));"
+        }
+      ]
+    }
+  ],
+  "transform": "Use exact 32-bit unsigned word operations and defined signed reconstruction; index actual matrix rows, retain 64-byte representation; narrow umbrella include to genuine donor GBI/scalar/gu headers. No change to the valid representable s15.16 input domain.",
+  "conflicts": [
+    "unknown blob",
+    "scalar or GBI prerequisites absent",
+    "different packing layout"
+  ],
+  "test": {
+    "positive": "Compile actual converted mtxutil.c with actual donor headers. Check alignment, all sixteen packed golden words, canaries, negative/fractional/extreme valid s15.16 roundtrip and identity. Run host under UBSan and cross-link same probe with each registered SDK.",
+    "negative": "Run original arithmetic on converted headers under UBSan and require the original negative signed shift to fail; reject divergent and unsupported source contexts.",
+    "scope": "guMtxF2L/guMtxL2F only, not the game Matrix_* writers or renderer reader; out-of-range/nonfinite input behavior remains outside this rule."
+  }
+}

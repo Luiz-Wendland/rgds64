@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "id": "gbi.packet-layout",
+  "version": 2,
+  "origin": {
+    "description": "Independent contextual implementation of the public donors' documented 128-bit TexRect wire contract; same class as OoT native GBI packet-width fix. No private source copied. Version 2 also fixes static matrix packing.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/include/PR/gbi.h",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/include/ultra64/gbi.h"
+    ]
+  },
+  "requires": [
+    "gbi.texrect"
+  ],
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "include/PR/gbi.h",
+      "blob": "058fcb3cd2d2afa1a562b8d70ee48338c64ae193",
+      "tag": "",
+      "layout": "full-gbi",
+      "edits": [
+        {
+          "before": "#define IPART(x) (((s32)((x) * 0x10000) >> 16) & 0xFFFF)\n#define FPART(x)  ((s32)((x) * 0x10000) & 0xFFFF)",
+          "after": "#define IPART(x) (((u32)(s32)((x) * 0x10000) >> 16) & 0xffffu)\n#define FPART(x)  ((u32)(s32)((x) * 0x10000) & 0xffffu)\n/* Form a signed word using only representable signed arithmetic. */\n#define RGDS_MTX_PAIR(hi, lo) (((s32)(hi) - (((hi) & 0x8000u) ? 65536 : 0)) * 65536 + (s32)(lo))"
+        },
+        {
+          "before": "#define gdSPDefMtx( \\\n        xx, xy, xz, xw, \\\n        yx, yy, yz, yw, \\\n        zx, zy, zz, zw, \\\n        wx, wy, wz, ww) \\\n    { { \\\n        (IPART(xx) << 16) | IPART(yx), \\\n        (IPART(zx) << 16) | IPART(wx), \\\n        (IPART(xy) << 16) | IPART(yy), \\\n        (IPART(zy) << 16) | IPART(wy), \\\n        (IPART(xz) << 16) | IPART(yz), \\\n        (IPART(zz) << 16) | IPART(wz), \\\n        (IPART(xw) << 16) | IPART(yw), \\\n        (IPART(zw) << 16) | IPART(ww), \\\n        (FPART(xx) << 16) | FPART(yx), \\\n        (FPART(zx) << 16) | FPART(wx), \\\n        (FPART(xy) << 16) | FPART(yy), \\\n        (FPART(zy) << 16) | FPART(wy), \\\n        (FPART(xz) << 16) | FPART(yz), \\\n        (FPART(zz) << 16) | FPART(wz), \\\n        (FPART(xw) << 16) | FPART(yw), \\\n        (FPART(zw) << 16) | FPART(ww), \\\n    } }",
+          "after": "#define gdSPDefMtx( \\\n        xx, xy, xz, xw, \\\n        yx, yy, yz, yw, \\\n        zx, zy, zz, zw, \\\n        wx, wy, wz, ww) \\\n    { { \\\n        RGDS_MTX_PAIR(IPART(xx), IPART(yx)), \\\n        RGDS_MTX_PAIR(IPART(zx), IPART(wx)), \\\n        RGDS_MTX_PAIR(IPART(xy), IPART(yy)), \\\n        RGDS_MTX_PAIR(IPART(zy), IPART(wy)), \\\n        RGDS_MTX_PAIR(IPART(xz), IPART(yz)), \\\n        RGDS_MTX_PAIR(IPART(zz), IPART(wz)), \\\n        RGDS_MTX_PAIR(IPART(xw), IPART(yw)), \\\n        RGDS_MTX_PAIR(IPART(zw), IPART(ww)), \\\n        RGDS_MTX_PAIR(FPART(xx), FPART(yx)), \\\n        RGDS_MTX_PAIR(FPART(zx), FPART(wx)), \\\n        RGDS_MTX_PAIR(FPART(xy), FPART(yy)), \\\n        RGDS_MTX_PAIR(FPART(zy), FPART(wy)), \\\n        RGDS_MTX_PAIR(FPART(xz), FPART(yz)), \\\n        RGDS_MTX_PAIR(FPART(zz), FPART(wz)), \\\n        RGDS_MTX_PAIR(FPART(xw), FPART(yw)), \\\n        RGDS_MTX_PAIR(FPART(zw), FPART(ww)), \\\n    } }"
+        }
+      ],
+      "static_matrix": true
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "include/ultra64/gbi.h",
+      "blob": "fe248cdf69e242f1f54d3a87804c75be3f37ab7f",
+      "tag": " TexRect",
+      "layout": "full-gbi",
+      "edits": [
+        {
+          "before": "#define IPART(x) (((s32)((x) * 0x10000) >> 16) & 0xFFFF)\n#define FPART(x)  ((s32)((x) * 0x10000) & 0xFFFF)",
+          "after": "#define IPART(x) (((u32)(s32)((x) * 0x10000) >> 16) & 0xffffu)\n#define FPART(x)  ((u32)(s32)((x) * 0x10000) & 0xffffu)\n/* Form a signed word using only representable signed arithmetic. */\n#define RGDS_MTX_PAIR(hi, lo) (((s32)(hi) - (((hi) & 0x8000u) ? 65536 : 0)) * 65536 + (s32)(lo))"
+        },
+        {
+          "before": "#define gdSPDefMtx( \\\n        xx, xy, xz, xw, \\\n        yx, yy, yz, yw, \\\n        zx, zy, zz, zw, \\\n        wx, wy, wz, ww) \\\n    { { \\\n        (IPART(xx) << 16) | IPART(yx), \\\n        (IPART(zx) << 16) | IPART(wx), \\\n        (IPART(xy) << 16) | IPART(yy), \\\n        (IPART(zy) << 16) | IPART(wy), \\\n        (IPART(xz) << 16) | IPART(yz), \\\n        (IPART(zz) << 16) | IPART(wz), \\\n        (IPART(xw) << 16) | IPART(yw), \\\n        (IPART(zw) << 16) | IPART(ww), \\\n        (FPART(xx) << 16) | FPART(yx), \\\n        (FPART(zx) << 16) | FPART(wx), \\\n        (FPART(xy) << 16) | FPART(yy), \\\n        (FPART(zy) << 16) | FPART(wy), \\\n        (FPART(xz) << 16) | FPART(yz), \\\n        (FPART(zz) << 16) | FPART(wz), \\\n        (FPART(xw) << 16) | FPART(yw), \\\n        (FPART(zw) << 16) | FPART(ww), \\\n    } }",
+          "after": "#define gdSPDefMtx( \\\n        xx, xy, xz, xw, \\\n        yx, yy, yz, yw, \\\n        zx, zy, zz, zw, \\\n        wx, wy, wz, ww) \\\n    { { \\\n        RGDS_MTX_PAIR(IPART(xx), IPART(yx)), \\\n        RGDS_MTX_PAIR(IPART(zx), IPART(wx)), \\\n        RGDS_MTX_PAIR(IPART(xy), IPART(yy)), \\\n        RGDS_MTX_PAIR(IPART(zy), IPART(wy)), \\\n        RGDS_MTX_PAIR(IPART(xz), IPART(yz)), \\\n        RGDS_MTX_PAIR(IPART(zz), IPART(wz)), \\\n        RGDS_MTX_PAIR(IPART(xw), IPART(yw)), \\\n        RGDS_MTX_PAIR(IPART(zw), IPART(ww)), \\\n        RGDS_MTX_PAIR(FPART(xx), FPART(yx)), \\\n        RGDS_MTX_PAIR(FPART(zx), FPART(wx)), \\\n        RGDS_MTX_PAIR(FPART(xy), FPART(yy)), \\\n        RGDS_MTX_PAIR(FPART(zy), FPART(wy)), \\\n        RGDS_MTX_PAIR(FPART(xz), FPART(yz)), \\\n        RGDS_MTX_PAIR(FPART(zz), FPART(wz)), \\\n        RGDS_MTX_PAIR(FPART(xw), FPART(yw)), \\\n        RGDS_MTX_PAIR(FPART(zw), FPART(ww)), \\\n    } }"
+        }
+      ],
+      "static_matrix": true
+    }
+  ],
+  "transform": "Four TexRect words, packed RGBA color, Gnoop's wire operands and packed Mtx words use 32-bit int fields. Keep host pointers outside these exact packet structs unchanged. Independent contextual implementation scoped to pinned public headers; no pointer-use or renderer fix claimed.; normalize static gdSPDefMtx words with unsigned half extraction and representable signed arithmetic",
+  "conflicts": [
+    "unknown header revision",
+    "changed TexRect field layout",
+    "multiple matching definitions"
+  ],
+  "test": {
+    "positive": "Compile and execute a fixture including the actual converted donor headers, assert Gfx/Gnoop/Gsetcolor/TexRect/Mtx sizes and field offsets, and check actual GBI command macros and command stride; cross-link identical fixture for ARM64 and audit with existing SDK verifier.; real static initializer and dynamic macro match all sixteen reference words under UBSan",
+    "negative": "Reject divergent revision/blob and changed field shape; original unconverted donor header must fail ABI assertions on LP64.",
+    "scope": "Layout and selected GBI macro encoding only; does not prove full decoder, pointer transport, positional lighting, endian conversion, assets, or game link."
+  }
+}

@@ -298,6 +298,7 @@ def texrect(original, context):
         pairs.extend([(noop,fixed),
             (b"        unsigned long color;\n        struct {",b"        unsigned int color;\n        struct {"),
             (b"typedef long int Mtx_t[4][4];",b"typedef signed int Mtx_t[4][4];")])
+    pairs.extend((e["before"].encode(),e["after"].encode()) for e in context.get("edits",[]))
     pre=b"Textured rectangles are 128 bits not 64 bits"
     if original.count(pre)==1 and blob(original)==context["blob"]:
         converted=original
@@ -336,7 +337,7 @@ def plan(r,rules,lock,source):
         try:
             require(all(k in lock["detected"]["capabilities"] for k in rule["requires"]),
                     "required capability missing")
-            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@1","abi.n64-scalars@1","matrix.gu-fixed16@2","matrix.renderer-decode@1","matrix.game-pack@1"),"unimplemented rule")
+            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1"),"unimplemented rule")
             completed={x["rule"] for x in rows if x["status"] in ("applicable","already-adapted")}
             require(all(n in completed for n in rule.get("depends_on",[])),"rule dependency missing or blocked")
             choices=[c for c in rule["contexts"] if c["commit"]==r["source"]["commit"]]
@@ -346,11 +347,11 @@ def plan(r,rules,lock,source):
             row["path"]=path
             require(path not in changes,"conflicting rule target")
             original=(source/path).read_bytes()
-            status,after,typedef=(contextual(original,ctx) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@2","matrix.renderer-decode@1","matrix.game-pack@1")
+            status,after,typedef=(contextual(original,ctx) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1")
                                   else texrect(original,ctx))
             row.update(status=status,before_blob=blob(original),after_blob=blob(after),
                        test_profile=ctx.get("layout","texrect-only"))
-            for field in ("headers","gu_path","type_header"):
+            for field in ("headers","gu_path","type_header","static_matrix"):
                 if field in ctx:
                     row[field]=ctx[field]
             changes[path]=(original,after,typedef)
@@ -377,11 +378,42 @@ def fixture(typedef):
         b'uintptr_t native=UINT64_C(0x123456789a); const unsigned char *p=(const unsigned char*)&a;\n'
         b'return !(a.w0==0x12345678u && a.w1==0x89abcdefu && a.w3==0xffffffffu && p[0]==0x78 && p[4]==0xef && native==UINT64_C(0x123456789a)); }\n')
 
-def full_fixture(header):
+def full_fixture(header, static_matrix=False):
     # Use the real public donor header, not a reconstructed typedef. The PR
     # header expects its own types first; do not import its legacy size_t.
     types=header.replace("gbi.h","ultratypes.h")
-    return ("#include <stddef.h>\n#include <stdint.h>\n"
+    static_decl = ""
+    static_check = ""
+    if static_matrix:
+        static_decl = r"""
+static Mtx rgds_static_matrix = gdSPDefMtx(
+    -1.25f, 0.25f, 8.0f, -12.5f,
+     2.5f, -0.5f, 9.0f, 13.25f,
+     3.0f, 6.0f, -10.25f, -14.75f,
+    -4.0f, 7.0f, 11.0f, 1.0f
+);
+static int rgds_check_static_matrix(void) {
+    const uint32_t expected[16] = {
+        0xfffe0002u,0x0003fffcu,0x0000ffffu,0x00060007u,
+        0x00080009u,0xfff5000bu,0xfff3000du,0xfff10001u,
+        0xc0008000u,0x00000000u,0x40008000u,0x00000000u,
+        0x00000000u,0xc0000000u,0x80004000u,0x40000000u
+    };
+    volatile float negative = -1.25f;
+    Mtx dynamic = gdSPDefMtx(
+        negative, 0.25f, 8.0f, -12.5f,
+        2.5f, -0.5f, 9.0f, 13.25f,
+        3.0f, 6.0f, -10.25f, -14.75f,
+        -4.0f, 7.0f, 11.0f, 1.0f
+    );
+    uint32_t actual[16], dyn[16];
+    memcpy(actual,&rgds_static_matrix,sizeof actual);
+    memcpy(dyn,&dynamic,sizeof dyn);
+    return memcmp(actual,expected,sizeof expected)==0 && memcmp(dyn,expected,sizeof expected)==0;
+}
+"""
+        static_check = "  if(!rgds_check_static_matrix()) return 2;\n"
+    return ("#include <stddef.h>\n#include <stdint.h>\n#include <string.h>\n"
             "#define _LANGUAGE_C 1\n#ifndef _SIZE_T\n#define _SIZE_T\n#endif\n#define F3DEX_GBI_2 1\n"
             + ("#define F3DEX_GBI_PL 1\n" if header.startswith("include/PR/") else "")
             + "#define GBI_DOWHILE 1\n#include \""+types+"\"\n#include \""+header+"\"\n"
@@ -391,7 +423,7 @@ def full_fixture(header):
             '_Static_assert(sizeof(TexRect)==16 && offsetof(TexRect,w3)==12,"TexRect width");\n'
             '_Static_assert(sizeof(Mtx)==64 && sizeof(Mtx_t)==64,"packed matrix width");\n'
             '_Static_assert(sizeof(uintptr_t)==8,"native pointer width");\n'
-            'int main(void) {\n'
+            + static_decl + 'int main(void) {\n' + static_check +
             '  Gfx commands[2]; Gfx* cmd=commands; TexRect rect={1u,2u,3u,4u};\n'
             '  gDPPipeSync(cmd++); gSPEndDisplayList(cmd++);\n'
             '  Gnoop noop={0}; noop.value.addr=0x89abcdefu;\n'
@@ -640,7 +672,91 @@ def pipeline_matrix_test(scratch,tree,source,row):
             "scope":"real extracted renderer decoder with actual gu producer, aligned/unaligned" if decoder else
             "real extracted Matrix_* writer/reader and specialized builders with canonical gu/renderer"},text
 
+def extra_matrix_fixture(tree,row,negative_tree=None):
+    data=((negative_tree or tree)/row["path"]).read_text()
+    skin=row["test_profile"]=="matrix-skin"
+    helper=exact_region((tree/"port/src/gfx/gfx_pc.c").read_text(),
+                        "static void rgds_decode_fixed_matrix(","\n}")
+    intro=("#include <stdint.h>\n#include <stddef.h>\n#include <string.h>\n"
+           "#define _LANGUAGE_C 1\n#define F3DEX_GBI_2 1\n#define GBI_DOWHILE 1\n"
+           + ("#define F3DEX_GBI_PL 1\n" if row["headers"]=="PR" else "")
+           + "#include \""+row["gu_path"]+"\"\n"+helper+"\n")
+    if skin:
+        if row["headers"]=="PR":
+            intro+=exact_region((tree/row["type_header"]).read_text(),
+                               "typedef float MtxF_t[4][4];","} MtxF;")+"\n"
+        intro+=exact_region(data,"void SkinMatrix_MtxFToMtx(","\n}")+"\n"
+        body=r'''
+int main(void) {
+    MtxF input;
+    float values[4][4]={{-1.25f,2.5f,3,-4},{0.25f,-0.5f,6,7},
+                        {8,9,-10.25f,11},{-12.5f,13.25f,-14.75f,1}};
+    float decoded[4][4]; Mtx expected,actual;
+    memcpy(input.mf,values,sizeof values);
+    guMtxF2L(input.mf,&expected);
+    SkinMatrix_MtxFToMtx(&input,&actual);
+    if(memcmp(&expected,&actual,sizeof actual))return 1;
+    rgds_decode_fixed_matrix(decoded,&actual);
+    return memcmp(decoded,values,sizeof values)!=0;
+}
+'''
+    else:
+        funcs=["void Mtx_SetTranslateScaleMtx("]
+        if not negative_tree:
+            funcs+=["void Mtx_SetRotationMtx(","void Mtx_SetTranslationRotationScaleMtx("]
+            intro+=r'''
+/* Controlled trig outputs; isolate packing from the donor's trig tables. */
+static f32 Math_SinS(s32 angle) { return angle==0 ? 0.0f : 1.0f; }
+static f32 Math_CosS(s32 angle) { return angle==0 ? 1.0f : 0.0f; }
+'''
+        intro+="\n".join(exact_region(data,n,"\n}") for n in funcs)+"\n"
+        body=r'''
+int main(void) {
+    Mtx expected, actual; float decoded[4][4];
+    float scale[4][4]={{-1.5f,0,0,0},{0,0.5f,0,0},{0,0,2.25f,0},{-2.25f,3.5f,-4.75f,1}};
+    guMtxF2L(scale,&expected);
+    Mtx_SetTranslateScaleMtx(&actual,-1.5f,0.5f,2.25f,-2.25f,3.5f,-4.75f);
+    if(memcmp(&expected,&actual,sizeof actual))return 1;
+    rgds_decode_fixed_matrix(decoded,&actual);
+    if(memcmp(decoded,scale,sizeof scale))return 2;
+'''
+        if not negative_tree:
+            body+=r'''
+    float rotate[4][4]={{0,0,1,0},{0,1,0,0},{-1,0,0,0},{0,0,0,1}};
+    guMtxF2L(rotate,&expected);
+    Mtx_SetRotationMtx(&actual,16384,0,1,0);
+    if(memcmp(&expected,&actual,sizeof actual))return 3;
+    float combined[4][4]={{0,0,-1.5f,0},{0,0.5f,0,0},{-2.25f,0,0,0},{-2.25f,3.5f,-4.75f,1}};
+    guMtxF2L(combined,&expected);
+    Mtx_SetTranslationRotationScaleMtx(&actual,-1.5f,0.5f,2.25f,16384,0,1,0,-2.25f,3.5f,-4.75f);
+    if(memcmp(&expected,&actual,sizeof actual))return 4;
+    Mtx_SetTranslationRotationScaleMtx(&actual,-1.5f,0.5f,2.25f,0,0,1,0,-2.25f,3.5f,-4.75f);
+    guMtxF2L(scale,&expected);
+    if(memcmp(&expected,&actual,sizeof actual))return 5;
+'''
+        body+="    return 0;\n}\n"
+    return (intro+body).encode()
+
+def extra_matrix_test(scratch,tree,source,row):
+    text=extra_matrix_fixture(tree,row)
+    p=scratch/"matrix-extra.c"; exe=scratch/"matrix-extra"
+    flags=["-std=gnu11","-Wall","-Wextra","-Werror","-Wno-missing-braces",
+           "-O1","-fsanitize=undefined","-fno-sanitize-recover=undefined",
+           "-I",str(tree),"-I",str(tree/"include")]
+    p.write_bytes(text)
+    subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)
+    p.write_bytes(extra_matrix_fixture(tree,row,negative_tree=source))
+    subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+    bad=subprocess.run([str(exe)],capture_output=True,text=True)
+    require(bad.returncode==1 or "runtime error:" in bad.stderr,
+            "original extra matrix producer did not fail canonical packing")
+    return {"host_lp64":"PASS","negative_original":"PASS","ubsan":"PASS",
+            "scope":"actual skin or MM fast writer with canonical gu packing and controlled trig inputs"},text
+
 def rule_test(typedef, scratch, tree, source, row):
+    if row["test_profile"] in ("matrix-skin","matrix-mm-fast"):
+        return extra_matrix_test(scratch,tree,source,row)
     if row["test_profile"] in ("matrix-decode","matrix-game"):
         return pipeline_matrix_test(scratch,tree,source,row)
     if row["test_profile"]=="matrix-gu":
@@ -648,12 +764,14 @@ def rule_test(typedef, scratch, tree, source, row):
     p=scratch/"fixture.c"
     full=row["test_profile"]=="full-gbi"
     scalar=row["test_profile"]=="n64-scalars"
-    text=scalar_fixture(row["path"]) if scalar else full_fixture(row["path"]) if full else fixture(typedef)
+    text=scalar_fixture(row["path"]) if scalar else full_fixture(row["path"],row.get("static_matrix",False)) if full else fixture(typedef)
     p.write_bytes(text)
     exe=scratch/"fixture"
     flags=["-std=gnu11","-Wall","-Wextra","-Werror"]
     if full or scalar:
         flags+=["-Wno-unused-parameter","-Wno-missing-braces"]
+        if row.get("static_matrix"):
+            flags+=["-fsanitize=undefined","-fno-sanitize-recover=undefined"]
         # The negative control must fail on scalar width, not libc include order.
         negative_flags=["-DRGDS_PROBE_LIBC_FIRST"] if scalar else []
         bad=subprocess.run(["cc",*flags,*negative_flags,"-I",str(source),"-I",str(source/"include"),"-c",str(p),"-o",str(scratch/"bad.o")],
@@ -669,6 +787,7 @@ def rule_test(typedef, scratch, tree, source, row):
         subprocess.run([str(exe)],check=True)
     return {"host_lp64":"PASS","negative_original":"PASS" if full or scalar else "NOT RUN",
             "libc_include_orders":"PASS" if scalar else "NOT APPLICABLE",
+            "static_matrix":"PASS" if row.get("static_matrix") else "NOT APPLICABLE",
             "scope":"actual N64 scalar header with hosted LP64 types" if scalar else
             "actual complete GBI header and selected command macros" if full else
             "extracted actual converted TexRect declaration only"},text

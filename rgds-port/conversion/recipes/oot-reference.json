@@ -17,11 +17,12 @@
     "verified_firmware": []
   },
   "rules": [
-    "gbi.packet-layout@1",
+    "gbi.packet-layout@2",
     "abi.n64-scalars@1",
-    "matrix.gu-fixed16@2",
-    "matrix.renderer-decode@1",
-    "matrix.game-pack@1"
+    "matrix.gu-fixed16@3",
+    "matrix.renderer-decode@2",
+    "matrix.game-pack@2",
+    "matrix.skin-pack@1"
   ],
   "dependencies": {
     "resolved": [],

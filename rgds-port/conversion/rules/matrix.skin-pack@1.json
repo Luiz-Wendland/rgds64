@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "version": 1,
+  "requires": [
+    "matrix.gu-pack",
+    "abi.legacy-n64-scalars",
+    "gbi.texrect"
+  ],
+  "depends_on": [
+    "matrix.game-pack@2"
+  ],
+  "conflicts": [
+    "unsupported revision",
+    "different blob",
+    "missing prerequisites"
+  ],
+  "id": "matrix.skin-pack",
+  "origin": {
+    "description": "Independent contextual adaptation of the real public skin matrix writer. The original uses BE halfword placement; OoT has a 3DS-only guard, MM does not.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/src/code/z_skin_matrix.c",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/src/code/z_skin_matrix.c"
+    ]
+  },
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "src/code/z_skin_matrix.c",
+      "blob": "211bc163177f025fe11956105bdac2ecbe352e8d",
+      "layout": "matrix-skin",
+      "headers": "PR",
+      "gu_path": "port/src/libultra_mgu/mtxutil.c",
+      "type_header": "include/z64math.h",
+      "edits": [
+        {
+          "before": "void SkinMatrix_MtxFToMtx(MtxF* src, Mtx* dest) {\n    s32 temp;\n    u16* m1 = (u16*)&dest->m[0][0];\n    u16* m2 = (u16*)&dest->m[2][0];\n\n    temp = src->xx * 0x10000;\n    m1[0] = (temp >> 0x10);\n    m1[16 + 0] = temp & 0xFFFF;\n\n    temp = src->yx * 0x10000;\n    m1[1] = (temp >> 0x10);\n    m1[16 + 1] = temp & 0xFFFF;\n\n    temp = src->zx * 0x10000;\n    m1[2] = (temp >> 0x10);\n    m1[16 + 2] = temp & 0xFFFF;\n\n    temp = src->wx * 0x10000;\n    m1[3] = (temp >> 0x10);\n    m1[16 + 3] = temp & 0xFFFF;\n\n    temp = src->xy * 0x10000;\n    m1[4] = (temp >> 0x10);\n    m1[16 + 4] = temp & 0xFFFF;\n\n    temp = src->yy * 0x10000;\n    m1[5] = (temp >> 0x10);\n    m1[16 + 5] = temp & 0xFFFF;\n\n    temp = src->zy * 0x10000;\n    m1[6] = (temp >> 0x10);\n    m1[16 + 6] = temp & 0xFFFF;\n\n    temp = src->wy * 0x10000;\n    m1[7] = (temp >> 0x10);\n    m1[16 + 7] = temp & 0xFFFF;\n\n    temp = src->xz * 0x10000;\n    m1[8] = (temp >> 0x10);\n    m1[16 + 8] = temp & 0xFFFF;\n\n    temp = src->yz * 0x10000;\n    m1[9] = (temp >> 0x10);\n    m2[9] = temp & 0xFFFF;\n\n    temp = src->zz * 0x10000;\n    m1[10] = (temp >> 0x10);\n    m2[10] = temp & 0xFFFF;\n\n    temp = src->wz * 0x10000;\n    m1[11] = (temp >> 0x10);\n    m2[11] = temp & 0xFFFF;\n\n    temp = src->xw * 0x10000;\n    m1[12] = (temp >> 0x10);\n    m2[12] = temp & 0xFFFF;\n\n    temp = src->yw * 0x10000;\n    m1[13] = (temp >> 0x10);\n    m2[13] = temp & 0xFFFF;\n\n    temp = src->zw * 0x10000;\n    m1[14] = (temp >> 0x10);\n    m2[14] = temp & 0xFFFF;\n\n    temp = src->ww * 0x10000;\n    m1[15] = (temp >> 0x10);\n    m2[15] = temp & 0xFFFF;\n}",
+          "after": "void SkinMatrix_MtxFToMtx(MtxF* src, Mtx* dest) {\n    extern void guMtxF2L(float mf[4][4], Mtx* m);\n    guMtxF2L(src->mf, dest);\n}"
+        }
+      ]
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "src/code/z_skin_matrix.c",
+      "blob": "019f48768e312e9f8a68f249e3b5cf7760d96ed4",
+      "layout": "matrix-skin",
+      "headers": "ultra64",
+      "gu_path": "src/libultra/gu/mtxutil.c",
+      "type_header": "include/ultra64/ultratypes.h",
+      "edits": [
+        {
+          "before": "void SkinMatrix_MtxFToMtx(MtxF* src, Mtx* dest) {\n#ifdef __3DS__\n    /* PORT: same fix as Matrix_MtxFToMtx (sys_matrix.c): pack with guMtxF2L, the layout the renderer\n     * decodes on this little-endian host. The halfword-by-halfword N64 packing below came out pairwise\n     * swapped, so every skinned model (Epona and the other horses) was drawn with a garbage matrix:\n     * invisible/scattered (tools/statediff/bootflow.py title screen: gSkinLimbMatrices identical, the\n     * horse's vertices beyond the far plane). */\n    extern void guMtxF2L(float mf[4][4], Mtx* m);\n    guMtxF2L(src->mf, dest);\n    return;\n#endif\n    {\n    s32 temp;\n    u16* m1 = (u16*)&dest->m[0][0];\n    u16* m2 = (u16*)&dest->m[2][0];\n\n    temp = src->xx * 0x10000;\n    m1[0] = (temp >> 0x10);\n    m1[16 + 0] = temp & 0xFFFF;\n\n    temp = src->yx * 0x10000;\n    m1[1] = (temp >> 0x10);\n    m1[16 + 1] = temp & 0xFFFF;\n\n    temp = src->zx * 0x10000;\n    m1[2] = (temp >> 0x10);\n    m1[16 + 2] = temp & 0xFFFF;\n\n    temp = src->wx * 0x10000;\n    m1[3] = (temp >> 0x10);\n    m1[16 + 3] = temp & 0xFFFF;\n\n    temp = src->xy * 0x10000;\n    m1[4] = (temp >> 0x10);\n    m1[16 + 4] = temp & 0xFFFF;\n\n    temp = src->yy * 0x10000;\n    m1[5] = (temp >> 0x10);\n    m1[16 + 5] = temp & 0xFFFF;\n\n    temp = src->zy * 0x10000;\n    m1[6] = (temp >> 0x10);\n    m1[16 + 6] = temp & 0xFFFF;\n\n    temp = src->wy * 0x10000;\n    m1[7] = (temp >> 0x10);\n    m1[16 + 7] = temp & 0xFFFF;\n\n    temp = src->xz * 0x10000;\n    m1[8] = (temp >> 0x10);\n    m1[16 + 8] = temp & 0xFFFF;\n\n    temp = src->yz * 0x10000;\n    m1[9] = (temp >> 0x10);\n    m2[9] = temp & 0xFFFF;\n\n    temp = src->zz * 0x10000;\n    m1[10] = (temp >> 0x10);\n    m2[10] = temp & 0xFFFF;\n\n    temp = src->wz * 0x10000;\n    m1[11] = (temp >> 0x10);\n    m2[11] = temp & 0xFFFF;\n\n    temp = src->xw * 0x10000;\n    m1[12] = (temp >> 0x10);\n    m2[12] = temp & 0xFFFF;\n\n    temp = src->yw * 0x10000;\n    m1[13] = (temp >> 0x10);\n    m2[13] = temp & 0xFFFF;\n\n    temp = src->zw * 0x10000;\n    m1[14] = (temp >> 0x10);\n    m2[14] = temp & 0xFFFF;\n\n    temp = src->ww * 0x10000;\n    m1[15] = (temp >> 0x10);\n    m2[15] = temp & 0xFFFF;\n    }\n}",
+          "after": "void SkinMatrix_MtxFToMtx(MtxF* src, Mtx* dest) {\n    extern void guMtxF2L(float mf[4][4], Mtx* m);\n    guMtxF2L(src->mf, dest);\n}"
+        }
+      ]
+    }
+  ],
+  "transform": "Delegate the actual skin writer to canonical guMtxF2L without changing animation or matrix math.",
+  "test": {
+    "positive": "Actual extracted skin writer with actual MtxF declaration and gu producer must match canonical bytes and Fast3D decoder; UBSan host and cross-link.",
+    "negative": "Original writer must differ on an asymmetric signed matrix.",
+    "scope": "Skin matrix conversion only; no model rendering claimed."
+  }
+}

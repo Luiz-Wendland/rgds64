@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "version": 2,
+  "requires": [
+    "matrix.gu-pack",
+    "abi.legacy-n64-scalars",
+    "gbi.texrect"
+  ],
+  "conflicts": [
+    "unsupported revision or changed blob",
+    "missing prerequisite matrix/scalar rule"
+  ],
+  "id": "matrix.game-pack",
+  "depends_on": [
+    "matrix.gu-fixed16@3",
+    "matrix.renderer-decode@2"
+  ],
+  "origin": {
+    "description": "Unify the public game Matrix_MtxFToMtx/Matrix_MtxToMtxF paths with the canonical gu producer and reader. OoT already has a guarded implementation; MM does not. Preserve title-specific functions and use the same packing for OoT's specialized scale/translation paths.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/src/code/sys_matrix.c",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/src/code/sys_matrix.c"
+    ]
+  },
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "src/code/sys_matrix.c",
+      "blob": "4013e0860c249bdae6fa230820108a748fad38ad",
+      "layout": "matrix-game",
+      "headers": "PR",
+      "gu_path": "port/src/libultra_mgu/mtxutil.c",
+      "type_header": "include/z64math.h",
+      "edits": [
+        {
+          "before": "Mtx* Matrix_MtxFToMtx(MtxF* src, Mtx* dest) {\n    s32 temp;\n    u16* intPart = (u16*)&dest->m[0][0];\n    u16* fracPart = (u16*)&dest->m[2][0];\n\n    // For some reason the first 9 elements use the intPart temp for the fractional part.\n    temp = src->xx * 0x10000;\n    intPart[0] = (temp >> 0x10);\n    intPart[16 + 0] = temp;\n\n    temp = src->yx * 0x10000;\n    intPart[1] = (temp >> 0x10);\n    intPart[16 + 1] = temp;\n\n    temp = src->zx * 0x10000;\n    intPart[2] = (temp >> 0x10);\n    intPart[16 + 2] = temp;\n\n    temp = src->wx * 0x10000;\n    intPart[3] = (temp >> 0x10);\n    intPart[16 + 3] = temp;\n\n    temp = src->xy * 0x10000;\n    intPart[4] = (temp >> 0x10);\n    intPart[16 + 4] = temp;\n\n    temp = src->yy * 0x10000;\n    intPart[5] = (temp >> 0x10);\n    intPart[16 + 5] = temp;\n\n    temp = src->zy * 0x10000;\n    intPart[6] = (temp >> 0x10);\n    intPart[16 + 6] = temp;\n\n    temp = src->wy * 0x10000;\n    intPart[7] = (temp >> 0x10);\n    intPart[16 + 7] = temp;\n\n    temp = src->xz * 0x10000;\n    intPart[8] = (temp >> 0x10);\n    intPart[16 + 8] = temp;\n\n    temp = src->yz * 0x10000;\n    intPart[9] = (temp >> 0x10);\n    fracPart[9] = temp;\n\n    temp = src->zz * 0x10000;\n    intPart[10] = (temp >> 0x10);\n    fracPart[10] = temp;\n\n    temp = src->wz * 0x10000;\n    intPart[11] = (temp >> 0x10);\n    fracPart[11] = temp;\n\n    temp = src->xw * 0x10000;\n    intPart[12] = (temp >> 0x10);\n    fracPart[12] = temp;\n\n    temp = src->yw * 0x10000;\n    intPart[13] = (temp >> 0x10);\n    fracPart[13] = temp;\n\n    temp = src->zw * 0x10000;\n    intPart[14] = (temp >> 0x10);\n    fracPart[14] = temp;\n\n    temp = src->ww * 0x10000;\n    intPart[15] = (temp >> 0x10);\n    fracPart[15] = temp;\n\n    return dest;\n}",
+          "after": "Mtx* Matrix_MtxFToMtx(MtxF* src, Mtx* dest) {\n    extern void guMtxF2L(float mf[4][4], Mtx* m);\n    guMtxF2L(src->mf, dest);\n    return dest;\n}"
+        },
+        {
+          "before": "void Matrix_MtxToMtxF(Mtx* src, MtxF* dest) {\n    u16* intPart = (u16*)&src->m[0][0];\n    u16* fracPart = (u16*)&src->m[2][0];\n\n    dest->xx = ((intPart[0] << 0x10) | fracPart[0]) * (1 / (f32)0x10000);\n    dest->yx = ((intPart[1] << 0x10) | fracPart[1]) * (1 / (f32)0x10000);\n    dest->zx = ((intPart[2] << 0x10) | fracPart[2]) * (1 / (f32)0x10000);\n    dest->wx = ((intPart[3] << 0x10) | fracPart[3]) * (1 / (f32)0x10000);\n    dest->xy = ((intPart[4] << 0x10) | fracPart[4]) * (1 / (f32)0x10000);\n    dest->yy = ((intPart[5] << 0x10) | fracPart[5]) * (1 / (f32)0x10000);\n    dest->zy = ((intPart[6] << 0x10) | fracPart[6]) * (1 / (f32)0x10000);\n    dest->wy = ((intPart[7] << 0x10) | fracPart[7]) * (1 / (f32)0x10000);\n    dest->xz = ((intPart[8] << 0x10) | fracPart[8]) * (1 / (f32)0x10000);\n    dest->yz = ((intPart[9] << 0x10) | fracPart[9]) * (1 / (f32)0x10000);\n    dest->zz = ((intPart[10] << 0x10) | fracPart[10]) * (1 / (f32)0x10000);\n    dest->wz = ((intPart[11] << 0x10) | fracPart[11]) * (1 / (f32)0x10000);\n    dest->xw = ((intPart[12] << 0x10) | fracPart[12]) * (1 / (f32)0x10000);\n    dest->yw = ((intPart[13] << 0x10) | fracPart[13]) * (1 / (f32)0x10000);\n    dest->zw = ((intPart[14] << 0x10) | fracPart[14]) * (1 / (f32)0x10000);\n    dest->ww = ((intPart[15] << 0x10) | fracPart[15]) * (1 / (f32)0x10000);\n}",
+          "after": "void Matrix_MtxToMtxF(Mtx* src, MtxF* dest) {\n    extern void guMtxL2F(float mf[4][4], Mtx* m);\n    guMtxL2F(dest->mf, src);\n}"
+        }
+      ]
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "src/code/sys_matrix.c",
+      "blob": "f0079ad2fb52e3ec451e2f1e4bf858327a73477f",
+      "layout": "matrix-game",
+      "headers": "ultra64",
+      "gu_path": "src/libultra/gu/mtxutil.c",
+      "type_header": "include/ultra64/ultratypes.h",
+      "edits": [
+        {
+          "before": "Mtx* Matrix_MtxFToMtx(MtxF* src, Mtx* dest) {\n#ifdef __3DS__\n    /* PORT: match the libultra Mtx packing (guMtxF2L), which is exactly what the\n       fast3d matrix reader (gfx_sp_matrix) decodes on this little-endian host. The\n       stock element-at-halfword-k layout below is pairwise byte-swapped relative to\n       fast3d, so every Matrix_*-built (actor/skeleton/billboard) matrix decoded as\n       garbage -> all animated actors invisible, and viewProjectionMtxF (culling +\n       projectedPos) came out degenerate (projZ~=-1). guMtxF2L/guMtxL2F are the same\n       path guPerspective/guLookAt use (why the static scene rendered fine), so\n       delegating keeps the whole matrix pipeline consistent. */\n    extern void guMtxF2L(float mf[4][4], Mtx* m);\n    guMtxF2L(src->mf, dest);\n    return dest;\n#else\n    s32 temp;\n    u16* m1 = (u16*)&dest->m[0][0];\n    u16* m2 = (u16*)&dest->m[2][0];\n\n    temp = src->xx * 0x10000;\n    m1[0] = (temp >> 0x10);\n    m1[16 + 0] = temp & 0xFFFF;\n\n    temp = src->yx * 0x10000;\n    m1[1] = (temp >> 0x10);\n    m1[16 + 1] = temp & 0xFFFF;\n\n    temp = src->zx * 0x10000;\n    m1[2] = (temp >> 0x10);\n    m1[16 + 2] = temp & 0xFFFF;\n\n    temp = src->wx * 0x10000;\n    m1[3] = (temp >> 0x10);\n    m1[16 + 3] = temp & 0xFFFF;\n\n    temp = src->xy * 0x10000;\n    m1[4] = (temp >> 0x10);\n    m1[16 + 4] = temp & 0xFFFF;\n\n    temp = src->yy * 0x10000;\n    m1[5] = (temp >> 0x10);\n    m1[16 + 5] = temp & 0xFFFF;\n\n    temp = src->zy * 0x10000;\n    m1[6] = (temp >> 0x10);\n    m1[16 + 6] = temp & 0xFFFF;\n\n    temp = src->wy * 0x10000;\n    m1[7] = (temp >> 0x10);\n    m1[16 + 7] = temp & 0xFFFF;\n\n    temp = src->xz * 0x10000;\n    m1[8] = (temp >> 0x10);\n    m1[16 + 8] = temp & 0xFFFF;\n\n    temp = src->yz * 0x10000;\n    m1[9] = (temp >> 0x10);\n    m2[9] = temp & 0xFFFF;\n\n    temp = src->zz * 0x10000;\n    m1[10] = (temp >> 0x10);\n    m2[10] = temp & 0xFFFF;\n\n    temp = src->wz * 0x10000;\n    m1[11] = (temp >> 0x10);\n    m2[11] = temp & 0xFFFF;\n\n    temp = src->xw * 0x10000;\n    m1[12] = (temp >> 0x10);\n    m2[12] = temp & 0xFFFF;\n\n    temp = src->yw * 0x10000;\n    m1[13] = (temp >> 0x10);\n    m2[13] = temp & 0xFFFF;\n\n    temp = src->zw * 0x10000;\n    m1[14] = (temp >> 0x10);\n    m2[14] = temp & 0xFFFF;\n\n    temp = src->ww * 0x10000;\n    m1[15] = (temp >> 0x10);\n    m2[15] = temp & 0xFFFF;\n    return dest;\n#endif\n}",
+          "after": "Mtx* Matrix_MtxFToMtx(MtxF* src, Mtx* dest) {\n    extern void guMtxF2L(float mf[4][4], Mtx* m);\n    guMtxF2L(src->mf, dest);\n    return dest;\n}"
+        },
+        {
+          "before": "void Matrix_MtxToMtxF(Mtx* src, MtxF* dest) {\n#ifdef __3DS__\n    /* PORT: inverse of the guMtxF2L packing used everywhere else (see\n       Matrix_MtxFToMtx above). Reading with the stock no-swap layout corrupted\n       viewProjectionMtxF (built from guPerspective/guLookAt output in z_play.c),\n       giving wrong actor culling / projectedPos. */\n    extern void guMtxL2F(float mf[4][4], Mtx* m);\n    guMtxL2F(dest->mf, src);\n#else\n    u16* m1 = (u16*)&src->m[0][0];\n    u16* m2 = (u16*)&src->m[2][0];\n\n    dest->xx = ((m1[0] << 0x10) | m2[0]) * (1 / 65536.0f);\n    dest->yx = ((m1[1] << 0x10) | m2[1]) * (1 / 65536.0f);\n    dest->zx = ((m1[2] << 0x10) | m2[2]) * (1 / 65536.0f);\n    dest->wx = ((m1[3] << 0x10) | m2[3]) * (1 / 65536.0f);\n    dest->xy = ((m1[4] << 0x10) | m2[4]) * (1 / 65536.0f);\n    dest->yy = ((m1[5] << 0x10) | m2[5]) * (1 / 65536.0f);\n    dest->zy = ((m1[6] << 0x10) | m2[6]) * (1 / 65536.0f);\n    dest->wy = ((m1[7] << 0x10) | m2[7]) * (1 / 65536.0f);\n    dest->xz = ((m1[8] << 0x10) | m2[8]) * (1 / 65536.0f);\n    dest->yz = ((m1[9] << 0x10) | m2[9]) * (1 / 65536.0f);\n    dest->zz = ((m1[10] << 0x10) | m2[10]) * (1 / 65536.0f);\n    dest->wz = ((m1[11] << 0x10) | m2[11]) * (1 / 65536.0f);\n    dest->xw = ((m1[12] << 0x10) | m2[12]) * (1 / 65536.0f);\n    dest->yw = ((m1[13] << 0x10) | m2[13]) * (1 / 65536.0f);\n    dest->zw = ((m1[14] << 0x10) | m2[14]) * (1 / 65536.0f);\n    dest->ww = ((m1[15] << 0x10) | m2[15]) * (1 / 65536.0f);\n#endif\n}",
+          "after": "void Matrix_MtxToMtxF(Mtx* src, MtxF* dest) {\n    extern void guMtxL2F(float mf[4][4], Mtx* m);\n    guMtxL2F(dest->mf, src);\n}"
+        },
+        {
+          "before": "void Matrix_SetTranslateUniformScaleMtx2(Mtx* mtx, f32 scale, f32 translateX, f32 translateY, f32 translateZ) {\n#ifdef __3DS__\n    /* PORT (2026-09-30): the u16 half-word packing below assumes big-endian halves; the port's Mtx is\n     * the guMtxF2L layout (see Matrix_MtxFToMtx), so build it the same way. */\n    MtxF mf;\n\n    Matrix_SetTranslateUniformScaleMtxF(&mf, scale, translateX, translateY, translateZ);\n    guMtxF2L(mf.mf, mtx);\n}\n#else\n    u16* intPart = (u16*)&mtx->m[0][0];\n    u16* fracPart = (u16*)&mtx->m[2][0];\n    u32 fixedPoint;\n\n    fixedPoint = (s32)(scale * 0x10000);\n    fracPart[0] = fixedPoint & 0xFFFF;\n    intPart[0] = (fixedPoint >> 16) & 0xFFFF;\n\n    fixedPoint = (s32)(scale * 0x10000);\n    intPart[5] = (fixedPoint >> 16) & 0xFFFF;\n    fracPart[5] = fixedPoint & 0xFFFF;\n\n    fixedPoint = (s32)(scale * 0x10000);\n    intPart[10] = (fixedPoint >> 16) & 0xFFFF;\n    fracPart[10] = fixedPoint & 0xFFFF;\n\n    fixedPoint = (s32)(translateX * 0x10000);\n    intPart[12] = (fixedPoint >> 16) & 0xFFFF;\n    fracPart[12] = fixedPoint & 0xFFFF;\n\n    fixedPoint = (s32)(translateY * 0x10000);\n    intPart[13] = (fixedPoint >> 16) & 0xFFFF;\n    fracPart[13] = fixedPoint & 0xFFFF;\n\n    fixedPoint = (s32)(translateZ * 0x10000);\n    intPart[14] = (fixedPoint >> 16) & 0xFFFF;\n    fracPart[14] = fixedPoint & 0xFFFF;\n\n    intPart[1] = 0;\n    intPart[2] = 0;\n    intPart[3] = 0;\n    intPart[4] = 0;\n    intPart[6] = 0;\n    intPart[7] = 0;\n    intPart[8] = 0;\n    intPart[9] = 0;\n    intPart[11] = 0;\n    intPart[15] = 1;\n\n    fracPart[1] = 0;\n    fracPart[2] = 0;\n    fracPart[3] = 0;\n    fracPart[4] = 0;\n    fracPart[6] = 0;\n    fracPart[7] = 0;\n    fracPart[8] = 0;\n    fracPart[9] = 0;\n    fracPart[11] = 0;\n    fracPart[15] = 0;\n}\n#endif",
+          "after": "void Matrix_SetTranslateUniformScaleMtx2(Mtx* mtx, f32 scale, f32 translateX, f32 translateY, f32 translateZ) {\n    MtxF mf;\n    Matrix_SetTranslateUniformScaleMtxF(&mf, scale, translateX, translateY, translateZ);\n    guMtxF2L(mf.mf, mtx);\n}"
+        },
+        {
+          "before": "void Matrix_SetTranslateScaleMtx1(Mtx* mtx, f32 scaleX, f32 scaleY, f32 scaleZ, f32 translateX, f32 translateY,\n                                  f32 translateZ) {\n    u16* intPart = (u16*)&mtx->m[0][0];\n    u16* fracPart = (u16*)&mtx->m[2][0];\n    u32 fixedPoint;\n\n    fixedPoint = (s32)(scaleX * 0x10000);\n    intPart[0] = (fixedPoint >> 16) & 0xFFFF;\n    fracPart[0] = fixedPoint & 0xFFFF;\n\n    fixedPoint = (s32)(scaleY * 0x10000);\n    intPart[5] = (fixedPoint >> 16) & 0xFFFF;\n    fracPart[5] = fixedPoint & 0xFFFF;\n\n    fixedPoint = (s32)(scaleZ * 0x10000);\n    intPart[10] = (fixedPoint >> 16) & 0xFFFF;\n    fracPart[10] = fixedPoint & 0xFFFF;\n\n    fixedPoint = (s32)(translateX * 0x10000);\n    intPart[12] = (fixedPoint >> 16) & 0xFFFF;\n    fracPart[12] = fixedPoint & 0xFFFF;\n\n    fixedPoint = (s32)(translateY * 0x10000);\n    intPart[13] = (fixedPoint >> 16) & 0xFFFF;\n    fracPart[13] = fixedPoint & 0xFFFF;\n\n    fixedPoint = (s32)(translateZ * 0x10000);\n    intPart[14] = (fixedPoint >> 16) & 0xFFFF;\n    fracPart[14] = fixedPoint & 0xFFFF;\n\n    intPart[1] = 0;\n    intPart[2] = 0;\n    intPart[3] = 0;\n    intPart[4] = 0;\n    intPart[6] = 0;\n    intPart[7] = 0;\n    intPart[8] = 0;\n    intPart[9] = 0;\n    intPart[11] = 0;\n    intPart[15] = 1;\n\n    fracPart[1] = 0;\n    fracPart[2] = 0;\n    fracPart[3] = 0;\n    fracPart[4] = 0;\n    fracPart[6] = 0;\n    fracPart[7] = 0;\n    fracPart[8] = 0;\n    fracPart[9] = 0;\n    fracPart[11] = 0;\n    fracPart[15] = 0;\n}",
+          "after": "void Matrix_SetTranslateScaleMtx1(Mtx* mtx, f32 scaleX, f32 scaleY, f32 scaleZ, f32 translateX, f32 translateY,\n                                  f32 translateZ) {\n    float mf[4][4] = {{scaleX, 0, 0, 0}, {0, scaleY, 0, 0},\n                      {0, 0, scaleZ, 0}, {translateX, translateY, translateZ, 1}};\n    guMtxF2L(mf, mtx);\n}"
+        },
+        {
+          "before": "void Matrix_SetTranslateScaleMtx2(Mtx* mtx, f32 scaleX, f32 scaleY, f32 scaleZ, f32 translateX, f32 translateY,\n                                  f32 translateZ) {\n#ifdef __3DS__\n    /* PORT (2026-09-30): see Matrix_SetTranslateUniformScaleMtx2. On the little-endian 3DS the\n     * \"intPart[1] = 0\" below cleared the scale's integer part instead of the neighbour's: the HUD's\n     * beating heart (z_lifemeter.c) was scaled to nothing - the top screen showed one heart too few. */\n    MtxF mf;\n\n    mf.xx = scaleX, mf.yx = 0.0f, mf.zx = 0.0f, mf.wx = 0.0f;\n    mf.xy = 0.0f, mf.yy = scaleY, mf.zy = 0.0f, mf.wy = 0.0f;\n    mf.xz = 0.0f, mf.yz = 0.0f, mf.zz = scaleZ, mf.wz = 0.0f;\n    mf.xw = translateX, mf.yw = translateY, mf.zw = translateZ, mf.ww = 1.0f;\n    guMtxF2L(mf.mf, mtx);\n}\n#else\n    Mtx_t* m = &mtx->m;\n    u16* intPart = (u16*)&(*m)[0][0];\n    u16* fracPart = (u16*)&(*m)[2][0];\n    u32 fixedPoint;\n\n    (*m)[0][1] = 0;\n    (*m)[2][1] = 0;\n    (*m)[0][3] = 0;\n    (*m)[2][3] = 0;\n    (*m)[1][0] = 0;\n\n    fixedPoint = (s32)(scaleX * 0x10000);\n    (*m)[0][0] = fixedPoint;\n    intPart[1] = 0;\n    (*m)[2][0] = fixedPoint << 16;\n\n    fixedPoint = (s32)(scaleY * 0x10000);\n    (*m)[0][2] = fixedPoint >> 16;\n    (*m)[2][2] = fixedPoint & 0xFFFF;\n\n    fixedPoint = (s32)(scaleZ * 0x10000);\n    (*m)[1][1] = fixedPoint;\n    intPart[11] = 0;\n    (*m)[3][1] = fixedPoint << 16;\n\n    (*m)[3][0] = 0;\n\n    fixedPoint = (s32)(translateX * 0x10000);\n    intPart[12] = (fixedPoint >> 16) & 0xFFFF;\n    fracPart[12] = fixedPoint & 0xFFFF;\n\n    fixedPoint = (s32)(translateY * 0x10000);\n    intPart[13] = (fixedPoint >> 16) & 0xFFFF;\n    fracPart[13] = fixedPoint & 0xFFFF;\n\n    fixedPoint = (s32)(translateZ * 0x10000);\n    intPart[14] = (fixedPoint >> 16) & 0xFFFF;\n    intPart[15] = 1;\n    (*m)[3][3] = fixedPoint << 16;\n}\n#endif",
+          "after": "void Matrix_SetTranslateScaleMtx2(Mtx* mtx, f32 scaleX, f32 scaleY, f32 scaleZ, f32 translateX, f32 translateY,\n                                  f32 translateZ) {\n    float mf[4][4] = {{scaleX, 0, 0, 0}, {0, scaleY, 0, 0},\n                      {0, 0, scaleZ, 0}, {translateX, translateY, translateZ, 1}};\n    guMtxF2L(mf, mtx);\n}"
+        }
+      ]
+    }
+  ],
+  "transform": "Replace exact game matrix conversion bodies with guMtxF2L/guMtxL2F delegation; convert OoT's three inconsistent specialized builders, preserving existing signatures and numeric inputs.",
+  "test": {
+    "positive": "Extract the actual converted functions and actual MtxF declaration, compare writer bytes to gu and decoder output; validate OoT's specialized scale/translation matrices with negative and fractional inputs. Compile under UBSan and cross-link ARM64.",
+    "negative": "Unconverted primary writer must disagree with canonical word packing on a non-symmetric matrix; reject divergent blob or prerequisite absence.",
+    "scope": "selected game matrix writers and readers only; complete sys_matrix.c link, other fixed-point macros and physical visuals remain outside this test."
+  }
+}
