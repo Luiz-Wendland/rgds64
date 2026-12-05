@@ -94,3 +94,8 @@ The MM donor n64-us `tools/filelists/n64-us/all.csv` (blob `568749e0`) lists 155
 ### P2.1 corrective audit (pre-P2.10)
 
 Fixed stale hook ownership after failed initialization/shutdown, duplicate resource addresses, registration during cleanup, and callbacks that fault the runtime while returning RGDS_OK (init/pre-main/post-main/suspend/resume). A successful init callback that faults is included in rollback; STOPPED is not resurrected by a late fault. Existing resource-cap fixture now registers distinct addresses instead of 128 duplicate ownership claims. Exact patched runtime + `test_runtime_faults.c` passed isolated host GCC `-Wall -Wextra -Werror -fsanitize=address,undefined -no-pie`. Full existing lifecycle suite, SDK and title integration still require rerun. No P2.10 cumulative acceptance claimed.
+
+
+### P2.3 native ROM container decoding (corrective review)
+
+Added `rgds_rom_wire.h/.c`: native bounded Yaz0, DMA table and segment extraction, MM relative YAR archive unpacking. Reuses the P1 `wire.yaz0-bounded@1` two-pass algorithm; avoids duplicate donor symbol. Caller-owned buffers, measurement mode, no malloc, no partial output on malformed immutable input, explicit SYMS rejection and size/capacity checks. Host GCC `-std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie` with exact `test_rom_wire.c`: PASS (compressed backrefs, malformed/truncated data, output bounds/overlap, YAR relative framing and corrupt later block, DMA sentinels and extent mismatch). Integrated source inventory and host/ARM64 test commands; SDK run pending. Raw extraction is not LP64 reconstruction or actual title provider integration. No ROM, assets, private build or CI marker. P2.10 not started.

@@ -26,6 +26,7 @@ REQUIRED_HEADERS = (
     "include/rgds_recon_gfx.h",
     "include/rgds_recon_game.h",
     "include/rgds_firstboot.h",
+    "include/rgds_rom_wire.h",
 )
 REQUIRED_SOURCES = (
     "src/rgds_runtime.c",
@@ -39,6 +40,7 @@ REQUIRED_SOURCES = (
     "src/rgds_recon_gfx.c",
     "src/rgds_recon_game.c",
     "src/rgds_firstboot.c",
+    "src/rgds_rom_wire.c",
 )
 CORE_BOUND_HOOKS = (
     "PortRgds_CurrentThread",
@@ -79,6 +81,7 @@ SUBSYSTEM_STATUS = {
             "src/rgds_recon_gfx.c",
             "src/rgds_recon_game.c",
             "src/rgds_firstboot.c",
+            "src/rgds_rom_wire.c",
         ],
     },
     "P2.4": {"name": "video-rgds64", "state": "UNIMPLEMENTED", "status_code": "RGDS_ERR_UNIMPLEMENTED"},

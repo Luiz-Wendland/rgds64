@@ -95,6 +95,21 @@ def run_c_tests(tmp: Path):
     )
     assert "test_p2_3_firstboot: PASS" in arm_res.stdout
 
+    # Native ROM containers: independent fixture, no ROM/SDK download.
+    wire_sources = [str(ROOT / "runtime/src/rgds_rom_wire.c"),
+                    str(ROOT / "runtime/tests/test_rom_wire.c")]
+    host_wire = tmp / "rom_wire_host"
+    subprocess.run(["cc", "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
+                    "-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-no-pie",
+                    f"-I{inc}", *wire_sources, "-o", str(host_wire)], check=True)
+    subprocess.run([str(host_wire)], check=True)
+    arm_wire = tmp / "rom_wire_arm64"
+    subprocess.run([str(arm_cc), "-mcpu=cortex-a55", "-std=c11", "-O2", "-Wall",
+                    "-Wextra", "-Werror", "-fno-pie", "-no-pie",
+                    "-Wl,-Ttext-segment=0x10000000", f"-I{inc}", *wire_sources,
+                    "-o", str(arm_wire)], check=True)
+    subprocess.run([QEMU, "-L", sysroot, str(arm_wire)], check=True)
+
 
 def test_python_firstboot(tmp: Path):
     # 1. ROM format normalization (.z64 / .n64 / .v64) & negative controls
