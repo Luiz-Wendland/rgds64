@@ -1,0 +1,327 @@
+{
+  "schema": 1,
+  "game": "sm64",
+  "donor": {
+    "repository": "https://github.com/mr-finster/miyoo64",
+    "commit": "68202e05001b6acb6ba7a9ca5b88d3e769955161",
+    "subdirectory": "super-mario-64"
+  },
+  "patches": [
+    "0001-bananaos-gles.patch",
+    "0002-sdl-gbm-platform.patch",
+    "0003-bananaos-pcm.patch",
+    "0004-native-toolchain-fixes.patch",
+    "0005-bananaos-frame-diagnostics.patch",
+    "0006-guard-aarch64-native-abi.patch",
+    "0007-interpolate-gameplay-poses.patch",
+    "0008-present-interpolated-frames.patch",
+    "0009-rgds-pause-menu.patch",
+    "0010-use-shared-present-clock.patch",
+    "0011-rgds-classic-pad.patch",
+    "0012-share-bananaos-input-and-panels.patch",
+    "0013-use-single-sdl-controller-owner.patch",
+    "0014-claim-native-play-session.patch",
+    "0015-describe-sm64-overlay-options.patch",
+    "0016-reuse-oot-overlay-layout.patch",
+    "0017-lightweight-crt-scanlines.patch",
+    "0018-fast-forward-companion-status.patch",
+    "0019-remappable-native-controls.patch",
+    "0020-native-rumble-pak.patch",
+    "0021-bananaos-suspend-resume.patch",
+    "0022-atomic-native-eeprom.patch",
+    "0023-review-native-menu-input.patch",
+    "0024-measured-performance-dashboard.patch",
+    "0025-remove-redundant-menu-paths.patch",
+    "0026-remove-dead-fast3d-timing.patch",
+    "0027-stable-texture-index-and-batches.patch",
+    "0028-experimental-vertex-stream.patch",
+    "0029-bound-pacing-debt.patch",
+    "0030-compose-cached-companion.patch",
+    "0031-measure-fast3d-with-optional-trace.patch",
+    "0032-isolate-optimization-profiles.patch",
+    "0033-cache-vertex-layouts-and-discard-transient-depth.patch",
+    "0034-bananaos-measured-session.patch",
+    "0035-separate-fast3d-host-work.patch",
+    "0036-frozen-scene-throughput.patch"
+  ],
+  "build": {
+    "kind": "make-bananaos",
+    "directory": "port",
+    "target": "build/us_bananaos/sm64.us",
+    "make_variables": {
+      "VERSION": "us",
+      "TARGET_N64": "0",
+      "TARGET_WEB": "0",
+      "PLAT": "",
+      "BANANAOS": "1"
+    },
+    "preflight": {
+      "flags": [
+        "-std=gnu11",
+        "-mcpu=cortex-a55",
+        "-D_LANGUAGE_C",
+        "-DNON_MATCHING",
+        "-DAVOID_UB",
+        "-DVERSION_US",
+        "-DTARGET_LINUX",
+        "-DRGDS_BANANAOS",
+        "-DENABLE_OPENGL",
+        "-DUSE_SYSTEM_MALLOC",
+        "-DNO_SEGMENTED_MEMORY",
+        "-DF3DEX_GBI_2E",
+        "-I.",
+        "-Iinclude",
+        "-Isrc"
+      ],
+      "sources": [
+        "src/pc/gfx/gfx_sdl2.c",
+        "src/pc/gfx/gfx_opengl.c",
+        "src/pc/controller/controller_entry_point.c",
+        "src/pc/pc_main.c",
+        "src/pc/audio/audio_sdl.c",
+        "src/pc/gfx/gfx_pc.c",
+        "src/pc/audio/rgds_pcm.c",
+        "src/pc/gfx/rgds_perf.c",
+        "src/pc/gfx/rgds_menu.c",
+        "src/pc/gfx/rgds_menu_draw.c",
+        "src/pc/controller/controller_sdl.c",
+        "src/pc/gfx/rgds_present_clock.c",
+        "src/pc/gfx/rgds_sdl_menu_input.c",
+        "src/pc/gfx/rgds_gles_panels.c",
+        "src/pc/rgds_launch_guard.c",
+        "src/pc/gfx/rgds_postfx.c",
+        "src/pc/controller/rgds_sm64_controls.c",
+        "src/game/rumble_init.c",
+        "src/pc/gfx/rgds_sm64_lifecycle.c",
+        "src/pc/ultra_reimplementation.c"
+      ]
+    },
+    "audit_aarch64_runtime": true,
+    "optimization_profiles": [
+      "o2",
+      "o3",
+      "o2-lto",
+      "o3-lto"
+    ]
+  },
+  "private_input": {
+    "path": "port/baserom.us.z64",
+    "bytes": 8388608,
+    "sha1": "9bef1128717f958171a4afac3ed78ee2bb4e86ce"
+  },
+  "acceptance": [
+    "title",
+    "controller input",
+    "reach a playable level",
+    "audible audio",
+    "clean return to Ports",
+    "F alone never exits",
+    "F+START opens the lower-panel menu",
+    "pause stops simulation and silences audio",
+    "resume restores input and audio",
+    "30/60 switch applies without relaunch",
+    "settings persist across launches",
+    "left analog moves; D-pad is classic camera; right analog never moves camera",
+    "experimental SM64 and OoT refuse concurrent play before device or save initialization",
+    "CRT and scanlines change live in the original OOT-style overlay without affecting the lower panel or game tick rate",
+    "fast-forward targets 2x simulation without double interpolation and restores PCM/pacing when disabled",
+    "companion status uses real game values; title screen and one-panel mode stay clear",
+    "all twelve remappable physical controls retain original defaults; START/F+START stay reserved",
+    "held physical controls cannot leak remapped actions after closing the menu",
+    "deadzone and remaps persist independently of saves",
+    "original game rumble events drive SDL haptics only on a supported controller; mute rumble on menu, fast-forward and exit",
+    "SIGCONT reanchors audio/pacing and blocks wake input; SIGTERM exits at a game tick boundary",
+    "native EEPROM writes survive partial writes without replacing the previous valid save",
+    "HUD samples independent owner ticks, completed swaps, p95/max, CPU/RSS and valid GPU counters; cached card remains available without companion or on one panel",
+    "fresh process restores persisted display preferences without rewriting configuration; EEPROM round-trip across processes and rename failure preserves existing file",
+    "SM64 rich overlay exposes only General, Controls and Graphics; no duplicate swap collector or legacy N64 button masking",
+    "Fast3D draw ordering, buffer contents, texture imports and render API calls unchanged; dead donor profiling timers removed",
+    "overlay retains only two CPU skin pages and preserves GL pixel store/PBO state around capture/upload; in-place conversion matches original RGBA pixels",
+    "stable per-slot texture eviction preserves other active tile, identity includes size/pitch/palette; repeated unchanged texture load does not flush batch",
+    "optional RGDS_SM64_VERTEX_STREAM=1 appends mixed-stride batches to an orphaned 1 MiB VBO; EGL pixel parity with donor",
+    "SM64 reanchors when at least one presentation period overdue; uses sub-millisecond relative sleep without spin",
+    "game and cached companion blit in one state-preserving compositor pass; HUD transfers only dirty row bands where possible",
+    "HUD-only mode avoids benchmark logging and backs off unavailable GPU counters; opt-in trace records actual batches, triangle counts, bytes and texture events",
+    "O2, O3 and LTO builds use profile-specific recipe identities, preventing reuse of stale objects/receipts across profiles",
+    "per-shader GLES3 VAO layouts persist across shader switches; game depth discarded only after completed draw, next pose clears it",
+    "normal Ports launch emits schema-2 summary with actual display settings and clocks; opt-in detailed capture preserves Panfrost profiling state on clean exit; mixed windows discarded",
+    "capture identifies executable by SHA256; trace-only gfx_run duration is distinct from mixed host work and physical panel timing",
+    "Panfrost samples deduplicate DRM clients, aggregate distinct same-device clients, report explicit invalid reason and raw engine time delta",
+    "normal packaged shutdown exports immutable per-session CSV JSON Markdown reports from raw log after runtime cleanup",
+    "explicit frozen-scene throughput waits for stable target area, uses real Fast3D, drains GLES every eight poses, excludes panel swaps and simulation, stops for thermal or lifecycle events",
+    "nonempty benchmark.flag with LEVEL AREA requests clean exit only after five seconds of whole warmup windows and sixty seconds of continuous matching normal-speed measurement"
+  ],
+  "distribution": "source-and-patches-only",
+  "stage": {
+    "launcher": "SM64-GLES-Menu-exp.sh",
+    "directory": "sm64-gles-menu-exp",
+    "binary_name": "sm64"
+  },
+  "overlays": [
+    {
+      "common": "rgds_pcm.c",
+      "target": "port/src/pc/audio/rgds_pcm.c"
+    },
+    {
+      "common": "rgds_pcm.h",
+      "target": "port/src/pc/audio/rgds_pcm.h"
+    },
+    {
+      "common": "rgds_perf.c",
+      "target": "port/src/pc/gfx/rgds_perf.c"
+    },
+    {
+      "common": "rgds_perf.h",
+      "target": "port/src/pc/gfx/rgds_perf.h"
+    },
+    {
+      "common": "rgds_menu.c",
+      "target": "port/src/pc/gfx/rgds_menu.c"
+    },
+    {
+      "common": "rgds_menu.h",
+      "target": "port/src/pc/gfx/rgds_menu.h"
+    },
+    {
+      "common": "rgds_menu_draw.c",
+      "target": "port/src/pc/gfx/rgds_menu_draw.c"
+    },
+    {
+      "common": "rgds_menu_draw.h",
+      "target": "port/src/pc/gfx/rgds_menu_draw.h"
+    },
+    {
+      "common": "rgds_present_clock.c",
+      "target": "port/src/pc/gfx/rgds_present_clock.c"
+    },
+    {
+      "common": "rgds_present_clock.h",
+      "target": "port/src/pc/gfx/rgds_present_clock.h"
+    },
+    {
+      "common": "rgds_sdl_menu_input.c",
+      "target": "port/src/pc/gfx/rgds_sdl_menu_input.c"
+    },
+    {
+      "common": "rgds_sdl_menu_input.h",
+      "target": "port/src/pc/gfx/rgds_sdl_menu_input.h"
+    },
+    {
+      "common": "rgds_gles_panels.c",
+      "target": "port/src/pc/gfx/rgds_gles_panels.c"
+    },
+    {
+      "common": "rgds_gles_panels.h",
+      "target": "port/src/pc/gfx/rgds_gles_panels.h"
+    },
+    {
+      "common": "rgds_launch_guard.c",
+      "target": "port/src/pc/rgds_launch_guard.c"
+    },
+    {
+      "common": "rgds_launch_guard.h",
+      "target": "port/src/pc/rgds_launch_guard.h"
+    },
+    {
+      "common": "rgds_oot_skin.inc",
+      "target": "port/src/pc/gfx/rgds_oot_skin.inc"
+    },
+    {
+      "common": "rgds_oot_skin.h",
+      "target": "port/src/pc/gfx/rgds_oot_skin.h"
+    },
+    {
+      "common": "rgds_oot_font.h",
+      "target": "port/src/pc/gfx/rgds_oot_font.h"
+    },
+    {
+      "common": "rgds_oot_footer_font.h",
+      "target": "port/src/pc/gfx/rgds_oot_footer_font.h"
+    },
+    {
+      "common": "rgds_sm64_oot_adapter.inc",
+      "target": "port/src/pc/gfx/rgds_sm64_oot_adapter.inc"
+    },
+    {
+      "common": "rgds_video.h",
+      "target": "port/src/pc/gfx/rgds_video.h"
+    },
+    {
+      "common": "rgds_postfx.h",
+      "target": "port/src/pc/gfx/rgds_postfx.h"
+    },
+    {
+      "common": "rgds_postfx.c",
+      "target": "port/src/pc/gfx/rgds_postfx.c"
+    },
+    {
+      "common": "rgds_sm64_status.h",
+      "target": "port/src/pc/gfx/rgds_sm64_status.h"
+    },
+    {
+      "common": "rgds_sm64_status.inc",
+      "target": "port/src/pc/gfx/rgds_sm64_status.inc"
+    },
+    {
+      "common": "rgds_sm64_controls.h",
+      "target": "port/src/pc/controller/rgds_sm64_controls.h"
+    },
+    {
+      "common": "rgds_sm64_controls.c",
+      "target": "port/src/pc/controller/rgds_sm64_controls.c"
+    },
+    {
+      "common": "rgds_sm64_lifecycle.h",
+      "target": "port/src/pc/gfx/rgds_sm64_lifecycle.h"
+    },
+    {
+      "common": "rgds_sm64_lifecycle.c",
+      "target": "port/src/pc/gfx/rgds_sm64_lifecycle.c"
+    },
+    {
+      "common": "rgds_pixels.h",
+      "target": "port/src/pc/gfx/rgds_pixels.h"
+    },
+    {
+      "common": "rgds_gles_pixel_transfer.h",
+      "target": "port/src/pc/gfx/rgds_gles_pixel_transfer.h"
+    },
+    {
+      "common": "rgds_texture_index.h",
+      "target": "port/src/pc/gfx/rgds_texture_index.h"
+    },
+    {
+      "common": "rgds_vertex_stream.h",
+      "target": "port/src/pc/gfx/rgds_vertex_stream.h"
+    },
+    {
+      "common": "rgds_banana_metrics.h",
+      "target": "port/src/pc/gfx/rgds_banana_metrics.h"
+    },
+    {
+      "common": "rgds_panfrost_profile.h",
+      "target": "port/src/pc/gfx/rgds_panfrost_profile.h"
+    },
+    {
+      "common": "rgds_panfrost_profile.inc",
+      "target": "port/src/pc/gfx/rgds_panfrost_profile.inc"
+    },
+    {
+      "common": "rgds_gpu_fdinfo.h",
+      "target": "port/src/pc/gfx/rgds_gpu_fdinfo.h"
+    },
+    {
+      "common": "rgds_throughput.h",
+      "target": "port/src/pc/gfx/rgds_throughput.h"
+    },
+    {
+      "common": "rgds_sm64_throughput.inc",
+      "target": "port/src/pc/gfx/rgds_sm64_throughput.inc"
+    }
+  ],
+  "stage_support": [
+    "rgds-panels.sh",
+    "rgds-perf-export.sh",
+    "rgds-perf-export.awk"
+  ]
+}

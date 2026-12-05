@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "game": "sm64",
+  "source": {
+    "repository": "https://github.com/Luiz-Wendland/rgds64",
+    "commit": "12d499020b785501f16d77f340badd93f382dc2b",
+    "recipe_blob": "af2c9662ea23f0930398684c12d4b229b784ef72",
+    "recipe_file": "sm64.upstream.json"
+  },
+  "sdk": {
+    "target": "0.6.0",
+    "historical": [
+      "0.5.3.6"
+    ],
+    "source_commit": "307d29b60cfe9f011fc3037b1cedb8bb49c983cf"
+  },
+  "adapter": "miyoo64-sm64",
+  "build_kind": "rom-assisted",
+  "elf": "sm64-gles-menu-exp/sm64",
+  "required_needed": [
+    "libSDL2-2.0.so.0",
+    "libGLESv2.so.2"
+  ],
+  "files": [
+    "SM64-GLES-Menu-exp.sh",
+    "sm64-gles-menu-exp/sm64",
+    "sm64-gles-menu-exp/rgds-panels.sh",
+    "sm64-gles-menu-exp/rgds-perf-export.sh",
+    "sm64-gles-menu-exp/rgds-perf-export.awk"
+  ],
+  "release_allowed": false
+}
