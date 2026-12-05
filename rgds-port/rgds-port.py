@@ -113,12 +113,23 @@ def sdk_check(sdk, r, historical=False, downloads=None):
             == paths["CMAKE_SYSROOT"].resolve(), "compiler sysroot differs from SDK config")
     for key in ("CMAKE_SYSROOT", "RG64_GRAPHICS_INCLUDE", "RG64_SDL_INCLUDE"):
         require(paths[key].is_dir(), "SDK directory missing: " + key)
-    for key in ("RG64_EGL_LIBRARY", "RG64_GLES_LIBRARY", "RG64_SDL_LIBRARY"):
+    provenance = sdk / "provenance.txt"
+    lines = provenance.read_text().splitlines()
+    dso_digests = {}
+    for key, soname in (("RG64_EGL_LIBRARY", "libEGL.so.1"),
+                        ("RG64_GLES_LIBRARY", "libGLESv2.so.2"),
+                        ("RG64_SDL_LIBRARY", "libSDL2-2.0.so.0")):
         p = paths[key].resolve()
         require(p.is_relative_to(root) and p.is_file(), "SDK DSO outside firmware rootfs: " + key)
         elf_header(p)
-    provenance = sdk / "provenance.txt"
-    lines = provenance.read_text().splitlines()
+        require(re.findall(r"\(SONAME\).*?\[([^\]]+)\]", output("readelf", "-dW", p)) == [soname],
+                "SDK DSO SONAME mismatch: " + key)
+        matches = [line.split(None, 1)[0] for line in lines
+                   if len(line.split(None, 1)) == 2 and
+                   Path(line.split(None, 1)[1].lstrip("*")).name == p.name]
+        if matches or version == expected:
+            require(matches == [sha(p)], "SDK DSO digest mismatch: " + key)
+            dso_digests[soname] = matches[0]
     pins = dict(ARCHIVES, **{"banana-rgds-plus-" + version + ".update.tar": RELEASE_HASHES[version]})
     for filename, digest in pins.items():
         matches = [line.split(None, 1)[0] for line in lines
@@ -129,6 +140,7 @@ def sdk_check(sdk, r, historical=False, downloads=None):
             require(sha(regular(downloads / filename)) == digest, "SDK archive bytes mismatch: " + filename)
     return {"release": version, "board": "rgds-plus", "provenance_sha256": sha(provenance),
             "archive_hashes_checked": downloads is not None, "historical": version != expected,
+            "dso_provenance_digests_checked": dso_digests,
             "scope": "pinned provenance and installed SDK paths; not a signed rootfs attestation"}
 
 def elf_header(p):
@@ -258,22 +270,30 @@ def zip_check(path, sdk, r, sdk_result):
             if manifest == legacy_name:
                 b = m["build"]
                 require(m["schema"] == 1 and m["distribution"] == "private-local"
+                        and b["schema"] == 1 and HEX.fullmatch(b["recipe_sha256"])
+                        and re.fullmatch(r"aarch64[A-Za-z0-9_.-]*", b["compiler_target"])
                         and b["game"] == r["game"] and b["donor_commit"] == r["donor_commit"]
                         and b["binary_sha256"] == hashes[r["elf"]]
                         and b["sdk_provenance_sha256"] == sdk_result["provenance_sha256"],
                         "legacy private build receipt mismatch")
                 kind = "rom-assisted"
+                source_identity = {"status": "legacy-receipt-unbound-to-source-commit",
+                                   "legacy_recipe_sha256": b["recipe_sha256"]}
             else:
                 kind = m["build_kind"]
+                require(kind != "rom-free-candidate" or r["build_kind"] != "rom-assisted",
+                        "known ROM-assisted recipe cannot declare a ROM-free candidate")
                 require(m["schema"] == 1 and kind in KINDS and m["game"] == r["game"]
                         and m["source_commit"] == r["source"]["commit"]
                         and m["donor_commit"] == r["donor_commit"]
                         and m["recipe_sha256"] == r["recipe_sha256"]
                         and m["sdk_provenance_sha256"] == sdk_result["provenance_sha256"],
                         "package manifest identity mismatch")
+                source_identity = {"status": "manifest-declared-not-build-attested",
+                                   "source_commit": m["source_commit"]}
             checked = elf_check(elf, sdk, () if kind == "probe" else r["required_needed"])
     return {"sha256": sha(path), "build_kind": kind, "files": hashes, "elf": checked,
-            "rom_free_proven": False, "release_allowed": False,
+            "rom_free_proven": False, "release_allowed": False, "source_identity": source_identity,
             "scope": "exact allowlist and byte hashes; embedded payload/license/first boot not certified"}
 
 def main():
@@ -299,6 +319,8 @@ def main():
                   "sdk": sdk, "release_allowed": False}
         if getattr(args, "elf", None):
             kind = args.kind or r["build_kind"]
+            require(kind != "rom-free-candidate" or r["build_kind"] != "rom-assisted",
+                    "known ROM-assisted recipe cannot declare a ROM-free candidate")
             result["elf"] = elf_check(args.elf, args.sdk, () if kind == "probe" else r["required_needed"])
             result["build_kind"] = kind
             result["rom_free_proven"] = False

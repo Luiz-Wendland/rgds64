@@ -38,7 +38,8 @@ def make_zip(dest, binary, sdk, *, legacy=False, corrupt=False, extra=None, syml
         hashes[R["elf"]] = "0" * 64
     if legacy:
         manifest = {"schema":1, "distribution":"private-local", "files":hashes,
-                    "build":{"game":"sm64","donor_commit":R["donor_commit"],
+                    "build":{"schema":1,"game":"sm64","donor_commit":R["donor_commit"],
+                             "compiler_target":"aarch64-linux-gnu","recipe_sha256":"1"*64,
                              "binary_sha256":hashes[R["elf"]],
                              "sdk_provenance_sha256":port.sha(sdk / "provenance.txt")}}
         name = ".rgds64-package.json"
@@ -94,6 +95,10 @@ def synthetic(base):
     for name in [*names.values(), "ld-linux-aarch64.so.1"]:
         run(*clang,"-shared","-Wl,-soname,"+name,"-Wl,--version-script="+str(version),
             src,"-o",libs/name)
+    prov = sdk/"provenance.txt"
+    with prov.open("a") as f:
+        for name in names.values():
+            f.write(port.sha(libs/name)+"  "+str(libs/name)+"\n")
     main = base/"main.c"
     main.write_text("extern int fixture_symbol(void); void _start(void) { (void)fixture_symbol(); }\n")
     def link(path, *flags):
@@ -111,10 +116,17 @@ def synthetic(base):
     assert good["elf"]["version_requirements_checked"] >= 1
     old = libs/names["RG64_SDL_LIBRARY"]
     data = old.read_bytes()
+    initial_prov = prov.read_text()
+    initial_hash = port.sha(old)
     version.write_text("RGDS_2 { global: fixture_symbol; local: *; };\n")
     run(*clang,"-shared","-Wl,-soname,"+old.name,"-Wl,--version-script="+str(version),src,"-o",old)
+    assert "SDK DSO digest mismatch" in cli(sdk,"--elf",binary,"--kind","probe",ok=False)
+    prov.write_text(initial_prov.replace(initial_hash,port.sha(old)))
     assert "missing symbol version" in cli(sdk,"--elf",binary,"--kind","probe",ok=False)
     old.write_bytes(data)
+    prov.write_text(initial_prov)
+    assert "known ROM-assisted recipe" in cli(sdk,"--elf",binary,"--kind","rom-free-candidate",ok=False)
+    assert "not little-endian AArch64" in cli(sdk,"--elf",Path("/bin/true"),"--kind","probe",ok=False)
     cfg = sdk/"toolchain.cmake"
     original = cfg.read_text()
     cfg.write_text(original.replace(str(sdk/"sysroot"),str(base)))
@@ -153,6 +165,7 @@ def zip_cases(base,sdk,binary):
     make_zip(p,binary,sdk,legacy=True)
     result=cli(sdk,"--zip",p)
     assert result["zip"]["build_kind"]=="rom-assisted" and not result["zip"]["release_allowed"]
+    assert result["zip"]["source_identity"]["status"]=="legacy-receipt-unbound-to-source-commit"
     for label,options in [
         ("hash",{"corrupt":True}),("rom",{"extra":"rom.z64"}),("traversal",{"extra":"../escape"}),
         ("symlink",{"symlink":True}),("duplicate",{"duplicate":True}),
