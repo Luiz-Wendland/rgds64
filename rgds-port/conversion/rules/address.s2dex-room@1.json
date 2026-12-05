@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "id": "address.s2dex-room",
+  "version": 1,
+  "requires": [
+    "address.mixed-segment-resolver"
+  ],
+  "depends_on": [
+    "address.s2dex-wire@1",
+    "address.gbi-dynamic@1"
+  ],
+  "origin": {
+    "description": "Checked assignment at the public OoT Room_DrawBackground2D producer, where an embedded S2DEX wire operand was previously a pointer.",
+    "references": [
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/src/code/z_room.c"
+    ]
+  },
+  "contexts": [
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "src/code/z_room.c",
+      "blob": "3730c97e78def79e93bf52977a8b1177311e96f9",
+      "layout": "address-room-bg",
+      "gbi_header": "include/ultra64/gbi.h",
+      "edits": [
+        {
+          "before": "    bg->b.imagePtr = tex;",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    bg->b.imagePtr = PortMixedAddressWord((uintptr_t)tex);\n#else\n    bg->b.imagePtr = tex;\n#endif"
+        }
+      ]
+    }
+  ],
+  "transform": "Encode actual mixed native/guest texture operand into the fixed-width S2DEX descriptor; preserve original other platforms.",
+  "conflicts": [
+    "changed blob",
+    "missing S2DEX wire rule"
+  ],
+  "test": {
+    "positive": "Extract exact native assignment from converted Room_DrawBackground2D and exercise it with actual S2DEX type and resolver.",
+    "negative": "Wide host operand traps.",
+    "scope": "One real room-background field assignment, not whole room translation unit or image rendering."
+  }
+}

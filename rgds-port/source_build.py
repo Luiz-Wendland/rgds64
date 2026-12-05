@@ -47,15 +47,15 @@ def build(game,workspace,sdk,verify_elf,verify_sdk,downloads=None):
             src=workspace/"conversion/probes"/name
             flow.require(sha(src)==expected_hash,"rule probe source changed")
             rule_elf=stage/Path(name).stem
-            if name=="address.gbi-static-1.c":
+            if name=="address.gbi-static-2.c":
                 import source_static as st
                 static_receipt=st.build_probe(cc,flags,src,rule_elf,stage,183)
-                flow.require(static_receipt["records"]==8,"static ARM64 relocation count differs")
+                flow.require(static_receipt["records"]==10,"static ARM64 relocation count differs")
             else:
                 rc,log=command([cc,*flags,src,"-o",rule_elf])
                 flow.require(rc==0,"rule probe link failed "+name+":\n"+log)
             rule_probes[name]={"source_sha256":expected_hash,"elf":verify_elf(rule_elf,sdk,())}
-            if name=="address.gbi-static-1.c":
+            if name=="address.gbi-static-2.c":
                 rule_probes[name]["static_fixups"]=static_receipt
             if name=="abi.n64-scalars-1.c":
                 alternate=stage/(Path(name).stem+"-libc-first")

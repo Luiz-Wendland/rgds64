@@ -226,3 +226,44 @@ def build_probe(cc,flags,source,out,work,machine=183):
     patched,receipt=patch_bytes(original,machine,count)
     out.write_bytes(patched)
     return receipt
+
+def main():
+    """Standalone title-build entrypoint; never modifies the input in place."""
+    import argparse
+    import hashlib
+    import json
+    parser=argparse.ArgumentParser(description=__doc__)
+    sub=parser.add_subparsers(dest="command",required=True)
+    lower_parser=sub.add_parser("lower")
+    lower_parser.add_argument("input",type=Path)
+    lower_parser.add_argument("output",type=Path)
+    seal_parser=sub.add_parser("seal")
+    seal_parser.add_argument("input",type=Path)
+    seal_parser.add_argument("output",type=Path)
+    seal_parser.add_argument("--records",required=True,type=int)
+    args=parser.parse_args()
+    try:
+        need(args.input.resolve()!=args.output.resolve(),"input/output must differ")
+        need(not args.output.exists() and not args.output.is_symlink(),"output already exists")
+        original=args.input.read_bytes()
+        if args.command=="lower":
+            lowered,count=lower(original.decode("utf-8"))
+            result=lowered.encode("utf-8")
+            receipt={"records":count,"stage":"preprocessed static lowering"}
+        else:
+            need(args.records>0,"expected positive relocation count")
+            result,receipt=patch_bytes(original,183,args.records)
+        with args.output.open("xb") as out:out.write(result)
+        if args.command=="seal":
+            args.output.chmod(args.input.stat().st_mode&0o777)
+        receipt.update(input_sha256=hashlib.sha256(original).hexdigest(),
+                       output_sha256=hashlib.sha256(result).hexdigest(),
+                       release_allowed=False)
+        print(json.dumps(receipt,sort_keys=True))
+        return 0
+    except (OSError,ValueError,UnicodeError,struct.error) as exc:
+        print("static GBI rejected: "+str(exc),file=__import__("sys").stderr)
+        return 1
+
+if __name__=="__main__":
+    raise SystemExit(main())

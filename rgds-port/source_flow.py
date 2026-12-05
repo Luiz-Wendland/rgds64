@@ -341,7 +341,7 @@ def plan(r,rules,lock,source):
         try:
             require(all(k in lock["detected"]["capabilities"] for k in rule["requires"]),
                     "required capability missing")
-            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@1","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@1"),"unimplemented rule")
+            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1"),"unimplemented rule")
             completed={x["rule"] for x in rows if x["status"] in ("applicable","already-adapted")}
             require(all(n in completed for n in rule.get("depends_on",[])),"rule dependency missing or blocked")
             choices=[c for c in rule["contexts"] if c["commit"]==r["source"]["commit"]]
@@ -366,7 +366,7 @@ def plan(r,rules,lock,source):
                 row["original_blob"]=blob(original)
             else:
                 require(path not in changes,"conflicting rule target")
-            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@1","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@1")
+            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1")
                                   else texrect(current,active_context))
             row.update(status=status,before_blob=blob(current),after_blob=blob(after),
                        test_profile=ctx.get("layout","texrect-only"))
@@ -931,6 +931,7 @@ int main(void) {
        ((uintptr_t)b%_Alignof(max_align_t)))return 3;
     for(unsigned i=0;i<57;i++)if(b[i])return 4;
     memset(a,0x5a,123);
+    SystemArena_CheckPointer(a+10,113,"fixture","read");
     Gfx cmd;gSPDisplayList(&cmd,a);
     uintptr_t resolved;
     if(!PortResolveAddressWord(cmd.words.w1,&resolved)||resolved!=(uintptr_t)a)return 5;
@@ -983,6 +984,23 @@ static uintptr_t operand(void) { count++; return 0x01000004u; }
 int main(void) {
     gSegments[1]=0x30000000u;
     return (uintptr_t)SEGMENTED_TO_VIRTUAL(operand())!=0x30000004u||count!=2;
+}
+''').encode()
+    if profile=="address-room-bg":
+        s=(tree/row["path"]).read_text()
+        statement=exact_region(s,"#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n    bg->b.imagePtr = PortMixedAddressWord(","\n#else").split("\n")[1]
+        return (intro+'#include "'+header+'"\n#include "include/ultra64/gs2dex.h"\nuintptr_t gSegments[16];\n'
+                +"static void store_bg(uObjBg* bg,void* tex) {"+statement+"}\n"+r'''
+int main(int argc,char**argv) {
+    (void)argv;
+    uObjBg bg={0};
+    if(argc>1){store_bg(&bg,(void*)(uintptr_t)UINT64_C(0x123456789a));return 0;}
+    gSegments[6]=0x30000000u;
+    store_bg(&bg,(void*)(uintptr_t)0x06000008u);
+    uintptr_t out;
+    if(!PortResolveAddressWord(bg.b.imagePtr,&out)||out!=0x30000008u)return 1;
+    store_bg(&bg,(void*)(uintptr_t)0x40000008u);
+    return bg.b.imagePtr!=0x40000008u;
 }
 ''').encode()
     if profile=="address-s2dex":
@@ -1056,7 +1074,7 @@ def bridge_test(scratch,tree,source,row):
     subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
     for arg in (("high","guest") if profile=="address-physical" else
-                ("high",) if profile=="address-physical-shim" else ()):
+                ("high",) if profile in ("address-physical-shim","address-room-bg") else ()):
         bad=subprocess.run([str(exe),arg],capture_output=True)
         require(bad.returncode<0,"invalid physical operand did not trap: "+arg)
     if profile=="address-s2dex":
@@ -1080,9 +1098,13 @@ def static_address_fixture(row):
     return ("#define PORT_RGDS_NATIVE 1\n#define _LANGUAGE_C 1\n#define F3DEX_GBI_2 1\n#define GBI_DOWHILE 1\n"
             "#include <stddef.h>\n#include <stdint.h>\n#include <string.h>\n"
             + ("#define F3DEX_GBI_PL 1\n" if header.startswith("include/PR/") else "")
-            + "#include \""+types+"\"\n#include \""+header+"\"\n"+r'''
+            + "#include \""+types+"\"\n#include \""+header+"\"\n#include \""+row["convert_header"]+"\"\n"+r'''
+#ifndef SP_UCODE_DATA_SIZE
+#define SP_UCODE_DATA_SIZE 2048
+#endif
 uintptr_t gSegments[16];
 Mtx matrix;
+uint64_t rgdsTestTextStart,rgdsTestDataStart;
 Vtx vertices[2];
 uint64_t pixels[4];
 Gfx child[]={gsSPEndDisplayList()};
@@ -1095,11 +1117,12 @@ Gfx display[]={
     gsMoveWd(G_MW_NUMLIGHT,0,0xf1234567u),
     gsSPMatrix(0x01000004u,G_MTX_LOAD),
     gsSPBranchLessZraw(child,0,0),
+    gsSPLoadUcodeL(rgdsTest),
     gsDPPipeSync()
 };
 _Static_assert(sizeof(Gfx)==8,"GBI stride");
 int main(void) {
-    Gfx dynamic[10];Gfx* p=dynamic;
+    Gfx dynamic[12];Gfx* p=dynamic;
     gSPMatrix(p++,&matrix,G_MTX_LOAD);
     gSPVertex(p++,vertices,2,0);
     gSPDisplayList(p++,child);
@@ -1108,10 +1131,11 @@ int main(void) {
     gMoveWd(p++,G_MW_NUMLIGHT,0,0xf1234567u);
     gSPMatrix(p++,0x01000004u,G_MTX_LOAD);
     gSPBranchLessZraw(p++,child,0,0);
+    gSPLoadUcodeL(p++,rgdsTest);
     gDPPipeSync(p++);
-    if(p!=dynamic+10||sizeof(display)!=sizeof(dynamic))return 1;
+    if(p!=dynamic+12||sizeof(display)!=sizeof(dynamic))return 1;
     const volatile Gfx* linked=display;
-    for(unsigned i=0;i<10;i++)if(linked[i].words.w0!=dynamic[i].words.w0||
+    for(unsigned i=0;i<12;i++)if(linked[i].words.w0!=dynamic[i].words.w0||
                                  linked[i].words.w1!=dynamic[i].words.w1)return 2;
     return 0;
 }
@@ -1126,7 +1150,7 @@ def static_address_test(scratch,tree,row):
            "-fsanitize=undefined","-fno-sanitize-recover=undefined",
            "-I",str(tree),"-I",str(tree/"include")]
     receipt=st.build_probe("cc",flags,p,exe,scratch,62)
-    require(receipt["records"]==8,"static address fixture record count differs")
+    require(receipt["records"]==10,"static address fixture record count differs")
     subprocess.run([str(exe)],check=True)
     for invalid in ("int x=rgds_static_word_record(1,0);",
                     "Gfx a[]={{rgds_static_word_record(1,0),0}};",
@@ -1135,10 +1159,10 @@ def static_address_test(scratch,tree,row):
         try:st.lower(invalid)
         except ValueError:pass
         else:raise ValueError("unsupported static initializer accepted")
-    try:st.patch_bytes(exe.read_bytes(),62,8)
+    try:st.patch_bytes(exe.read_bytes(),62,10)
     except ValueError:pass
     else:raise ValueError("already patched static ELF accepted")
-    try:st.patch_bytes(exe.read_bytes(),62,9)
+    try:st.patch_bytes(exe.read_bytes(),62,11)
     except ValueError:pass
     else:raise ValueError("incorrect static record count accepted")
     return {"host_lp64":"PASS","ubsan":"PASS","address_rejection":"PASS",
@@ -1148,7 +1172,7 @@ def static_address_test(scratch,tree,row):
 def rule_test(typedef, scratch, tree, source, row):
     if row["test_profile"]=="address-static":
         return static_address_test(scratch,tree,row)
-    if row["test_profile"] in ("address-root","address-physical","address-physical-shim","address-s2dex"):
+    if row["test_profile"] in ("address-root","address-physical","address-physical-shim","address-s2dex","address-room-bg"):
         return bridge_test(scratch,tree,source,row)
     if row["test_profile"] in ("address-gbi","address-renderer","address-arena"):
         return integrated_address_test(scratch,tree,row)

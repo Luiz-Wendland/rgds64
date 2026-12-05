@@ -27,12 +27,13 @@
     "address.segmented-native@2",
     "address.gbi-dynamic@1",
     "address.renderer-consumer@1",
-    "address.low-arena@1",
+    "address.low-arena@2",
     "address.root-header@1",
     "address.physical-bridge@1",
     "address.physical-shim@1",
     "address.s2dex-wire@1",
-    "address.gbi-static@1"
+    "address.gbi-static@2",
+    "address.s2dex-room@1"
   ],
   "dependencies": {
     "resolved": [],

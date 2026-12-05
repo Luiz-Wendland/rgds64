@@ -1,0 +1,137 @@
+{
+  "schema": 1,
+  "id": "address.gbi-static",
+  "version": 2,
+  "requires": [
+    "gbi.texrect",
+    "address.mixed-segment-resolver"
+  ],
+  "depends_on": [
+    "address.gbi-dynamic@1",
+    "address.renderer-consumer@1"
+  ],
+  "origin": {
+    "description": "Independent explicit static word lowering for the pinned public donor GBI macros. A full-width linker sidecar records only marked word-1 initializers; no private source or assets copied.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/include/PR/gbi.h",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/include/ultra64/gbi.h"
+    ]
+  },
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "include/PR/gbi.h",
+      "blob": "058fcb3cd2d2afa1a562b8d70ee48338c64ae193",
+      "layout": "address-static",
+      "gbi_header": "include/PR/gbi.h",
+      "after_rule": "address.gbi-dynamic@1",
+      "edits": [
+        {
+          "before": "#define gsDma0p(c, s, l)    \\\n{                           \\\n   (_SHIFTL((c), 24,  8) |  \\\n    _SHIFTL((l),  0, 24)),  \\\n    (unsigned int)(s)       \\\n}",
+          "after": "/* A native static address is a full-width link-time record, never a\n * truncated pointer initializer. The source-static lowering step consumes\n * these markers after preprocessing. Numeric scalar words keep their bits. */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#define RGDS_STATIC_ADDR(x) rgds_static_word_record((x),0)\n#define RGDS_STATIC_DMA1(c,p,x) rgds_static_word_record((x),((c)==G_MOVEWORD ? ((p)==G_MW_SEGMENT ? 1 : 2) : ((c)==G_NOOP && (p)!=1 && (p)!=2 && (p)!=6 && (p)!=7 && (p)!=8 ? 2 : 0)))\n#define RGDS_STATIC_DMA2(c,x) rgds_static_word_record((x),((c)==G_POPMTX ? 2 : 0))\n#else\n#define RGDS_STATIC_ADDR(x) ((unsigned int)(x))\n#define RGDS_STATIC_DMA1(c,p,x) ((unsigned int)(x))\n#define RGDS_STATIC_DMA2(c,x) ((unsigned int)(x))\n#endif\n\n#define gsDma0p(c, s, l)    \\\n{                           \\\n   (_SHIFTL((c), 24,  8) |  \\\n    _SHIFTL((l),  0, 24)),  \\\n    RGDS_STATIC_ADDR(s)       \\\n}"
+        },
+        {
+          "before": "#define gsDma1p(c, s, l, p) \\\n{                           \\\n   (_SHIFTL((c), 24,  8) |  \\\n    _SHIFTL((p), 16,  8) |  \\\n    _SHIFTL((l),  0, 16)),  \\\n    (unsigned int)(s)       \\\n}",
+          "after": "#define gsDma1p(c, s, l, p) \\\n{                           \\\n   (_SHIFTL((c), 24,  8) |  \\\n    _SHIFTL((p), 16,  8) |  \\\n    _SHIFTL((l),  0, 16)),  \\\n    RGDS_STATIC_DMA1(c,p,s)       \\\n}"
+        },
+        {
+          "before": "#define gsDma2p(c, adrs, len, idx, ofs) \\\n{                                       \\\n   (_SHIFTL((c),             24, 8) |   \\\n    _SHIFTL(((len) - 1) / 8, 19, 5) |   \\\n    _SHIFTL((ofs) / 8,        8, 8) |   \\\n    _SHIFTL((idx),            0, 8)),   \\\n    (unsigned int)(adrs)                \\\n}",
+          "after": "#define gsDma2p(c, adrs, len, idx, ofs) \\\n{                                       \\\n   (_SHIFTL((c),             24, 8) |   \\\n    _SHIFTL(((len) - 1) / 8, 19, 5) |   \\\n    _SHIFTL((ofs) / 8,        8, 8) |   \\\n    _SHIFTL((idx),            0, 8)),   \\\n    RGDS_STATIC_DMA2(c,adrs)                \\\n}"
+        },
+        {
+          "before": "# define    gsSPVertex(v, n, v0)    \\\n{                                   \\\n   (_SHIFTL(G_VTX,      24, 8) |    \\\n    _SHIFTL((n),        12, 8) |    \\\n    _SHIFTL((v0) + (n),  1, 7)),    \\\n    (unsigned int)(v)               \\\n}",
+          "after": "# define    gsSPVertex(v, n, v0)    \\\n{                                   \\\n   (_SHIFTL(G_VTX,      24, 8) |    \\\n    _SHIFTL((n),        12, 8) |    \\\n    _SHIFTL((v0) + (n),  1, 7)),    \\\n    RGDS_STATIC_ADDR(v)               \\\n}"
+        },
+        {
+          "before": "#define gsSPBranchLessZrg(dl, vtx, zval, near, far, flag, zmin, zmax)   \\\n{                                                                       \\\n    _SHIFTL(G_RDPHALF_1, 24, 8),                                        \\\n    (unsigned int)(dl),                                                 \\\n},                                                                      \\\n{                                                                       \\\n   (_SHIFTL(G_BRANCH_Z, 24, 8) |                                        \\\n    _SHIFTL((vtx) * 5, 12, 12) |                                        \\\n    _SHIFTL((vtx) * 2, 0, 12)),                                         \\\n    G_DEPTOZSrg(zval, near, far, flag, zmin, zmax),                     \\\n}",
+          "after": "#define gsSPBranchLessZrg(dl, vtx, zval, near, far, flag, zmin, zmax)   \\\n{                                                                       \\\n    _SHIFTL(G_RDPHALF_1, 24, 8),                                        \\\n    RGDS_STATIC_ADDR(dl),                                                 \\\n},                                                                      \\\n{                                                                       \\\n   (_SHIFTL(G_BRANCH_Z, 24, 8) |                                        \\\n    _SHIFTL((vtx) * 5, 12, 12) |                                        \\\n    _SHIFTL((vtx) * 2, 0, 12)),                                         \\\n    G_DEPTOZSrg(zval, near, far, flag, zmin, zmax),                     \\\n}"
+        },
+        {
+          "before": "#define gsSPBranchLessZraw(dl, vtx, zval)   \\\n{                                           \\\n    _SHIFTL(G_RDPHALF_1, 24, 8),            \\\n    (unsigned int)(dl),                     \\\n},                                          \\\n{                                           \\\n   (_SHIFTL(G_BRANCH_Z, 24,  8) |           \\\n    _SHIFTL((vtx) * 5,  12, 12) |           \\\n    _SHIFTL((vtx) * 2,   0, 12)),           \\\n    (unsigned int)(zval),                   \\\n}",
+          "after": "#define gsSPBranchLessZraw(dl, vtx, zval)   \\\n{                                           \\\n    _SHIFTL(G_RDPHALF_1, 24, 8),            \\\n    RGDS_STATIC_ADDR(dl),                     \\\n},                                          \\\n{                                           \\\n   (_SHIFTL(G_BRANCH_Z, 24,  8) |           \\\n    _SHIFTL((vtx) * 5,  12, 12) |           \\\n    _SHIFTL((vtx) * 2,   0, 12)),           \\\n    (unsigned int)(zval),                   \\\n}"
+        },
+        {
+          "before": "#define gsSPLoadUcodeEx(uc_start, uc_dstart, uc_dsize)  \\\n{                                                       \\\n    _SHIFTL(G_RDPHALF_1, 24, 8),                        \\\n    (unsigned int)(uc_dstart),                          \\\n},                                                      \\\n{                                                       \\\n   (_SHIFTL(G_LOAD_UCODE,        24,  8) |              \\\n    _SHIFTL((int)(uc_dsize) - 1,  0, 16)),              \\\n    (unsigned int)(uc_start),                           \\\n}",
+          "after": "#define gsSPLoadUcodeEx(uc_start, uc_dstart, uc_dsize)  \\\n{                                                       \\\n    _SHIFTL(G_RDPHALF_1, 24, 8),                        \\\n    RGDS_STATIC_ADDR(uc_dstart),                          \\\n},                                                      \\\n{                                                       \\\n   (_SHIFTL(G_LOAD_UCODE,        24,  8) |              \\\n    _SHIFTL((int)(uc_dsize) - 1,  0, 16)),              \\\n    RGDS_STATIC_ADDR(uc_start),                           \\\n}"
+        },
+        {
+          "before": "#define gsSPDma_io(flag, dmem, dram, size)  \\\n{                                           \\\n   (_SHIFTL(G_DMA_IO,   24,  8) |           \\\n    _SHIFTL((flag),     23,  1) |           \\\n    _SHIFTL((dmem) / 8, 13, 10) |           \\\n    _SHIFTL((size) - 1,  0, 12)),           \\\n    (unsigned int)(dram)                    \\\n}",
+          "after": "#define gsSPDma_io(flag, dmem, dram, size)  \\\n{                                           \\\n   (_SHIFTL(G_DMA_IO,   24,  8) |           \\\n    _SHIFTL((flag),     23,  1) |           \\\n    _SHIFTL((dmem) / 8, 13, 10) |           \\\n    _SHIFTL((size) - 1,  0, 12)),           \\\n    RGDS_STATIC_ADDR(dram)                    \\\n}"
+        },
+        {
+          "before": "#define gsSetImage(cmd, fmt, siz, width, i) \\\n{                                           \\\n   (_SHIFTL(cmd,         24,  8) |          \\\n    _SHIFTL(fmt,         21,  3) |          \\\n    _SHIFTL(siz,         19,  2) |          \\\n    _SHIFTL((width) - 1,  0, 12)),          \\\n    (unsigned int)(i)                       \\\n}",
+          "after": "#define gsSetImage(cmd, fmt, siz, width, i) \\\n{                                           \\\n   (_SHIFTL(cmd,         24,  8) |          \\\n    _SHIFTL(fmt,         21,  3) |          \\\n    _SHIFTL(siz,         19,  2) |          \\\n    _SHIFTL((width) - 1,  0, 12)),          \\\n    RGDS_STATIC_ADDR(i)                       \\\n}"
+        },
+        {
+          "before": "#define gsSPLoadUcodeL(ucode)                                       \\\n        gsSPLoadUcode(      OS_K0_TO_PHYSICAL(& ucode##TextStart),  \\\n                            OS_K0_TO_PHYSICAL(& ucode##DataStart))",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#define gsSPLoadUcodeL(ucode) gsSPLoadUcode(&ucode##TextStart, &ucode##DataStart)\n#else\n#define gsSPLoadUcodeL(ucode)                                       \\\n        gsSPLoadUcode(      OS_K0_TO_PHYSICAL(& ucode##TextStart),  \\\n                            OS_K0_TO_PHYSICAL(& ucode##DataStart))\n#endif"
+        }
+      ],
+      "convert_header": "include/PR/os_convert.h"
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "include/ultra64/gbi.h",
+      "blob": "fe248cdf69e242f1f54d3a87804c75be3f37ab7f",
+      "layout": "address-static",
+      "gbi_header": "include/ultra64/gbi.h",
+      "after_rule": "address.gbi-dynamic@1",
+      "edits": [
+        {
+          "before": "#define gsDma0p(c, s, l)    \\\n{                           \\\n   (_SHIFTL((c), 24,  8) |  \\\n    _SHIFTL((l),  0, 24)),  \\\n    (unsigned int)(s)       \\\n}",
+          "after": "/* A native static address is a full-width link-time record, never a\n * truncated pointer initializer. The source-static lowering step consumes\n * these markers after preprocessing. Numeric scalar words keep their bits. */\n#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#define RGDS_STATIC_ADDR(x) rgds_static_word_record((x),0)\n#define RGDS_STATIC_DMA1(c,p,x) rgds_static_word_record((x),((c)==G_MOVEWORD ? ((p)==G_MW_SEGMENT ? 1 : 2) : ((c)==G_NOOP && (p)!=1 && (p)!=2 && (p)!=6 && (p)!=7 && (p)!=8 ? 2 : 0)))\n#define RGDS_STATIC_DMA2(c,x) rgds_static_word_record((x),((c)==G_POPMTX ? 2 : 0))\n#else\n#define RGDS_STATIC_ADDR(x) ((unsigned int)(x))\n#define RGDS_STATIC_DMA1(c,p,x) ((unsigned int)(x))\n#define RGDS_STATIC_DMA2(c,x) ((unsigned int)(x))\n#endif\n\n#define gsDma0p(c, s, l)    \\\n{                           \\\n   (_SHIFTL((c), 24,  8) |  \\\n    _SHIFTL((l),  0, 24)),  \\\n    RGDS_STATIC_ADDR(s)       \\\n}"
+        },
+        {
+          "before": "#define gsDma1p(c, s, l, p) \\\n{                           \\\n   (_SHIFTL((c), 24,  8) |  \\\n    _SHIFTL((p), 16,  8) |  \\\n    _SHIFTL((l),  0, 16)),  \\\n    (unsigned int)(s)       \\\n}",
+          "after": "#define gsDma1p(c, s, l, p) \\\n{                           \\\n   (_SHIFTL((c), 24,  8) |  \\\n    _SHIFTL((p), 16,  8) |  \\\n    _SHIFTL((l),  0, 16)),  \\\n    RGDS_STATIC_DMA1(c,p,s)       \\\n}"
+        },
+        {
+          "before": "#define gsDma2p(c, adrs, len, idx, ofs) \\\n{                                       \\\n   (_SHIFTL((c),             24, 8) |   \\\n    _SHIFTL(((len) - 1) / 8, 19, 5) |   \\\n    _SHIFTL((ofs) / 8,        8, 8) |   \\\n    _SHIFTL((idx),            0, 8)),   \\\n    (unsigned int)(adrs)                \\\n}",
+          "after": "#define gsDma2p(c, adrs, len, idx, ofs) \\\n{                                       \\\n   (_SHIFTL((c),             24, 8) |   \\\n    _SHIFTL(((len) - 1) / 8, 19, 5) |   \\\n    _SHIFTL((ofs) / 8,        8, 8) |   \\\n    _SHIFTL((idx),            0, 8)),   \\\n    RGDS_STATIC_DMA2(c,adrs)                \\\n}"
+        },
+        {
+          "before": "# define    gsSPVertex(v, n, v0)    \\\n{                                   \\\n   (_SHIFTL(G_VTX,      24, 8) |    \\\n    _SHIFTL((n),        12, 8) |    \\\n    _SHIFTL((v0) + (n),  1, 7)),    \\\n    (unsigned int)(v)               \\\n}",
+          "after": "# define    gsSPVertex(v, n, v0)    \\\n{                                   \\\n   (_SHIFTL(G_VTX,      24, 8) |    \\\n    _SHIFTL((n),        12, 8) |    \\\n    _SHIFTL((v0) + (n),  1, 7)),    \\\n    RGDS_STATIC_ADDR(v)               \\\n}"
+        },
+        {
+          "before": "#define gsSPBranchLessZrg(dl, vtx, zval, near, far, flag, zmin, zmax)   \\\n{                                                                       \\\n    _SHIFTL(G_RDPHALF_1, 24, 8),                                        \\\n    (unsigned int)(dl),                                                 \\\n},                                                                      \\\n{                                                                       \\\n   (_SHIFTL(G_BRANCH_Z, 24, 8) |                                        \\\n    _SHIFTL((vtx) * 5, 12, 12) |                                        \\\n    _SHIFTL((vtx) * 2, 0, 12)),                                         \\\n    G_DEPTOZSrg(zval, near, far, flag, zmin, zmax),                     \\\n}",
+          "after": "#define gsSPBranchLessZrg(dl, vtx, zval, near, far, flag, zmin, zmax)   \\\n{                                                                       \\\n    _SHIFTL(G_RDPHALF_1, 24, 8),                                        \\\n    RGDS_STATIC_ADDR(dl),                                                 \\\n},                                                                      \\\n{                                                                       \\\n   (_SHIFTL(G_BRANCH_Z, 24, 8) |                                        \\\n    _SHIFTL((vtx) * 5, 12, 12) |                                        \\\n    _SHIFTL((vtx) * 2, 0, 12)),                                         \\\n    G_DEPTOZSrg(zval, near, far, flag, zmin, zmax),                     \\\n}"
+        },
+        {
+          "before": "#define gsSPBranchLessZraw(dl, vtx, zval)   \\\n{                                           \\\n    _SHIFTL(G_RDPHALF_1, 24, 8),            \\\n    (unsigned int)(dl),                     \\\n},                                          \\\n{                                           \\\n   (_SHIFTL(G_BRANCH_Z, 24,  8) |           \\\n    _SHIFTL((vtx) * 5,  12, 12) |           \\\n    _SHIFTL((vtx) * 2,   0, 12)),           \\\n    (unsigned int)(zval),                   \\\n}",
+          "after": "#define gsSPBranchLessZraw(dl, vtx, zval)   \\\n{                                           \\\n    _SHIFTL(G_RDPHALF_1, 24, 8),            \\\n    RGDS_STATIC_ADDR(dl),                     \\\n},                                          \\\n{                                           \\\n   (_SHIFTL(G_BRANCH_Z, 24,  8) |           \\\n    _SHIFTL((vtx) * 5,  12, 12) |           \\\n    _SHIFTL((vtx) * 2,   0, 12)),           \\\n    (unsigned int)(zval),                   \\\n}"
+        },
+        {
+          "before": "#define gsSPLoadUcodeEx(uc_start, uc_dstart, uc_dsize)  \\\n{                                                       \\\n    _SHIFTL(G_RDPHALF_1, 24, 8),                        \\\n    (unsigned int)(uc_dstart),                          \\\n},                                                      \\\n{                                                       \\\n   (_SHIFTL(G_LOAD_UCODE,        24,  8) |              \\\n    _SHIFTL((int)(uc_dsize) - 1,  0, 16)),              \\\n    (unsigned int)(uc_start),                           \\\n}",
+          "after": "#define gsSPLoadUcodeEx(uc_start, uc_dstart, uc_dsize)  \\\n{                                                       \\\n    _SHIFTL(G_RDPHALF_1, 24, 8),                        \\\n    RGDS_STATIC_ADDR(uc_dstart),                          \\\n},                                                      \\\n{                                                       \\\n   (_SHIFTL(G_LOAD_UCODE,        24,  8) |              \\\n    _SHIFTL((int)(uc_dsize) - 1,  0, 16)),              \\\n    RGDS_STATIC_ADDR(uc_start),                           \\\n}"
+        },
+        {
+          "before": "#define gsSPDma_io(flag, dmem, dram, size)  \\\n{                                           \\\n   (_SHIFTL(G_DMA_IO,   24,  8) |           \\\n    _SHIFTL((flag),     23,  1) |           \\\n    _SHIFTL((dmem) / 8, 13, 10) |           \\\n    _SHIFTL((size) - 1,  0, 12)),           \\\n    (unsigned int)(dram)                    \\\n}",
+          "after": "#define gsSPDma_io(flag, dmem, dram, size)  \\\n{                                           \\\n   (_SHIFTL(G_DMA_IO,   24,  8) |           \\\n    _SHIFTL((flag),     23,  1) |           \\\n    _SHIFTL((dmem) / 8, 13, 10) |           \\\n    _SHIFTL((size) - 1,  0, 12)),           \\\n    RGDS_STATIC_ADDR(dram)                    \\\n}"
+        },
+        {
+          "before": "#define gsSetImage(cmd, fmt, siz, width, i) \\\n{                                           \\\n   (_SHIFTL(cmd,         24,  8) |          \\\n    _SHIFTL(fmt,         21,  3) |          \\\n    _SHIFTL(siz,         19,  2) |          \\\n    _SHIFTL((width) - 1,  0, 12)),          \\\n    (unsigned int)(i)                       \\\n}",
+          "after": "#define gsSetImage(cmd, fmt, siz, width, i) \\\n{                                           \\\n   (_SHIFTL(cmd,         24,  8) |          \\\n    _SHIFTL(fmt,         21,  3) |          \\\n    _SHIFTL(siz,         19,  2) |          \\\n    _SHIFTL((width) - 1,  0, 12)),          \\\n    RGDS_STATIC_ADDR(i)                       \\\n}"
+        },
+        {
+          "before": "#define gsSPLoadUcodeL(ucode)                                       \\\n        gsSPLoadUcode(      OS_K0_TO_PHYSICAL(& ucode##TextStart),  \\\n                            OS_K0_TO_PHYSICAL(& ucode##DataStart))",
+          "after": "#if defined(PORT_RGDS_NATIVE) && defined(__LP64__)\n#define gsSPLoadUcodeL(ucode) gsSPLoadUcode(&ucode##TextStart, &ucode##DataStart)\n#else\n#define gsSPLoadUcodeL(ucode)                                       \\\n        gsSPLoadUcode(      OS_K0_TO_PHYSICAL(& ucode##TextStart),  \\\n                            OS_K0_TO_PHYSICAL(& ucode##DataStart))\n#endif"
+        }
+      ],
+      "convert_header": "include/ultra64/convert.h"
+    }
+  ],
+  "transform": "Mark the static address operands before compilation; lower supported file-scope mutable Gfx arrays to zero placeholders and full-width link records; verify linked ELF geometry, resolve data words without widening Gfx, reject unsupported syntax and out-of-range relocations.; retain constant microcode text/data symbols in the native gsSPLoadUcodeL static path",
+  "conflicts": [
+    "unsupported revision or source context",
+    "unconsumed marker",
+    "unsupported const/designated/nested shape",
+    "PIE or high-address image",
+    "duplicate/missing/overlapping site or dynamic relocation"
+  ],
+  "test": {
+    "positive": "Actual donor static GBI macros with native linked vertex/matrix/texture/display-list symbols, guest address and full-width scalar payload. Preprocess, lower, link non-PIE at low address, patch checked ELF, compare all Gfx words to dynamic commands on host, cross-link with both SDKs.; real gsSPLoadUcodeL and gSPLoadUcodeL address records compare",
+    "negative": "Orphan/first-word/const markers, duplicate or already changed site, out-of-range image and bad record count reject.",
+    "scope": "Static relocation mechanism for supported source forms; full generated title asset census and actual game final link not yet executed."
+  }
+}
