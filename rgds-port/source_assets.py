@@ -129,7 +129,7 @@ LAYOUT_CONTRACTS = {
         "c_type": "FlexSkeletonHeader",
         "declaration_form": "native-typed-object",
         "wire_bytes": 12,
-        "native_bytes": 16,
+        "native_bytes": 24,
         "wire_align": 4,
         "native_align": 8,
         "pointer_fields": ("segment",),
@@ -276,7 +276,7 @@ LAYOUT_CONTRACTS = {
         "wire_align": 1,
         "native_align": 4,
         "pointer_fields": (),
-        "transform": "decode_oot_message_bytes",
+        "transform": "decode_family_nes_message_bytes",
     },
     "AudioTable": {
         "category": "audio",
@@ -718,12 +718,29 @@ def _decode_scene_or_room_length(segment_bytes, offset):
     raise ValueError("Scene/Room command list missing 0x14 end command")
 
 
-def _decode_message_length(segment_bytes, offset):
-    """Derive OoT message payload byte length up to 0x02 END marker."""
+# Regular NES/non-wide message profiles from the pinned donor format headers.
+# A terminator in an argument or the MM 11-byte header is not a terminator.
+_MESSAGE_PROFILES = {
+    "oot": (0, 0x02, {0x05: 1, 0x06: 1, 0x07: 2, 0x0c: 1, 0x0e: 1,
+                      0x11: 2, 0x12: 2, 0x13: 1, 0x14: 1, 0x15: 3, 0x1e: 1}),
+    "mm": (11, 0xbf, {0x14: 1, 0x1b: 2, 0x1c: 2, 0x1d: 2, 0x1e: 2, 0x1f: 2}),
+}
+
+
+def _decode_message_length(segment_bytes, offset, family):
+    need(family in _MESSAGE_PROFILES, "explicit NES message family required")
     need(offset is not None and 0 <= offset < len(segment_bytes), "Message offset out of bounds")
-    end = segment_bytes.find(b"\x02", offset)
-    need(end >= offset, "Message payload missing 0x02 END terminator")
-    return (end - offset) + 1
+    header, end, args = _MESSAGE_PROFILES[family]
+    pos = offset + header
+    need(pos < len(segment_bytes), "truncated message header")
+    while pos < len(segment_bytes):
+        op = segment_bytes[pos]
+        pos += 1
+        if op == end:
+            return pos - offset
+        pos += args.get(op, 0)
+        need(pos <= len(segment_bytes), "truncated message opcode argument")
+    raise ValueError("Message payload missing END terminator")
 
 
 class FirstBootReconstructor:
@@ -732,9 +749,11 @@ class FirstBootReconstructor:
     Never embeds ROM data. In tests, accepts synthetic segment byte buffers.
     """
 
-    def __init__(self, segment_provider):
-        """segment_provider(segment_name) -> bytes (big-endian N64 segment data)."""
+    def __init__(self, segment_provider, *, family=None):
+        """Big-endian segment provider. Path/messages require explicit title family."""
+        need(family in (None, "oot", "mm"), "unsupported asset family")
         self.segment_provider = segment_provider
+        self.family = family
 
     def reconstruct(self, entry, *, known_symbols=None):
         decl = entry["declaration"]
@@ -799,7 +818,9 @@ class FirstBootReconstructor:
             native = struct.pack("<hhhhhhH2xQH6xQQQH6xQ",
                                  minx, miny, minz, maxx, maxy, maxz, nv,
                                  vp, np, pp, sp, bp, nw, wp)
-            for fname, ptr in zip(decl["pointer_fields"], (vp, np, pp, sp, wp)):
+            need(not ((nv and not vp) or (np and not pp) or (nw and not wp)),
+                 "collision count without backing pointer")
+            for fname, ptr in zip(decl["pointer_fields"], (vp, pp, sp, bp, wp)):
                 if ptr:
                     relocs.append({"field": fname, "segmented_addr": hex(ptr)})
         elif kind in ("Skeleton_Normal", "Skeleton_Flex"):
@@ -809,8 +830,9 @@ class FirstBootReconstructor:
                 seg_ptr, limb_cnt = struct.unpack_from(">IB3x", seg_bytes, offset)
                 native = struct.pack("<QB7x", seg_ptr, limb_cnt)
             else:
-                seg_ptr, limb_cnt, dl_cnt = struct.unpack_from(">IBB2x", seg_bytes, offset)
-                native = struct.pack("<QBB6x", seg_ptr, limb_cnt, dl_cnt)
+                seg_ptr, limb_cnt, dl_cnt = struct.unpack_from(">IB3xB3x", seg_bytes, offset)
+                native = struct.pack("<QB7xB7x", seg_ptr, limb_cnt, dl_cnt)
+            need(not limb_cnt or seg_ptr, "skeleton count without limb table")
             if seg_ptr:
                 relocs.append({"field": "segment", "segmented_addr": hex(seg_ptr)})
         elif kind == "Limb":
@@ -860,11 +882,15 @@ class FirstBootReconstructor:
             native = bytes(out)
         elif kind == "Path":
             need(offset is not None and offset + decl["wire_bytes"] <= len(seg_bytes), "Path outside segment")
+            need(self.family in ("oot", "mm"), "explicit Path family required")
             cnt = decl["wire_bytes"] // 8
             out = bytearray(cnt * 16)
             for i in range(cnt):
-                pcnt, ptr = struct.unpack_from(">B3xI", seg_bytes, offset + i * 8)
-                struct.pack_into("<B7xQ", out, i * 16, pcnt, ptr)
+                pcnt, additional, custom, ptr = struct.unpack_from(">BBhI", seg_bytes, offset + i * 8)
+                need(not pcnt or ptr, "path count without points")
+                if self.family == "oot":
+                    additional = custom = 0
+                struct.pack_into("<BBh4xQ", out, i * 16, pcnt, additional, custom, ptr)
                 if ptr:
                     relocs.append({"index": i, "segmented_addr": hex(ptr)})
             native = bytes(out)
@@ -880,7 +906,7 @@ class FirstBootReconstructor:
                     relocs.append({"index": i, "segmented_addr": hex(ptr)})
             native = bytes(out)
         elif kind == "MessagePayload":
-            mlen = _decode_message_length(seg_bytes, offset)
+            mlen = _decode_message_length(seg_bytes, offset, self.family)
             native = seg_bytes[offset:offset + mlen]
         elif kind == "AudioTable":
             need(offset is not None and offset + decl["wire_bytes"] <= len(seg_bytes),

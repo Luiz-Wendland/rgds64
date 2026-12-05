@@ -10,7 +10,8 @@ _Static_assert(sizeof(rgds_collision_header_t) == 72u, "CollisionHeader LP64 siz
 _Static_assert(_Alignof(rgds_collision_header_t) == 8u, "CollisionHeader LP64 align");
 _Static_assert(sizeof(rgds_skeleton_header_t) == 16u, "SkeletonHeader LP64 size");
 _Static_assert(_Alignof(rgds_skeleton_header_t) == 8u, "SkeletonHeader LP64 align");
-_Static_assert(sizeof(rgds_flex_skeleton_header_t) == 16u, "FlexSkeletonHeader LP64 size");
+_Static_assert(sizeof(rgds_flex_skeleton_header_t) == 24u, "FlexSkeletonHeader LP64 size");
+_Static_assert(offsetof(rgds_flex_skeleton_header_t, dlist_count) == 16u, "FlexSkeletonHeader dListCount offset");
 _Static_assert(_Alignof(rgds_flex_skeleton_header_t) == 8u, "FlexSkeletonHeader LP64 align");
 _Static_assert(sizeof(rgds_standard_limb_t) == 16u, "StandardLimb LP64 size");
 _Static_assert(_Alignof(rgds_standard_limb_t) == 8u, "StandardLimb LP64 align");
@@ -22,6 +23,9 @@ _Static_assert(sizeof(rgds_scene_cmd_t) == 8u, "SceneCmd LP64 size");
 _Static_assert(_Alignof(rgds_scene_cmd_t) == 8u, "SceneCmd LP64 align");
 _Static_assert(sizeof(rgds_path_t) == 16u, "Path LP64 size");
 _Static_assert(_Alignof(rgds_path_t) == 8u, "Path LP64 align");
+_Static_assert(offsetof(rgds_path_t, additional_path_index) == 1u, "MM Path additionalPathIndex");
+_Static_assert(offsetof(rgds_path_t, custom_value) == 2u, "MM Path customValue");
+_Static_assert(offsetof(rgds_path_t, points) == 8u, "Path points");
 _Static_assert(sizeof(rgds_message_table_entry_t) == 16u, "MessageTableEntry LP64 size");
 _Static_assert(_Alignof(rgds_message_table_entry_t) == 8u, "MessageTableEntry LP64 align");
 _Static_assert(sizeof(rgds_audio_table_header_t) == 16u, "AudioTableHeader LP64 size");
@@ -111,6 +115,11 @@ rgds_status_t rgds_recon_collision_header(
     uint32_t bg_cam_seg = read_be32(wire + 32u);
     tmp.num_water_boxes = read_be16(wire + 36u);
     uint32_t water_seg = read_be32(wire + 40u);
+    if ((tmp.num_vertices && !vtx_seg) || (tmp.num_polygons && !poly_seg) ||
+        (tmp.num_water_boxes && !water_seg)) {
+        memset(out, 0, sizeof(*out));
+        return RGDS_ERR_INVALID_ARG;
+    }
 
     rgds_status_t st = resolve_seg_ptr(
         vtx_seg, (size_t)tmp.num_vertices * sizeof(rgds_vec3s_t), 2u, resolve_fn, user_ctx, &tmp.vtx_list);
@@ -131,7 +140,7 @@ rgds_status_t rgds_recon_collision_header(
         return st;
     }
     st = resolve_seg_ptr(
-        bg_cam_seg, 8u, 4u, resolve_fn, user_ctx, &tmp.bg_cam_list);
+        bg_cam_seg, 16u, 8u, resolve_fn, user_ctx, &tmp.bg_cam_list);
     if (st != RGDS_OK) {
         memset(out, 0, sizeof(*out));
         return st;
@@ -165,6 +174,10 @@ rgds_status_t rgds_recon_skeleton_header(
 
     uint32_t seg_ptr = read_be32(wire + 0u);
     tmp.limb_count = wire[4];
+    if (tmp.limb_count && !seg_ptr) {
+        memset(out, 0, sizeof(*out));
+        return RGDS_ERR_INVALID_ARG;
+    }
 
     void* resolved = NULL;
     rgds_status_t st = resolve_seg_ptr(
@@ -184,30 +197,21 @@ rgds_status_t rgds_recon_flex_skeleton_header(
     rgds_flex_skeleton_header_t* out,
     rgds_recon_ptr_resolve_fn resolve_fn,
     void* user_ctx) {
-    if (wire == NULL || out == NULL || wire_bytes < RGDS_FLEX_SKELETON_HEADER_WIRE_BYTES) {
-        return RGDS_ERR_INVALID_ARG;
-    }
-    if (!is_ptr_aligned(out, _Alignof(rgds_flex_skeleton_header_t))) {
+    if (!wire || !out || wire_bytes < RGDS_FLEX_SKELETON_HEADER_WIRE_BYTES ||
+        !is_ptr_aligned(out, _Alignof(rgds_flex_skeleton_header_t))) {
         return RGDS_ERR_INVALID_ARG;
     }
 
     rgds_flex_skeleton_header_t tmp;
     memset(&tmp, 0, sizeof(tmp));
-
-    /* N64 FlexSkeletonHeader (12B): SkeletonHeader (0x00..0x07), u8 dListCount (0x08). */
-    uint32_t seg_ptr = read_be32(wire + 0u);
-    tmp.limb_count = wire[4];
-    tmp.dlist_count = wire[8];
-
-    void* resolved = NULL;
-    rgds_status_t st = resolve_seg_ptr(
-        seg_ptr, (size_t)tmp.limb_count * sizeof(void*), sizeof(void*), resolve_fn, user_ctx, &resolved);
+    rgds_status_t st = rgds_recon_skeleton_header(
+        wire, RGDS_SKELETON_HEADER_WIRE_BYTES, &tmp.sh, resolve_fn, user_ctx);
     if (st != RGDS_OK) {
         memset(out, 0, sizeof(*out));
         return st;
     }
-    tmp.segment = (void**)resolved;
-    *out = tmp;
+    tmp.dlist_count = wire[8];
+    memcpy(out, &tmp, sizeof(tmp));
     return RGDS_OK;
 }
 
@@ -461,6 +465,7 @@ rgds_status_t rgds_recon_scene_cmds(
 }
 
 rgds_status_t rgds_recon_path_list(
+    rgds_game_family_t family,
     const uint8_t* wire,
     size_t wire_bytes,
     rgds_path_t* out_paths,
@@ -468,33 +473,43 @@ rgds_status_t rgds_recon_path_list(
     size_t* out_path_count,
     rgds_recon_ptr_resolve_fn resolve_fn,
     void* user_ctx) {
-    if (wire == NULL || wire_bytes == 0u || (wire_bytes % RGDS_PATH_WIRE_BYTES) != 0u) {
+    if ((family != RGDS_GAME_FAMILY_OOT && family != RGDS_GAME_FAMILY_MM) ||
+        !wire || !wire_bytes || wire_bytes % RGDS_PATH_WIRE_BYTES) {
         return RGDS_ERR_INVALID_ARG;
     }
     size_t count = wire_bytes / RGDS_PATH_WIRE_BYTES;
-    if (out_path_count != NULL) {
-        *out_path_count = count;
+    if (count > SIZE_MAX / sizeof(rgds_path_t)) {
+        return RGDS_ERR_RESOURCE_LIMIT;
     }
-    if (out_paths == NULL) {
-        return RGDS_OK;
-    }
-    if (!is_ptr_aligned(out_paths, _Alignof(rgds_path_t)) || count > max_paths) {
-        return (count > max_paths) ? RGDS_ERR_RESOURCE_LIMIT : RGDS_ERR_INVALID_ARG;
-    }
-
-    for (size_t i = 0u; i < count; i++) {
-        uint8_t pt_count = wire[i * RGDS_PATH_WIRE_BYTES];
-        uint32_t pts_seg = read_be32(wire + i * RGDS_PATH_WIRE_BYTES + 4u);
-        void* resolved = NULL;
-        rgds_status_t st = resolve_seg_ptr(
-            pts_seg, (size_t)pt_count * sizeof(rgds_vec3s_t), 2u, resolve_fn, user_ctx, &resolved);
-        if (st != RGDS_OK) {
-            memset(out_paths, 0, count * sizeof(rgds_path_t));
-            return st;
+    /* Validate count/pointer consistency even when measuring storage. */
+    for (size_t i = 0u; i < count; ++i) {
+        const uint8_t* row = wire + i * RGDS_PATH_WIRE_BYTES;
+        if (row[0] && !read_be32(row + 4u)) {
+            return RGDS_ERR_INVALID_ARG;
         }
-        out_paths[i].count = pt_count;
-        out_paths[i].points = (rgds_vec3s_t*)resolved;
     }
+    if (out_paths != NULL) {
+        if (count > max_paths) return RGDS_ERR_RESOURCE_LIMIT;
+        if (!is_ptr_aligned(out_paths, _Alignof(rgds_path_t))) return RGDS_ERR_INVALID_ARG;
+        memset(out_paths, 0, count * sizeof(*out_paths));
+        for (size_t i = 0u; i < count; ++i) {
+            const uint8_t* row = wire + i * RGDS_PATH_WIRE_BYTES;
+            void* resolved = NULL;
+            rgds_status_t st = resolve_seg_ptr(read_be32(row + 4u),
+                (size_t)row[0] * sizeof(rgds_vec3s_t), 2u, resolve_fn, user_ctx, &resolved);
+            if (st != RGDS_OK) {
+                memset(out_paths, 0, count * sizeof(*out_paths));
+                return st;
+            }
+            out_paths[i].count = row[0];
+            if (family == RGDS_GAME_FAMILY_MM) {
+                out_paths[i].additional_path_index = row[1];
+                out_paths[i].custom_value = read_be_s16(row + 2u);
+            }
+            out_paths[i].points = resolved;
+        }
+    }
+    if (out_path_count != NULL) *out_path_count = count;
     return RGDS_OK;
 }
 
@@ -578,18 +593,16 @@ static const rgds_message_opcode_arg_t s_oot_msg_opcodes[] = {
     {0x1Eu, 1u}, /* HIGHSCORE */
 };
 
+/* MM NES control bytes from the pinned donor message_data_fmt_nes.h.
+ * Colors and TEXT_SPEED are single bytes; the regular message header is
+ * 11 bytes and MESSAGE_END is 0xBF. Staff messages use another profile. */
 static const rgds_message_opcode_arg_t s_mm_msg_opcodes[] = {
-    {0x05u, 1u}, /* COLOR */
-    {0x06u, 1u}, /* SHIFT */
-    {0x07u, 2u}, /* TEXTID */
-    {0x0Cu, 2u}, /* BOX_BREAK_DELAY (2B in MM) */
-    {0x0Eu, 1u}, /* FADE */
-    {0x11u, 2u}, /* FADE2 */
-    {0x12u, 2u}, /* SFX */
-    {0x13u, 1u}, /* ITEM_ICON */
-    {0x14u, 1u}, /* TEXT_SPEED */
-    {0x15u, 3u}, /* BACKGROUND */
-    {0x1Eu, 1u}, /* HIGHSCORE */
+    {0x14u, 1u}, /* SHIFT */
+    {0x1Bu, 2u}, /* BOX_BREAK_DELAYED */
+    {0x1Cu, 2u}, /* FADE */
+    {0x1Du, 2u}, /* FADE_SKIPPABLE */
+    {0x1Eu, 2u}, /* SFX */
+    {0x1Fu, 2u}, /* DELAY */
 };
 
 rgds_status_t rgds_message_profile_default(
@@ -601,13 +614,15 @@ rgds_status_t rgds_message_profile_default(
     if (family == RGDS_GAME_FAMILY_OOT) {
         out_profile->family = RGDS_GAME_FAMILY_OOT;
         out_profile->end_marker = RGDS_MSG_END_DEFAULT;
+        out_profile->header_bytes = 0u;
         out_profile->opcodes = s_oot_msg_opcodes;
         out_profile->opcode_count = sizeof(s_oot_msg_opcodes) / sizeof(s_oot_msg_opcodes[0]);
         return RGDS_OK;
     }
     if (family == RGDS_GAME_FAMILY_MM) {
         out_profile->family = RGDS_GAME_FAMILY_MM;
-        out_profile->end_marker = RGDS_MSG_END_DEFAULT;
+        out_profile->end_marker = RGDS_MM_NES_MSG_END;
+        out_profile->header_bytes = RGDS_MM_NES_MSG_HEADER_BYTES;
         out_profile->opcodes = s_mm_msg_opcodes;
         out_profile->opcode_count = sizeof(s_mm_msg_opcodes) / sizeof(s_mm_msg_opcodes[0]);
         return RGDS_OK;
@@ -641,7 +656,11 @@ rgds_status_t rgds_recon_message_payload(
         return RGDS_ERR_INVALID_ARG;
     }
 
-    size_t pos = 0u;
+    if (profile->header_bytes >= wire_bytes || profile->opcode_count > 256u ||
+        (profile->opcode_count && !profile->opcodes)) {
+        return RGDS_ERR_INVALID_ARG;
+    }
+    size_t pos = profile->header_bytes;
     bool found_end = false;
     while (pos < wire_bytes) {
         uint8_t b = wire[pos++];
@@ -659,16 +678,11 @@ rgds_status_t rgds_recon_message_payload(
         return RGDS_ERR_INVALID_ARG;
     }
 
-    if (out_len != NULL) {
-        *out_len = pos;
+    if (out_bytes != NULL) {
+        if (pos > max_bytes) return RGDS_ERR_RESOURCE_LIMIT;
+        memmove(out_bytes, wire, pos);
     }
-    if (out_bytes == NULL) {
-        return RGDS_OK;
-    }
-    if (pos > max_bytes) {
-        return RGDS_ERR_RESOURCE_LIMIT;
-    }
-    memcpy(out_bytes, wire, pos);
+    if (out_len != NULL) *out_len = pos;
     return RGDS_OK;
 }
 

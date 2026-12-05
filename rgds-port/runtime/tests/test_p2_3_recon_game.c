@@ -65,13 +65,38 @@ static rgds_status_t mock_resolve_ptr(
     return RGDS_ERR_INVALID_ARG;
 }
 
+/* Field layouts transcribed from the pinned donor declarations, not from
+ * N64-size comments: MM z64animation.h (99c1f702), z64path.h (b2de0118),
+ * OoT animation.h (fdf14843), path.h (56918762).
+ * Compile the native shapes to detect LP64 padding/offset drift. */
+typedef struct donor_skeleton_s {
+    void** segment;
+    uint8_t limbCount;
+} donor_skeleton_t;
+typedef struct donor_flex_s {
+    donor_skeleton_t sh;
+    uint8_t dListCount;
+} donor_flex_t;
+typedef struct donor_mm_path_s {
+    uint8_t count;
+    uint8_t additionalPathIndex;
+    int16_t customValue;
+    rgds_vec3s_t* points;
+} donor_mm_path_t;
+typedef struct donor_oot_path_s {
+    uint8_t count;
+    rgds_vec3s_t* points;
+} donor_oot_path_t;
+
 static void test_lp64_sizes_and_alignments(void) {
     assert(sizeof(rgds_vec3s_t) == 6u);
     assert(sizeof(rgds_collision_header_t) == 72u);
     assert(_Alignof(rgds_collision_header_t) == 8u);
     assert(sizeof(rgds_skeleton_header_t) == 16u);
     assert(_Alignof(rgds_skeleton_header_t) == 8u);
-    assert(sizeof(rgds_flex_skeleton_header_t) == 16u);
+    assert(sizeof(rgds_flex_skeleton_header_t) == 24u);
+    assert(sizeof(rgds_flex_skeleton_header_t) == sizeof(donor_flex_t));
+    assert(offsetof(rgds_flex_skeleton_header_t, dlist_count) == offsetof(donor_flex_t, dListCount));
     assert(_Alignof(rgds_flex_skeleton_header_t) == 8u);
     assert(sizeof(rgds_standard_limb_t) == 16u);
     assert(_Alignof(rgds_standard_limb_t) == 8u);
@@ -82,6 +107,12 @@ static void test_lp64_sizes_and_alignments(void) {
     assert(sizeof(rgds_scene_cmd_t) == 8u);
     assert(_Alignof(rgds_scene_cmd_t) == 8u);
     assert(sizeof(rgds_path_t) == 16u);
+    assert(sizeof(rgds_path_t) == sizeof(donor_mm_path_t));
+    assert(sizeof(rgds_path_t) == sizeof(donor_oot_path_t));
+    assert(offsetof(rgds_path_t, additional_path_index) == offsetof(donor_mm_path_t, additionalPathIndex));
+    assert(offsetof(rgds_path_t, custom_value) == offsetof(donor_mm_path_t, customValue));
+    assert(offsetof(rgds_path_t, points) == offsetof(donor_mm_path_t, points));
+    assert(offsetof(rgds_path_t, points) == offsetof(donor_oot_path_t, points));
     assert(_Alignof(rgds_path_t) == 8u);
     assert(sizeof(rgds_message_table_entry_t) == 16u);
     assert(_Alignof(rgds_message_table_entry_t) == 8u);
@@ -145,6 +176,12 @@ static void test_collision_header(rgds_arena_t* arena) {
     assert(out.vtx_list == NULL && out.water_boxes == NULL);
     rctx.fail_seg_addr = 0u;
 
+    rctx.targets[3].size = 8u; /* N64 BgCamInfo, too small for LP64 */
+    assert(rgds_recon_collision_header(wire, sizeof(wire), &out, mock_resolve_ptr, &rctx) == RGDS_ERR_INVALID_ARG);
+    rctx.targets[3].size = 16u;
+    write_be32(wire + 16u, 0u); /* positive vertex count without vertices */
+    assert(rgds_recon_collision_header(wire, sizeof(wire), &out, mock_resolve_ptr, &rctx) == RGDS_ERR_INVALID_ARG);
+    write_be32(wire + 16u, 0x06001000u);
     rctx.return_null = 1;
     assert(rgds_recon_collision_header(wire, sizeof(wire), &out, mock_resolve_ptr, &rctx) == RGDS_ERR_BAD_STATE);
 }
@@ -175,11 +212,20 @@ static void test_skeleton_and_limbs(rgds_arena_t* arena) {
     uint8_t flex_wire[12] = {0};
     write_be32(flex_wire + 0u, 0x06000110u);
     flex_wire[4] = 2u;
+    flex_wire[5] = 0xEEu; /* N64 padding is NOT dListCount */
     flex_wire[8] = 5u;
     rgds_flex_skeleton_header_t flex;
     assert(rgds_recon_flex_skeleton_header(flex_wire, sizeof(flex_wire), &flex, mock_resolve_ptr, &rctx) == RGDS_OK);
-    assert(flex.segment == (void**)limb_table_buf && flex.limb_count == 2u && flex.dlist_count == 5u);
+    assert(flex.sh.segment == (void**)limb_table_buf && flex.sh.limb_count == 2u && flex.dlist_count == 5u);
+    donor_flex_t ref_flex;
+    memset(&ref_flex, 0, sizeof(ref_flex));
+    ref_flex.sh.segment = limb_table_buf;
+    ref_flex.sh.limbCount = 2u;
+    ref_flex.dListCount = 5u;
+    assert(!memcmp(&flex, &ref_flex, sizeof(flex)));
     assert(rgds_recon_flex_skeleton_header(flex_wire, 11u, &flex, mock_resolve_ptr, &rctx) == RGDS_ERR_INVALID_ARG);
+    write_be32(flex_wire, 0u);
+    assert(rgds_recon_flex_skeleton_header(flex_wire, sizeof(flex_wire), &flex, mock_resolve_ptr, &rctx) == RGDS_ERR_INVALID_ARG);
 
     /* StandardLimb */
     uint8_t limb_wire[12] = {0};
@@ -296,15 +342,34 @@ static void test_scene_path_cutscene(rgds_arena_t* arena) {
     /* Path[] */
     uint8_t path_wire[16] = {0};
     path_wire[0] = 3u;
+    path_wire[1] = 0xffu;
+    write_be16(path_wire + 2u, (uint16_t)(int16_t)-1234);
     write_be32(path_wire + 4u, 0x02000040u);
     path_wire[8] = 4u;
+    path_wire[9] = 0u;
+    write_be16(path_wire + 10u, 1234u);
     write_be32(path_wire + 12u, 0x02000050u);
     rgds_path_t paths[2];
     size_t path_cnt = 0u;
-    assert(rgds_recon_path_list(path_wire, sizeof(path_wire), paths, 2u, &path_cnt, mock_resolve_ptr, &rctx) == RGDS_OK);
+    assert(rgds_recon_path_list(RGDS_GAME_FAMILY_OOT, path_wire, sizeof(path_wire), paths, 2u, &path_cnt, mock_resolve_ptr, &rctx) == RGDS_OK);
     assert(path_cnt == 2u && paths[0].count == 3u && paths[0].points == (rgds_vec3s_t*)room_buf);
     assert(paths[1].count == 4u && paths[1].points == (rgds_vec3s_t*)pts_buf);
-    assert(rgds_recon_path_list(path_wire, 12u, paths, 2u, &path_cnt, mock_resolve_ptr, &rctx) == RGDS_ERR_INVALID_ARG);
+    assert(paths[0].additional_path_index == 0 && paths[0].custom_value == 0);
+    assert(rgds_recon_path_list(RGDS_GAME_FAMILY_MM, path_wire, sizeof(path_wire), paths, 2u, &path_cnt, mock_resolve_ptr, &rctx) == RGDS_OK);
+    donor_mm_path_t ref_path;
+    memset(&ref_path, 0, sizeof(ref_path));
+    ref_path.count = 3;
+    ref_path.additionalPathIndex = 0xff;
+    ref_path.customValue = -1234;
+    ref_path.points = room_buf;
+    assert(!memcmp(&paths[0], &ref_path, sizeof(ref_path)));
+    assert(paths[1].additional_path_index == 0 && paths[1].custom_value == 1234);
+    path_cnt = 99;
+    assert(rgds_recon_path_list(RGDS_GAME_FAMILY_MM, path_wire, sizeof(path_wire), paths, 1u, &path_cnt, mock_resolve_ptr, &rctx) == RGDS_ERR_RESOURCE_LIMIT && path_cnt == 99);
+    assert(rgds_recon_path_list((rgds_game_family_t)99, path_wire, sizeof(path_wire), paths, 2u, &path_cnt, mock_resolve_ptr, &rctx) == RGDS_ERR_INVALID_ARG);
+    write_be32(path_wire + 12u, 0u);
+    assert(rgds_recon_path_list(RGDS_GAME_FAMILY_MM, path_wire, sizeof(path_wire), NULL, 0u, &path_cnt, mock_resolve_ptr, &rctx) == RGDS_ERR_INVALID_ARG);
+    assert(rgds_recon_path_list(RGDS_GAME_FAMILY_OOT, path_wire, 12u, paths, 2u, &path_cnt, mock_resolve_ptr, &rctx) == RGDS_ERR_INVALID_ARG);
 
     /* Cutscene */
     uint8_t cs_wire[12];
@@ -344,28 +409,42 @@ static void test_messages_oot_and_mm(rgds_arena_t* arena) {
     assert(entries[0].text_id == 0x0001u && entries[0].type_pos == 0x10u && entries[0].segment == (const char*)msg0_buf);
     assert(entries[1].text_id == 0x0002u && entries[1].type_pos == 0x20u && entries[1].segment == (const char*)msg1_buf);
 
-    /* Parameterized OoT vs MM MessagePayload: opcode 0x0C takes 1 arg in OoT vs 2 args in MM */
+    /* Actual donor NES formats; MM header/argument 0xBF is not END. */
     rgds_message_profile_t oot_prof, mm_prof;
     assert(rgds_message_profile_default(RGDS_GAME_FAMILY_OOT, &oot_prof) == RGDS_OK);
     assert(rgds_message_profile_default(RGDS_GAME_FAMILY_MM, &mm_prof) == RGDS_OK);
-    assert(oot_prof.end_marker == 0x02u && mm_prof.end_marker == 0x02u);
+    assert(oot_prof.end_marker == 0x02u && oot_prof.header_bytes == 0u);
+    assert(mm_prof.end_marker == 0xBFu && mm_prof.header_bytes == 11u);
 
-    const uint8_t payload[] = {0x0Cu, 0x01u, 0x02u, 0x41u, 0x02u};
-    uint8_t out_msg[16];
+    const uint8_t oot[] = {0x07u, 0x02u, 0x12u, 0x41u, 0x02u, 0xFFu};
+    const uint8_t mm[] = {
+        0xBFu, 0x02u, 0xBFu, 0, 0, 0, 0, 0, 0, 0, 0, /* 11-byte header */
+        0x02u, 0x0Au, 0x0Cu, 0x41u, /* color, text speed, fairy count, text */
+        0x14u, 0xBFu, /* SHIFT */
+        0x1Bu, 0xBFu, 0x02u, /* BOX_BREAK_DELAYED */
+        0x1Cu, 0x00u, 0xBFu, /* FADE */
+        0x1Du, 0xBFu, 0x00u, /* FADE_SKIPPABLE */
+        0x1Eu, 0xBFu, 0x00u, /* SFX */
+        0x1Fu, 0x02u, 0xBFu, /* DELAY */
+        0xC1u, 0x42u, 0xBFu, 0xFFu
+    };
+    uint8_t out_msg[64];
     size_t out_len = 0u;
-    /* In OoT: 0x0C + 1B arg (0x01), then 0x02 is END -> len 3 */
-    assert(rgds_recon_message_payload(payload, sizeof(payload), &oot_prof, out_msg, sizeof(out_msg), &out_len) == RGDS_OK);
-    assert(out_len == 3u);
-    /* In MM: 0x0C + 2B arg (0x01, 0x02), then 0x41, then 0x02 is END -> len 5 */
-    assert(rgds_recon_message_payload(payload, sizeof(payload), &mm_prof, out_msg, sizeof(out_msg), &out_len) == RGDS_OK);
-    assert(out_len == 5u);
-
-    /* Negative: missing 0x02 END terminator, or truncated opcode argument */
-    const uint8_t unterminated[] = {0x48u, 0x65u, 0x6Cu, 0x6Cu, 0x6Fu};
-    assert(rgds_recon_message_payload(unterminated, sizeof(unterminated), &oot_prof, out_msg, sizeof(out_msg), &out_len) == RGDS_ERR_INVALID_ARG);
-    const uint8_t trunc_op[] = {0x15u, 0x01u, 0x02u}; /* BACKGROUND needs 3 args */
+    assert(rgds_recon_message_payload(oot, sizeof(oot), &oot_prof, out_msg, sizeof(out_msg), &out_len) == RGDS_OK);
+    assert(out_len == 5u && !memcmp(oot, out_msg, out_len));
+    assert(rgds_recon_message_payload(mm, sizeof(mm), &mm_prof, out_msg, sizeof(out_msg), &out_len) == RGDS_OK);
+    assert(out_len == sizeof(mm)-1 && !memcmp(mm, out_msg, out_len));
+    memset(out_msg, 0xCC, sizeof(out_msg)); out_len = 99;
+    assert(rgds_recon_message_payload(mm, sizeof(mm), &mm_prof, out_msg, 4u, &out_len) == RGDS_ERR_RESOURCE_LIMIT);
+    assert(out_msg[0] == 0xCC && out_len == 99);
+    assert(rgds_recon_message_payload(mm, 11u, &mm_prof, out_msg, sizeof(out_msg), &out_len) == RGDS_ERR_INVALID_ARG);
+    assert(rgds_recon_message_payload(mm, sizeof(mm)-2u, &mm_prof, out_msg, sizeof(out_msg), &out_len) == RGDS_ERR_INVALID_ARG);
+    const uint8_t trunc_op[] = {0x15u, 0x01u, 0x02u};
     assert(rgds_recon_message_payload(trunc_op, sizeof(trunc_op), &oot_prof, out_msg, sizeof(out_msg), &out_len) == RGDS_ERR_INVALID_ARG);
-    assert(rgds_recon_message_payload(payload, sizeof(payload), &mm_prof, out_msg, 4u, &out_len) == RGDS_ERR_RESOURCE_LIMIT);
+    assert(out_msg[0] == 0xCC && out_len == 99);
+    rgds_message_profile_t invalid = mm_prof;
+    invalid.opcodes = NULL;
+    assert(rgds_recon_message_payload(mm, sizeof(mm), &invalid, out_msg, sizeof(out_msg), &out_len) == RGDS_ERR_INVALID_ARG);
 }
 
 static void test_audio_prep(rgds_arena_t* arena) {

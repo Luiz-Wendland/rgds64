@@ -31,7 +31,9 @@ extern "C" {
 #define RGDS_SCENE_CMD_END_OPCODE 0x14u
 #define RGDS_PATH_WIRE_BYTES 8u
 #define RGDS_MSG_TABLE_ENTRY_WIRE_BYTES 8u
-#define RGDS_MSG_END_DEFAULT 0x02u
+#define RGDS_MSG_END_DEFAULT 0x02u /* OoT non-wide */
+#define RGDS_MM_NES_MSG_END 0xBFu
+#define RGDS_MM_NES_MSG_HEADER_BYTES 11u
 #define RGDS_AUDIO_TABLE_ENTRY_WIRE_BYTES 16u
 #define RGDS_SOUNDFONT_WIRE_BYTES 20u
 #define RGDS_AUDIO_PREP_ALIGN 16u
@@ -61,8 +63,9 @@ typedef struct rgds_skeleton_header_s {
 } rgds_skeleton_header_t;
 
 typedef struct rgds_flex_skeleton_header_s {
-    void** segment;
-    uint8_t limb_count;
+    /* Donor FlexSkeletonHeader embeds the entire SkeletonHeader, including
+     * its tail padding. On LP64 dlist_count is at 16, not 9. */
+    rgds_skeleton_header_t sh;
     uint8_t dlist_count;
 } rgds_flex_skeleton_header_t;
 
@@ -98,6 +101,9 @@ typedef struct rgds_scene_reloc_s {
 
 typedef struct rgds_path_s {
     uint8_t count;
+    /* MM fields; deterministic zero in the OoT padding bytes. */
+    uint8_t additional_path_index;
+    int16_t custom_value;
     rgds_vec3s_t* points;
 } rgds_path_t;
 
@@ -120,6 +126,7 @@ typedef struct rgds_message_opcode_arg_s {
 typedef struct rgds_message_profile_s {
     rgds_game_family_t family;
     uint8_t end_marker;
+    uint8_t header_bytes;
     const rgds_message_opcode_arg_t* opcodes;
     size_t opcode_count;
 } rgds_message_profile_t;
@@ -235,7 +242,9 @@ rgds_status_t rgds_recon_scene_cmds(
     size_t max_relocs,
     size_t* out_reloc_count);
 
+/* The family is mandatory: MM uses bytes which are padding in OoT. */
 rgds_status_t rgds_recon_path_list(
+    rgds_game_family_t family,
     const uint8_t* wire,
     size_t wire_bytes,
     rgds_path_t* out_paths,
@@ -261,6 +270,8 @@ rgds_status_t rgds_recon_message_table(
     rgds_recon_ptr_resolve_fn resolve_fn,
     void* user_ctx);
 
+/* Regular non-wide US/NES messages only. Staff and JP/wide streams require
+ * an explicit different profile. MM regular messages have an 11-byte header. */
 rgds_status_t rgds_message_profile_default(
     rgds_game_family_t family,
     rgds_message_profile_t* out_profile);

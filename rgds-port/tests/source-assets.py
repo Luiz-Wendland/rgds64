@@ -67,7 +67,7 @@ assert dl_entry["final_validation"]["distributable_clean"] is True
 assert entries["gSynthCol"]["declaration"]["wire_bytes"] == 44
 assert entries["gSynthCol"]["declaration"]["native_bytes"] == 72
 assert entries["gSynthSkel"]["declaration"]["wire_bytes"] == 12
-assert entries["gSynthSkel"]["declaration"]["native_bytes"] == 16
+assert entries["gSynthSkel"]["declaration"]["native_bytes"] == 24
 assert entries["gSynthLimb0"]["declaration"]["wire_bytes"] == 12
 assert entries["gSynthLimb0"]["declaration"]["native_bytes"] == 16
 assert entries["gSynthLimbTable"]["declaration"]["wire_bytes"] == 8
@@ -101,7 +101,8 @@ struct.pack_into(">hhhhhhH2xIH2xIIIH2xI", obj_buf, 0xC0,
                  -100, -100, -100, 100, 100, 100,
                  4, 0x06001000, 2, 0x06001040, 0x06001080, 0x060010C0, 1, 0x06001100)
 # gSynthSkel (12 bytes at 0xF0)
-struct.pack_into(">IBB2x", obj_buf, 0xF0, 0x06000110, 2, 1)
+struct.pack_into(">IB3xB3x", obj_buf, 0xF0, 0x06000110, 2, 1)
+obj_buf[0xF5] = 0xEE  # padding, not dListCount
 # gSynthLimb0 (12 bytes at 0x100)
 struct.pack_into(">hhhBBi", obj_buf, 0x100, 1, 2, 3, 1, 0xff, 0x06000050)
 # gSynthLimbTable (8 bytes at 0x110)
@@ -114,7 +115,7 @@ struct.pack_into(">h2xI", obj_buf, 0x130, 16, 0x04003000)
 scene_buf = bytearray(0x60)
 struct.pack_into(">II", scene_buf, 0x0, 0x01000000, 0x02000040)
 struct.pack_into(">II", scene_buf, 0x8, 0x14000000, 0x00000000)  # SCENE_CMD_END
-struct.pack_into(">B3xIB3xI", scene_buf, 0x20, 3, 0x02000040, 4, 0x02000050)
+struct.pack_into(">BBhIBBhI", scene_buf, 0x20, 3, 0xff, -1234, 0x02000040, 4, 0, 1234, 0x02000050)
 
 msg_buf = bytearray(0x40)
 struct.pack_into(">HBxIHBxI", msg_buf, 0x0, 0x0001, 0x00, 0x07000010, 0x0002, 0x01, 0x07000020)
@@ -130,7 +131,7 @@ segments = {
     "SynthSoundfont_0": b"\xAA\xBB\xCC\xDD",
 }
 
-reconstructor = sa.FirstBootReconstructor(lambda seg: segments[seg])
+reconstructor = sa.FirstBootReconstructor(lambda seg: segments[seg], family="oot")
 known = set(entries.keys())
 
 for sym in ("gSynthTlut", "gSynthCiTex", "gSynthVtx", "gSynthDl", "gSynthMtx",
@@ -147,11 +148,45 @@ for sym in ("gSynthTlut", "gSynthCiTex", "gSynthVtx", "gSynthDl", "gSynthMtx",
     elif sym == "gSynthDl":
         assert len(native) == 24 and len(updated["reconstructed_content"]["resolved_relocations"]) == 2
     elif sym == "gSynthCol":
-        assert len(native) == 72 and len(updated["reconstructed_content"]["resolved_relocations"]) == 5
+        assert len(native) == 72
+        assert updated["reconstructed_content"]["resolved_relocations"] == [
+            {"field": "vtxList", "segmented_addr": "0x6001000"},
+            {"field": "polyList", "segmented_addr": "0x6001040"},
+            {"field": "surfaceTypeList", "segmented_addr": "0x6001080"},
+            {"field": "bgCamList", "segmented_addr": "0x60010c0"},
+            {"field": "waterBoxes", "segmented_addr": "0x6001100"},
+        ]
+    elif sym == "gSynthSkel":
+        assert native == struct.pack("<QB7xB7x", 0x06000110, 2, 1)
+    elif sym == "gSynthPath":
+        assert native == struct.pack("<B7xQB7xQ", 3, 0x02000040, 4, 0x02000050)
     elif sym == "gSynthScene":
         assert len(native) == 16
     elif sym == "gSynthMsg0":
         assert native == b"HELLO\x02"
+
+# Family-specific Path fields and regular MM/NES message framing.
+mm_recon = sa.FirstBootReconstructor(lambda seg: segments[seg], family="mm")
+_, native = mm_recon.reconstruct(entries["gSynthPath"])
+assert native == struct.pack("<BBh4xQBBh4xQ", 3, 0xff, -1234, 0x02000040, 4, 0, 1234, 0x02000050)
+def reject_layout(fn):
+    try:
+        fn()
+    except ValueError:
+        return
+    raise AssertionError("invalid layout accepted")
+
+reject_layout(lambda: sa.FirstBootReconstructor(lambda seg: segments[seg]).reconstruct(entries["gSynthPath"]))
+oot_msg = bytes([0x07, 0x02, 0x12, 0x41, 0x02, 0xff])
+mm_msg = bytes([0xbf, 0x02, 0xbf] + [0]*8 + [0x02, 0x0a, 0x0c, 0x41,
+    0x14, 0xbf, 0x1b, 0xbf, 0x02, 0x1c, 0, 0xbf, 0x1d, 0xbf, 0,
+    0x1e, 0xbf, 0, 0x1f, 0x02, 0xbf, 0xc1, 0x42, 0xbf, 0xff])
+for family, msg in (("oot", oot_msg), ("mm", mm_msg)):
+    padded = bytes(0x10) + msg
+    _, native = sa.FirstBootReconstructor(lambda _: padded, family=family).reconstruct(entries["gSynthMsg0"])
+    assert native == msg[:-1]
+    reject_layout(lambda: sa.FirstBootReconstructor(lambda _: padded[:-2], family=family).reconstruct(entries["gSynthMsg0"]))
+reject_layout(lambda: sa.FirstBootReconstructor(lambda _: bytes(0x10) + mm_msg[:11], family="mm").reconstruct(entries["gSynthMsg0"]))
 
 # Native texture word width follows reviewed declaration alignment, not bpp.
 tex32 = sa.parse_public_xml(b'<Root><File Name="u32_tex" Segment="6"><Texture Name="gWord32" Format="i8" Width="8" Height="1" Offset="0x4"/></File></Root>', "u32_tex")[0]
@@ -202,9 +237,9 @@ else:
 # 4d. Message without 0x02 terminator
 bad_msg_seg = dict(segments, synth_msg=b"\x00" * 0x40)
 try:
-    sa.FirstBootReconstructor(lambda s: bad_msg_seg[s]).reconstruct(entries["gSynthMsg0"])
+    sa.FirstBootReconstructor(lambda s: bad_msg_seg[s], family="oot").reconstruct(entries["gSynthMsg0"])
 except ValueError as exc:
-    assert "0x02" in str(exc)
+    assert "END terminator" in str(exc)
 else:
     raise AssertionError("accepted message without END terminator")
 
@@ -224,6 +259,7 @@ with tempfile.TemporaryDirectory() as tmp:
     c_file = Path(tmp) / "lp64_layouts.c"
     c_file.write_text("""
 #include <stdint.h>
+#include <stddef.h>
 typedef int16_t s16; typedef uint16_t u16; typedef uint8_t u8; typedef uint32_t u32;
 typedef struct { s16 x, y, z; } Vec3s;
 typedef struct {
@@ -234,14 +270,20 @@ typedef struct {
     u16 numWaterBoxes; void *waterBoxes;
 } CollisionHeader;
 typedef struct { void **segment; u8 limbCount; } SkeletonHeader;
-typedef struct { void **segment; u8 limbCount; u8 dListCount; } FlexSkeletonHeader;
+typedef struct { SkeletonHeader sh; u8 dListCount; } FlexSkeletonHeader;
+typedef struct { u8 count; Vec3s* points; } OotPath;
+typedef struct { u8 count; u8 additionalPathIndex; s16 customValue; Vec3s* points; } MmPath;
 typedef struct { Vec3s jointPos; u8 child; u8 sibling; void *dList; } StandardLimb;
 typedef struct { s16 frameCount; s16 *frameData; void *jointIndices; u16 staticIndexMax; } AnimationHeader;
 typedef struct { s16 frameCount; void *segment; } LinkAnimationHeader;
 typedef struct { u16 textId; u8 typePos; const char *segment; } MessageTableEntry;
 _Static_assert(sizeof(CollisionHeader) == 72, "CollisionHeader LP64");
 _Static_assert(sizeof(SkeletonHeader) == 16, "SkeletonHeader LP64");
-_Static_assert(sizeof(FlexSkeletonHeader) == 16, "FlexSkeletonHeader LP64");
+_Static_assert(sizeof(FlexSkeletonHeader) == 24, "FlexSkeletonHeader LP64");
+_Static_assert(offsetof(FlexSkeletonHeader, dListCount) == 16, "FlexSkeletonHeader dListCount");
+_Static_assert(sizeof(OotPath) == 16 && offsetof(OotPath, points) == 8, "OoT Path LP64");
+_Static_assert(sizeof(MmPath) == 16 && offsetof(MmPath, points) == 8, "MM Path LP64");
+_Static_assert(offsetof(MmPath, additionalPathIndex) == 1 && offsetof(MmPath, customValue) == 2, "MM Path fields");
 _Static_assert(sizeof(StandardLimb) == 16, "StandardLimb LP64");
 _Static_assert(sizeof(AnimationHeader) == 32, "AnimationHeader LP64");
 _Static_assert(sizeof(LinkAnimationHeader) == 16, "LinkAnimationHeader LP64");

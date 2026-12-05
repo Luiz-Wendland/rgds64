@@ -147,9 +147,10 @@ def run_c_tests(tmp: Path):
 
     # Compile both the original graphics reconstruction suite and the new
     # compiler-array parity fixture against the full runtime implementation.
-    for name in ("test_p2_3_recon_gfx", "test_texture_storage"):
+    for name in ("test_p2_3_recon_gfx", "test_texture_storage", "test_p2_3_recon_game"):
         units = [str(p) for p in RUNTIME_C_UNITS[:-1]] + [
             str(ROOT / "runtime/src/rgds_recon_gfx.c"),
+            str(ROOT / "runtime/src/rgds_recon_game.c"),
             str(ROOT / f"runtime/tests/{name}.c")]
         host = tmp / (name + "_host")
         subprocess.run(["cc", "-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
