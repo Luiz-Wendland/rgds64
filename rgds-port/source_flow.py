@@ -194,6 +194,8 @@ def evidence(tree):
         ("interpolation.tags","port/include/port_interp.h","PORT_INTERP_TAG"),
         ("abi.legacy-n64-scalars","include/PR/ultratypes.h","typedef unsigned long          u32;"),
         ("abi.legacy-n64-scalars","include/ultra64/ultratypes.h","typedef unsigned long          u32;"),
+        ("abi.legacy-pointer-limits","include/libc/stdint.h","#define UINTPTR_MAX"),
+        ("address.mixed-segment-resolver","port/include/segmented_address.h","PortSegmentedToVirtual(uintptr_t addr)"),
         ("matrix.gu-pack","port/src/libultra_mgu/mtxutil.c","void guMtxF2L("),
         ("matrix.gu-pack","src/libultra/gu/mtxutil.c","void guMtxF2L("),
         ("gbi.texrect","include/PR/gbi.h","} TexRect;"),
@@ -337,7 +339,7 @@ def plan(r,rules,lock,source):
         try:
             require(all(k in lock["detected"]["capabilities"] for k in rule["requires"]),
                     "required capability missing")
-            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1"),"unimplemented rule")
+            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@1"),"unimplemented rule")
             completed={x["rule"] for x in rows if x["status"] in ("applicable","already-adapted")}
             require(all(n in completed for n in rule.get("depends_on",[])),"rule dependency missing or blocked")
             choices=[c for c in rule["contexts"] if c["commit"]==r["source"]["commit"]]
@@ -347,7 +349,7 @@ def plan(r,rules,lock,source):
             row["path"]=path
             require(path not in changes,"conflicting rule target")
             original=(source/path).read_bytes()
-            status,after,typedef=(contextual(original,ctx) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1")
+            status,after,typedef=(contextual(original,ctx) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@1")
                                   else texrect(original,ctx))
             row.update(status=status,before_blob=blob(original),after_blob=blob(after),
                        test_profile=ctx.get("layout","texrect-only"))
@@ -754,7 +756,100 @@ def extra_matrix_test(scratch,tree,source,row):
     return {"host_lp64":"PASS","negative_original":"PASS","ubsan":"PASS",
             "scope":"actual skin or MM fast writer with canonical gu packing and controlled trig inputs"},text
 
+def address_fixture(row):
+    if row["test_profile"]=="host-stdint":
+        return r'''
+#ifdef RGDS_SHADOW_STDINT
+#include <stdint.h>
+#else
+#include "include/libc/stdint.h"
+#endif
+_Static_assert(sizeof(uintptr_t)==8 && sizeof(intptr_t)==8,"host pointer width");
+_Static_assert(UINTPTR_MAX==UINT64_MAX && INTPTR_MAX==INT64_MAX && INTPTR_MIN==INT64_MIN,"host pointer limits");
+_Static_assert(sizeof(uint32_t)==4,"wire width");
+int main(void) {
+    uintptr_t wide=UINT64_C(0x123456789a);
+    return !(wide>UINT32_MAX && (uint32_t)wide==UINT32_C(0x3456789a));
+}
+'''.encode()
+    return r'''
+#define PORT_RGDS_NATIVE 1
+#include "port/include/segmented_address.h"
+#include <stdlib.h>
+#include <string.h>
+uintptr_t gSegments[16];
+static int calls;
+static uintptr_t next_addr(void) { calls++; return 0x01000004u; }
+_Static_assert(sizeof(uintptr_t)==8 && sizeof(uint32_t)==4,"LP64 and guest word");
+int main(int argc,char **argv) {
+    if(argc>1) {
+        if(strcmp(argv[1],"wide")==0)
+            return PortSegmentedToVirtual(UINT64_C(0x123456789a))!=0;
+        return PortSegmentedToVirtual(0x02000004u)!=0;
+    }
+    uint32_t word=0xfeedfaceu;
+    uintptr_t out=UINT64_C(0x1122334455667788);
+    const uintptr_t sentinel=out;
+    if(PortNativeAddressTryEncode(UINT64_C(0x123456789a),&word)||word!=0xfeedfaceu)return 1;
+    if(PortNativeAddressTryEncode(0x08000004u,&word)||word!=0xfeedfaceu)return 2;
+    if(PortNativeAddressTryEncode(0x80000000u,&word)||word!=0xfeedfaceu)return 3;
+    if(!PortNativeAddressTryEncode(0x7fffffffu,&word)||word!=0x7fffffffu)return 4;
+    if(!PortNativeAddressTryEncode(0,&word)||word!=0)return 5;
+    if(PortResolveGuestSegment(0x02000004u,&out)||out!=sentinel)return 6;
+    if(PortResolveAddressWord(0x80000004u,&out)||out!=sentinel)return 7;
+    if(PortResolveAddressWord(0xa0000004u,&out)||out!=sentinel)return 8;
+    gSegments[0]=0x10000000u; gSegments[1]=0x20000000u; gSegments[15]=0x7f000000u;
+    if(!PortResolveGuestSegment(0x00000001u,&out)||out!=0x10000001u)return 9;
+    if(!PortResolveGuestSegment(0x0fffffffu,&out)||out!=0x7fffffffu)return 10;
+    if(!PortResolveAddressWord(0,&out)||out!=0)return 11;
+    if(!PortResolveAddressWord(0x30000004u,&out)||out!=0x30000004u)return 12;
+    gSegments[2]=0x7ffffff0u; out=sentinel;
+    if(PortResolveGuestSegment(0x02000010u,&out)||out!=sentinel)return 13;
+    gSegments[2]=UINTPTR_MAX-4u;
+    if(PortResolveGuestSegment(0x02000008u,&out)||out!=sentinel)return 14;
+    gSegments[2]=0;
+    if((uintptr_t)SEGMENTED_TO_VIRTUAL(next_addr())!=0x20000004u || calls!=2)return 15;
+    void *p=malloc(1);
+    if(!p)return 16;
+    uintptr_t host=(uintptr_t)p;
+    int ok=(void*)host==p;
+    free(p);
+    return !ok;
+}
+'''.encode()
+
+def address_rule_test(scratch,tree,source,row):
+    text=address_fixture(row)
+    p=scratch/"address-fixture.c"; exe=scratch/"address-fixture"
+    p.write_bytes(text)
+    flags=["-std=gnu11","-Wall","-Wextra","-Werror","-O1",
+           "-fsanitize=undefined","-fno-sanitize-recover=undefined",
+           "-I",str(tree),"-I",str(tree/"include")]
+    subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)
+    if row["test_profile"]=="host-stdint":
+        subprocess.run(["cc",*flags,"-I",str(tree/"include/libc"),"-DRGDS_SHADOW_STDINT",
+                        str(p),"-o",str(exe)],check=True)
+        subprocess.run([str(exe)],check=True)
+        # The donor lacks the fixed-width declarations itself. Include the
+        # real stdint.h afterwards and assert the specific legacy limit first.
+        negative=scratch/"legacy-stdint.c"
+        negative.write_text('#include "include/libc/stdint.h"\n_Static_assert(UINTPTR_MAX==__UINTPTR_MAX__,"legacy pointer limit");\n')
+        bad=subprocess.run(["cc","-std=gnu11","-I",str(source),"-c",str(negative),
+                            "-o",str(scratch/"legacy.o")],capture_output=True,text=True)
+        require(bad.returncode!=0 and "legacy pointer limit" in bad.stderr,
+                "original header did not fail pointer-limit assertion")
+    else:
+        for arg in ("wide","unset"):
+            bad=subprocess.run([str(exe),arg],capture_output=True)
+            require(bad.returncode<0,"invalid mixed resolver did not trap: "+arg)
+    return {"host_lp64":"PASS","negative_original":"PASS" if row["test_profile"]=="host-stdint" else "NOT RUN",
+            "ubsan":"PASS","address_rejection":"PASS",
+            "scope":"actual hosted header or checked native segment boundary; no game memory mapping"},text
+
 def rule_test(typedef, scratch, tree, source, row):
+    if row["test_profile"] in ("host-stdint","address-segmented"):
+        return address_rule_test(scratch,tree,source,row)
     if row["test_profile"] in ("matrix-skin","matrix-mm-fast"):
         return extra_matrix_test(scratch,tree,source,row)
     if row["test_profile"] in ("matrix-decode","matrix-game"):

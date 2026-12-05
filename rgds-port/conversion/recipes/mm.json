@@ -23,7 +23,9 @@
     "matrix.renderer-decode@2",
     "matrix.game-pack@2",
     "matrix.skin-pack@1",
-    "matrix.mm-fast-pack@1"
+    "matrix.mm-fast-pack@1",
+    "abi.host-stdint@1",
+    "address.segmented-native@1"
   ],
   "dependencies": {
     "resolved": [],
@@ -40,6 +42,7 @@
     "FlashRAM",
     "MM masks/map/notebook and touch",
     "20 Hz logic and true frame interpolation",
-    "ROM-free full link, asset reconstruction, ELF/ZIP audit and hardware"
+    "ROM-free full link, asset reconstruction, ELF/ZIP audit and hardware",
+    "P1.3: native low address arena, checked GBI encoding at producers, physical address bridge, renderer segment consumers, object span bounds and serialized pointer census not yet integrated; PORT_RGDS_NATIVE address boundary currently exercised only in isolated probes."
   ]
 }

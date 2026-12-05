@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "version": 1,
+  "conflicts": [
+    "unsupported donor revision",
+    "changed source blob",
+    "missing prerequisite"
+  ],
+  "requires": [
+    "abi.legacy-pointer-limits"
+  ],
+  "id": "abi.host-stdint",
+  "depends_on": [
+    "abi.n64-scalars@1"
+  ],
+  "origin": {
+    "description": "Legacy donor stdint headers expose 32-bit pointer limits on LP64. Use the hosted SDK header for LP64 only, preserving the original non-LP64 source.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/include/libc/stdint.h",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/include/libc/stdint.h"
+    ]
+  },
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "include/libc/stdint.h",
+      "blob": "fdc16688e1eba4058b8b3ac316a7011b7545e438",
+      "layout": "host-stdint",
+      "edits": [
+        {
+          "before": "#ifndef LIBC_STDINT_H\n#define LIBC_STDINT_H\n\ntypedef signed long intptr_t;\ntypedef unsigned long uintptr_t;\n\n#define INT8_MIN    (-0x80)\n#define INT16_MIN   (-0x8000)\n#define INT32_MIN   (-0x80000000)\n#define INT64_MIN   (-0x8000000000000000)\n\n#define INT8_MAX    0x7F\n#define INT16_MAX   0x7FFF\n#define INT32_MAX   0x7FFFFFFF\n#define INT64_MAX   0x7FFFFFFFFFFFFFFF\n\n#define UINT8_MAX   0xFF\n#define UINT16_MAX  0xFFFF\n#define UINT32_MAX  0xFFFFFFFF\n#define UINT64_MAX  0xFFFFFFFFFFFFFFFF\n\n#define INTPTR_MIN  (-0x80000000)\n#define INTPTR_MAX  0x7FFFFFFF\n#define UINTPTR_MAX 0xFFFFFFFF\n\n\n#endif /* STDINT_H */\n",
+          "after": "#if defined(__LP64__)\n/* Hosted LP64 must use the target libc's fixed-width types and limits. */\n#include_next <stdint.h>\n#else\n#ifndef LIBC_STDINT_H\n#define LIBC_STDINT_H\n\ntypedef signed long intptr_t;\ntypedef unsigned long uintptr_t;\n\n#define INT8_MIN    (-0x80)\n#define INT16_MIN   (-0x8000)\n#define INT32_MIN   (-0x80000000)\n#define INT64_MIN   (-0x8000000000000000)\n\n#define INT8_MAX    0x7F\n#define INT16_MAX   0x7FFF\n#define INT32_MAX   0x7FFFFFFF\n#define INT64_MAX   0x7FFFFFFFFFFFFFFF\n\n#define UINT8_MAX   0xFF\n#define UINT16_MAX  0xFFFF\n#define UINT32_MAX  0xFFFFFFFF\n#define UINT64_MAX  0xFFFFFFFFFFFFFFFF\n\n#define INTPTR_MIN  (-0x80000000)\n#define INTPTR_MAX  0x7FFFFFFF\n#define UINTPTR_MAX 0xFFFFFFFF\n\n\n#endif /* STDINT_H */\n#endif /* hosted LP64 */\n"
+        }
+      ]
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "include/libc/stdint.h",
+      "blob": "3c430822ea036d176ce7755d73f05af1f72e0a87",
+      "layout": "host-stdint",
+      "edits": [
+        {
+          "before": "#ifndef STDINT_H\n#define STDINT_H\n\ntypedef signed long intptr_t;\ntypedef unsigned long uintptr_t;\n\n#define INT8_MIN    (-0x80)\n#define INT16_MIN   (-0x8000)\n#define INT32_MIN   (-0x80000000)\n#define INT64_MIN   (-0x8000000000000000)\n\n#define INT8_MAX    0x7F\n#define INT16_MAX   0x7FFF\n#define INT32_MAX   0x7FFFFFFF\n#define INT64_MAX   0x7FFFFFFFFFFFFFFF\n\n#define UINT8_MAX   0xFF\n#define UINT16_MAX  0xFFFF\n#define UINT32_MAX  0xFFFFFFFF\n#define UINT64_MAX  0xFFFFFFFFFFFFFFFF\n\n#define INTPTR_MIN  INT32_MIN\n#define INTPTR_MAX  INT32_MAX\n#define UINTPTR_MAX UINT32_MAX\n\n#endif\n",
+          "after": "#if defined(__LP64__)\n/* Hosted LP64 must use the target libc's fixed-width types and limits. */\n#include_next <stdint.h>\n#else\n#ifndef STDINT_H\n#define STDINT_H\n\ntypedef signed long intptr_t;\ntypedef unsigned long uintptr_t;\n\n#define INT8_MIN    (-0x80)\n#define INT16_MIN   (-0x8000)\n#define INT32_MIN   (-0x80000000)\n#define INT64_MIN   (-0x8000000000000000)\n\n#define INT8_MAX    0x7F\n#define INT16_MAX   0x7FFF\n#define INT32_MAX   0x7FFFFFFF\n#define INT64_MAX   0x7FFFFFFFFFFFFFFF\n\n#define UINT8_MAX   0xFF\n#define UINT16_MAX  0xFFFF\n#define UINT32_MAX  0xFFFFFFFF\n#define UINT64_MAX  0xFFFFFFFFFFFFFFFF\n\n#define INTPTR_MIN  INT32_MIN\n#define INTPTR_MAX  INT32_MAX\n#define UINTPTR_MAX UINT32_MAX\n\n#endif\n#endif /* hosted LP64 */\n"
+        }
+      ]
+    }
+  ],
+  "transform": "Forward the shadow header to the real SDK stdint.h on LP64; do not redefine limits or alter guest integer widths.",
+  "test": {
+    "positive": "Actual converted header as explicit include and as shadow stdint.h on include path; verify host limits, uint32_t width and high-address representation.",
+    "negative": "Original explicit legacy header must fail host pointer-limit static assertion.",
+    "scope": "Hosted stdint header only; no guest pointer encoding yet."
+  }
+}

@@ -142,7 +142,11 @@ def main():
                     raise AssertionError("accepted divergent matrix source: "+name)
             for index,name in enumerate(r["rules"][5:],5):
                 row=next(x for x in result["rules"] if x["rule"]==name)
-                assert all(row["tests"][key]=="PASS" for key in ("host_lp64","ubsan","negative_original"))
+                assert all(row["tests"][key]=="PASS" for key in ("host_lp64","ubsan"))
+                if name.startswith(("abi.host-stdint","address.segmented-native")):
+                    assert row["tests"]["address_rejection"]=="PASS"
+                else:
+                    assert row["tests"]["negative_original"]=="PASS"
                 _,rule,_=flow.read_rules(r)[index]
                 context=next(x for x in rule["contexts"] if x["commit"]==r["source"]["commit"])
                 prior=(work/"source"/context["path"]).read_bytes()
@@ -156,7 +160,7 @@ def main():
                 else:
                     raise AssertionError("accepted divergent matrix source: "+name)
             assert result["rules"][0]["tests"]["static_matrix"]=="PASS"
-            assert len(result["rule_probes"])==(7 if game=="mm" else 6)
+            assert len(result["rule_probes"])==(9 if game=="mm" else 8)
             assert source.read_bytes()==before
             assert (work/"conversion/tree"/ctx["path"]).read_bytes()==after
             assert cli("convert",game,"--workspace",work)==result

@@ -22,7 +22,9 @@
     "matrix.gu-fixed16@3",
     "matrix.renderer-decode@2",
     "matrix.game-pack@2",
-    "matrix.skin-pack@1"
+    "matrix.skin-pack@1",
+    "abi.host-stdint@1",
+    "address.segmented-native@1"
   ],
   "dependencies": {
     "resolved": [],
@@ -33,6 +35,7 @@
   },
   "manual": [
     "reference only: no change to oot-rgds-native",
-    "remaining GBI operand transport, scalar use-site audit, DMA/renderer/runtime and ROM-free integration outside this rule"
+    "remaining GBI operand transport, scalar use-site audit, DMA/renderer/runtime and ROM-free integration outside this rule",
+    "P1.3: native low address arena, checked GBI encoding at producers, physical address bridge, renderer segment consumers, object span bounds and serialized pointer census not yet integrated; PORT_RGDS_NATIVE address boundary currently exercised only in isolated probes."
   ]
 }
