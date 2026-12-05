@@ -336,7 +336,7 @@ def plan(r,rules,lock,source):
         try:
             require(all(k in lock["detected"]["capabilities"] for k in rule["requires"]),
                     "required capability missing")
-            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@1","abi.n64-scalars@1","matrix.gu-fixed16@1"),"unimplemented rule")
+            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@1","abi.n64-scalars@1","matrix.gu-fixed16@2","matrix.renderer-decode@1","matrix.game-pack@1"),"unimplemented rule")
             completed={x["rule"] for x in rows if x["status"] in ("applicable","already-adapted")}
             require(all(n in completed for n in rule.get("depends_on",[])),"rule dependency missing or blocked")
             choices=[c for c in rule["contexts"] if c["commit"]==r["source"]["commit"]]
@@ -346,12 +346,13 @@ def plan(r,rules,lock,source):
             row["path"]=path
             require(path not in changes,"conflicting rule target")
             original=(source/path).read_bytes()
-            status,after,typedef=(contextual(original,ctx) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@1")
+            status,after,typedef=(contextual(original,ctx) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@2","matrix.renderer-decode@1","matrix.game-pack@1")
                                   else texrect(original,ctx))
             row.update(status=status,before_blob=blob(original),after_blob=blob(after),
                        test_profile=ctx.get("layout","texrect-only"))
-            if "headers" in ctx:
-                row["headers"]=ctx["headers"]
+            for field in ("headers","gu_path","type_header"):
+                if field in ctx:
+                    row[field]=ctx[field]
             changes[path]=(original,after,typedef)
         except (ValueError,OSError) as exc:
             row.update(status="blocked",reason=str(exc))
@@ -498,7 +499,7 @@ def matrix_rule_test(scratch, tree, source, row):
     require(old.count(include)==1,"matrix negative include context differs")
     prefix=("#include <stddef.h>\n"+
             "".join('#include "%s/%s.h"\n'%(row["headers"],h)
-                    for h in ("ultratypes","gbi","gu"))).encode()
+                    for h in ("ultratypes","gu","gbi"))).encode()
     negative=scratch/"matrix-original.c"
     negative.write_bytes(old.replace(include,prefix,1))
     p.write_bytes(matrix_fixture(str(negative),row["headers"]))
@@ -509,7 +510,139 @@ def matrix_rule_test(scratch, tree, source, row):
     return {"host_lp64":"PASS","negative_original":"PASS","ubsan":"PASS",
             "scope":"actual gu pack/unpack, golden words, alignment, canaries, identity and roundtrip"},text
 
+def exact_region(data, start, end):
+    """Extract a reviewed region of the real source for a standalone probe."""
+    require(data.count(start)==1,"fixture source start missing or ambiguous")
+    i=data.index(start)
+    j=data.index(end,i)+len(end)
+    return data[i:j]
+
+def renderer_matrix_fixture(tree,row):
+    g=(tree/row["path"]).read_text()
+    helper=exact_region(g,"static void rgds_decode_fixed_matrix(","\n}")
+    # Include real producer source and real extracted renderer helper, not a mock.
+    return ("#include <stdint.h>\n#include <stddef.h>\n#include <string.h>\n"
+            "#define _LANGUAGE_C 1\n#define F3DEX_GBI_2 1\n#define GBI_DOWHILE 1\n"
+            + ("#define F3DEX_GBI_PL 1\n" if row["headers"]=="PR" else "")
+            + "#include \""+row["gu_path"]+"\"\n"+helper+"\n"+
+            r'''
+int main(void) {
+    float in[4][4]={{-32768.0f,-1.25f,2.5f,0.0f},{0.5f,-0.5f,16.0f,-7.0f},
+                   {0.0000152587890625f,-0.0000152587890625f,32767.5f,1.0f},
+                   {-13.25f,14.5f,-15.75f,1.0f}};
+    Mtx m;
+    float decoded[4][4];
+    unsigned char bytes[sizeof(Mtx)+2];
+    guMtxF2L(in,&m);
+    rgds_decode_fixed_matrix(decoded,&m);
+    if(memcmp(decoded,in,sizeof in))return 1;
+    bytes[0]=0x3a; bytes[sizeof bytes-1]=0x7c;
+    memcpy(bytes+1,&m,sizeof m);
+    rgds_decode_fixed_matrix(decoded,bytes+1);
+    if(memcmp(decoded,in,sizeof in))return 2;
+    return bytes[0]!=0x3a || bytes[sizeof bytes-1]!=0x7c ||
+           memcmp(bytes+1,&m,sizeof m)!=0;
+}
+''').encode()
+
+def game_matrix_fixture(tree, row, negative_tree=None):
+    actual=(tree/row["path"]).read_text()
+    original=(negative_tree/row["path"]).read_text() if negative_tree else actual
+    if row["headers"]=="PR":
+        type_text=exact_region((tree/row["type_header"]).read_text(),
+                               "typedef float MtxF_t[4][4];","} MtxF;")
+    else:
+        type_text="" # actual OoT ultratypes.h declares MtxF already
+    main_functions=[exact_region(original,"Mtx* Matrix_MtxFToMtx(","\n}"),
+                    exact_region(original,"void Matrix_MtxToMtxF(","\n}")]
+    special=""
+    special_checks=""
+    if row["headers"]=="ultra64" and not negative_tree:
+        functions=["void Matrix_SetTranslateUniformScaleMtxF(",
+                   "void Matrix_SetTranslateUniformScaleMtx(",
+                   "void Matrix_SetTranslateUniformScaleMtx2(",
+                   "void Matrix_SetTranslateScaleMtx1(",
+                   "void Matrix_SetTranslateScaleMtx2("]
+        special="\n".join(exact_region(actual,n,"\n}") for n in functions)
+        special_checks=r'''
+    float uniform[4][4]={{-1.5f,0,0,0},{0,-1.5f,0,0},{0,0,-1.5f,0},{-2.25f,3.5f,-4.75f,1}};
+    guMtxF2L(uniform,&expected);
+    Matrix_SetTranslateUniformScaleMtx(&actual,-1.5f,-2.25f,3.5f,-4.75f);
+    if(memcmp(&expected,&actual,sizeof expected))return 3;
+    Matrix_SetTranslateUniformScaleMtx2(&actual,-1.5f,-2.25f,3.5f,-4.75f);
+    if(memcmp(&expected,&actual,sizeof expected))return 4;
+    float scale[4][4]={{-1.5f,0,0,0},{0,0.5f,0,0},{0,0,2.25f,0},{-2.25f,3.5f,-4.75f,1}};
+    guMtxF2L(scale,&expected);
+    Matrix_SetTranslateScaleMtx1(&actual,-1.5f,0.5f,2.25f,-2.25f,3.5f,-4.75f);
+    if(memcmp(&expected,&actual,sizeof expected))return 5;
+    Matrix_SetTranslateScaleMtx2(&actual,-1.5f,0.5f,2.25f,-2.25f,3.5f,-4.75f);
+    if(memcmp(&expected,&actual,sizeof expected))return 6;
+'''
+    # OoT's original primary functions contain a preprocessor branch. Extract
+    # through the final brace (the guarded branch has no own function brace).
+    helper=exact_region((tree/"port/src/gfx/gfx_pc.c").read_text(),
+                        "static void rgds_decode_fixed_matrix(","\n}")
+    return ("#include <stdint.h>\n#include <stddef.h>\n#include <string.h>\n"
+            "#define _LANGUAGE_C 1\n#define F3DEX_GBI_2 1\n#define GBI_DOWHILE 1\n"
+            + ("#define F3DEX_GBI_PL 1\n" if row["headers"]=="PR" else "")
+            + "#include \""+row["gu_path"]+"\"\n"+type_text+"\n"+
+            "\n".join(main_functions)+"\n"+special+"\n"+helper+"\n"+
+            r'''
+int main(void) {
+    MtxF input, back;
+    float values[4][4]={{-1.25f,2.5f,3.0f,-4.0f},{0.25f,-0.5f,6.0f,7.0f},
+                        {8.0f,9.0f,-10.25f,11.0f},{-12.5f,13.25f,-14.75f,1.0f}};
+    Mtx actual, expected;
+    float decoded[4][4];
+    memcpy(input.mf,values,sizeof values);
+    guMtxF2L(input.mf,&expected);
+    if(Matrix_MtxFToMtx(&input,&actual)!=&actual ||
+       memcmp(&expected,&actual,sizeof actual))return 1;
+    Matrix_MtxToMtxF(&actual,&back);
+    rgds_decode_fixed_matrix(decoded,&actual);
+    if(memcmp(back.mf,values,sizeof values)||memcmp(decoded,values,sizeof values))return 2;
+''' +special_checks+"    return 0;\n}\n").encode()
+
+def pipeline_matrix_test(scratch,tree,source,row):
+    decoder=row["test_profile"]=="matrix-decode"
+    text=renderer_matrix_fixture(tree,row) if decoder else game_matrix_fixture(tree,row)
+    p=scratch/"pipeline-matrix.c"
+    exe=scratch/"pipeline-matrix"
+    flags=["-std=gnu11","-Wall","-Wextra","-Werror","-Wno-missing-braces",
+           "-O1","-fsanitize=undefined","-fno-sanitize-recover=undefined",
+           "-I",str(tree),"-I",str(tree/"include")]
+    p.write_bytes(text)
+    subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)
+    if decoder:
+        old=(source/row["path"]).read_text()
+        start=old.index("static void gfx_sp_matrix(")
+        i=old.index("#ifndef GBI_FLOATS",start)
+        j=old.index("#else",i)
+        # The original reader is executed on the same aligned negative data.
+        block=old[i+len("#ifndef GBI_FLOATS"):j]
+        original="static void rgds_decode_fixed_matrix(float matrix[4][4], const void *addr) {"+block+"\n}"
+        helper=exact_region((tree/row["path"]).read_text(),
+                            "static void rgds_decode_fixed_matrix(","\n}")
+        require(text.count(helper.encode())==1,"decoder fixture helper mismatch")
+        p.write_bytes(text.replace(helper.encode(),original.encode(),1))
+    else:
+        p.write_bytes(game_matrix_fixture(tree,row,negative_tree=source))
+    subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+    bad=subprocess.run([str(exe)],capture_output=True,text=True)
+    if decoder:
+        require(bad.returncode!=0 and "left shift of negative value" in bad.stderr,
+                "original decoder did not trip signed-shift control: "+bad.stderr)
+    else:
+        require(bad.returncode==1 or "runtime error:" in bad.stderr,
+                "original game writer did not fail canonical pack comparison")
+    return {"host_lp64":"PASS","negative_original":"PASS","ubsan":"PASS",
+            "scope":"real extracted renderer decoder with actual gu producer, aligned/unaligned" if decoder else
+            "real extracted Matrix_* writer/reader and specialized builders with canonical gu/renderer"},text
+
 def rule_test(typedef, scratch, tree, source, row):
+    if row["test_profile"] in ("matrix-decode","matrix-game"):
+        return pipeline_matrix_test(scratch,tree,source,row)
     if row["test_profile"]=="matrix-gu":
         return matrix_rule_test(scratch,tree,source,row)
     p=scratch/"fixture.c"

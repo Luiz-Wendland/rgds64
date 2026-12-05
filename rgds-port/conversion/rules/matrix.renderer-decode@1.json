@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "version": 1,
+  "requires": [
+    "matrix.gu-pack",
+    "abi.legacy-n64-scalars",
+    "gbi.texrect"
+  ],
+  "conflicts": [
+    "unsupported revision or changed blob",
+    "missing prerequisite matrix/scalar rule"
+  ],
+  "id": "matrix.renderer-decode",
+  "depends_on": [
+    "matrix.gu-fixed16@2"
+  ],
+  "origin": {
+    "description": "Independent exact-context native word decoder for the public Fast3D gfx_sp_matrix functions. Preserves producer format, removes signed shifts and unaligned typed reads.",
+    "references": [
+      "https://github.com/andresac90/mm-64-3ds-port/blob/f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8/port/src/gfx/gfx_pc.c",
+      "https://github.com/Andresac90/OOT-64-3DS-Port/blob/2e5f586466b95fd64eb82914a1fc5e83e3de3f94/port/src/gfx/gfx_pc.c"
+    ]
+  },
+  "contexts": [
+    {
+      "commit": "f0b6e1380337f01a6a3800872f70ccf4a5b6c4e8",
+      "path": "port/src/gfx/gfx_pc.c",
+      "blob": "f743f978364315007ef7a8250450bcb0411421a3",
+      "layout": "matrix-decode",
+      "headers": "PR",
+      "gu_path": "port/src/libultra_mgu/mtxutil.c",
+      "edits": [
+        {
+          "before": "static void gfx_sp_matrix(uint8_t parameters, const int32_t *addr) {\n    float matrix[4][4];\n#ifndef GBI_FLOATS\n    /* PORT: OoT (Matrix_MtxFToMtx) stores the Mtx as 16 int16 integer parts\n       (halfwords 0..15) followed by 16 uint16 fractional parts (halfwords\n       16..31). Read each 16-bit half individually so host endianness is\n       irrelevant (reading them as int32 pairs flips the halves on LE). */\n    {\n        const int16_t *ip = (const int16_t *)addr;\n        const uint16_t *fp = (const uint16_t *)addr + 16;\n        for (int i = 0; i < 4; i++) {\n            for (int j = 0; j < 4; j++) {\n                int k = i * 4 + j;\n                /* guMtxF2L packs 2 elements per 32-bit word; on a little-endian\n                   host the two 16-bit halves land swapped, so element k lives at\n                   halfword (k ^ 1). */\n                int sk = k ^ 1;\n                int32_t fixed = ((int32_t)ip[sk] << 16) | fp[sk];\n                matrix[i][j] = fixed / 65536.0f;\n            }\n        }\n    }\n#else\n    memcpy(matrix, addr, sizeof(matrix));\n#endif\n    ",
+          "after": "#ifndef GBI_FLOATS\n/* Native packed Mtx words: eight integer pairs, then eight fraction pairs.\n * memcpy keeps reads valid even for a byte-aligned buffer; no signed shifts. */\nstatic void rgds_decode_fixed_matrix(float matrix[4][4], const void *addr) {\n    uint32_t words[16];\n    memcpy(words, addr, sizeof(words));\n    for (int i = 0; i < 4; i++) {\n        for (int j = 0; j < 4; j++) {\n            const unsigned k = (unsigned)(i * 4 + j);\n            const unsigned shift = (k & 1u) ? 0u : 16u;\n            const uint32_t bits =\n                (((words[k / 2u] >> shift) & 0xffffu) << 16) |\n                ((words[8u + k / 2u] >> shift) & 0xffffu);\n            const int32_t fixed = bits <= INT32_MAX\n                ? (int32_t)bits : -1 - (int32_t)(~bits);\n            matrix[i][j] = (float)fixed / 65536.0f;\n        }\n    }\n}\n#endif\n\nstatic void gfx_sp_matrix(uint8_t parameters, const void *addr) {\n    float matrix[4][4];\n#ifndef GBI_FLOATS\n    rgds_decode_fixed_matrix(matrix, addr);\n#else\n    memcpy(matrix, addr, sizeof(matrix));\n#endif\n    "
+        },
+        {
+          "before": "                gfx_sp_matrix(C0(0, 8) ^ G_MTX_PUSH, (const int32_t *) seg_addr_mtx(cmd->words.w1));",
+          "after": "                gfx_sp_matrix(C0(0, 8) ^ G_MTX_PUSH, seg_addr_mtx(cmd->words.w1));"
+        },
+        {
+          "before": "                gfx_sp_matrix(C0(16, 8), (const int32_t *) seg_addr_mtx(cmd->words.w1));",
+          "after": "                gfx_sp_matrix(C0(16, 8), seg_addr_mtx(cmd->words.w1));"
+        }
+      ]
+    },
+    {
+      "commit": "2e5f586466b95fd64eb82914a1fc5e83e3de3f94",
+      "path": "port/src/gfx/gfx_pc.c",
+      "blob": "0032ed878251a90ea870b57e3c75884ea06e88de",
+      "layout": "matrix-decode",
+      "headers": "ultra64",
+      "gu_path": "src/libultra/gu/mtxutil.c",
+      "edits": [
+        {
+          "before": "static void gfx_sp_matrix(uint8_t parameters, const int32_t *addr) {\n    float matrix[4][4];\n#ifndef GBI_FLOATS\n    /* PORT: OoT (Matrix_MtxFToMtx) stores the Mtx as 16 int16 integer parts\n       (halfwords 0..15) followed by 16 uint16 fractional parts (halfwords\n       16..31). Read each 16-bit half individually so host endianness is\n       irrelevant (reading them as int32 pairs flips the halves on LE). */\n    {\n        const int16_t *ip = (const int16_t *)addr;\n        const uint16_t *fp = (const uint16_t *)addr + 16;\n        for (int i = 0; i < 4; i++) {\n            for (int j = 0; j < 4; j++) {\n                int k = i * 4 + j;\n                /* guMtxF2L packs 2 elements per 32-bit word; on a little-endian\n                   host the two 16-bit halves land swapped, so element k lives at\n                   halfword (k ^ 1). */\n                int sk = k ^ 1;\n                int32_t fixed = ((int32_t)ip[sk] << 16) | fp[sk];\n                matrix[i][j] = fixed / 65536.0f;\n            }\n        }\n    }\n#else\n    memcpy(matrix, addr, sizeof(matrix));\n#endif\n    ",
+          "after": "#ifndef GBI_FLOATS\n/* Native packed Mtx words: eight integer pairs, then eight fraction pairs.\n * memcpy keeps reads valid even for a byte-aligned buffer; no signed shifts. */\nstatic void rgds_decode_fixed_matrix(float matrix[4][4], const void *addr) {\n    uint32_t words[16];\n    memcpy(words, addr, sizeof(words));\n    for (int i = 0; i < 4; i++) {\n        for (int j = 0; j < 4; j++) {\n            const unsigned k = (unsigned)(i * 4 + j);\n            const unsigned shift = (k & 1u) ? 0u : 16u;\n            const uint32_t bits =\n                (((words[k / 2u] >> shift) & 0xffffu) << 16) |\n                ((words[8u + k / 2u] >> shift) & 0xffffu);\n            const int32_t fixed = bits <= INT32_MAX\n                ? (int32_t)bits : -1 - (int32_t)(~bits);\n            matrix[i][j] = (float)fixed / 65536.0f;\n        }\n    }\n}\n#endif\n\nstatic void gfx_sp_matrix(uint8_t parameters, const void *addr) {\n    float matrix[4][4];\n#ifndef GBI_FLOATS\n    rgds_decode_fixed_matrix(matrix, addr);\n#else\n    memcpy(matrix, addr, sizeof(matrix));\n#endif\n    "
+        },
+        {
+          "before": "                gfx_sp_matrix(C0(0, 8) ^ G_MTX_PUSH, (const int32_t *) seg_addr_mtx(cmd->words.w1));",
+          "after": "                gfx_sp_matrix(C0(0, 8) ^ G_MTX_PUSH, seg_addr_mtx(cmd->words.w1));"
+        },
+        {
+          "before": "                gfx_sp_matrix(C0(16, 8), (const int32_t *) seg_addr_mtx(cmd->words.w1));",
+          "after": "                gfx_sp_matrix(C0(16, 8), seg_addr_mtx(cmd->words.w1));"
+        }
+      ]
+    }
+  ],
+  "transform": "Decode the canonical packed matrix using memcpy and unsigned word pairs; preserve GBI_FLOATS, all other renderer behavior, and native pointer values. Remove the typed address casts only at the two matrix call sites.",
+  "test": {
+    "positive": "Extract the exact converted helper from the actual renderer, exercise with actual converted gu producer and aligned/unaligned storage under UBSan, verify signed golden words and unchanged source/canaries; cross-link ARM64 probe.",
+    "negative": "Original reader on a negative matrix fails signed-shift UBSan; divergent revisions or missing prerequisites reject.",
+    "scope": "fixed matrix decode helper, not full renderer behavior or GPU execution."
+  }
+}

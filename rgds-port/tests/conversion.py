@@ -105,7 +105,7 @@ def main():
                 pass
             else:
                 raise AssertionError("accepted divergent scalar header")
-            matrix_row=next(x for x in result["rules"] if x["rule"]=="matrix.gu-fixed16@1")
+            matrix_row=next(x for x in result["rules"] if x["rule"]=="matrix.gu-fixed16@2")
             assert matrix_row["tests"]["host_lp64"]=="PASS"
             assert matrix_row["tests"]["ubsan"]=="PASS" and matrix_row["tests"]["negative_original"]=="PASS"
             _,matrix_rule,_=flow.read_rules(r)[2]
@@ -124,7 +124,23 @@ def main():
             blocked,_=flow.plan(r,without_scalar,lock,source_dir)
             assert blocked["rules"][-1]["status"]=="blocked"
             assert "dependency" in blocked["rules"][-1]["reason"]
-            assert len(result["rule_probes"])==3
+            for index, name in ((3,"matrix.renderer-decode@1"),(4,"matrix.game-pack@1")):
+                row=next(x for x in result["rules"] if x["rule"]==name)
+                assert row["tests"]["host_lp64"]=="PASS" and row["tests"]["ubsan"]=="PASS"
+                assert row["tests"]["negative_original"]=="PASS"
+                _,rule,_=flow.read_rules(r)[index]
+                context=next(x for x in rule["contexts"] if x["commit"]==r["source"]["commit"])
+                prior=(work/"source"/context["path"]).read_bytes()
+                status,converted,_=flow.contextual(prior,context)
+                assert status=="applicable" and flow.contextual(converted,context)[0]=="already-adapted"
+                assert (work/"conversion/tree"/context["path"]).read_bytes()==converted
+                try:
+                    flow.contextual(prior+b"\n/* divergence */\n",context)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("accepted divergent matrix source: "+name)
+            assert len(result["rule_probes"])==5
             assert source.read_bytes()==before
             assert (work/"conversion/tree"/ctx["path"]).read_bytes()==after
             assert cli("convert",game,"--workspace",work)==result

@@ -19,7 +19,9 @@
   "rules": [
     "gbi.packet-layout@1",
     "abi.n64-scalars@1",
-    "matrix.gu-fixed16@1"
+    "matrix.gu-fixed16@2",
+    "matrix.renderer-decode@1",
+    "matrix.game-pack@1"
   ],
   "dependencies": {
     "resolved": [],

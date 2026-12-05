@@ -19,7 +19,9 @@
   "rules": [
     "gbi.packet-layout@1",
     "abi.n64-scalars@1",
-    "matrix.gu-fixed16@1"
+    "matrix.gu-fixed16@2",
+    "matrix.renderer-decode@1",
+    "matrix.game-pack@1"
   ],
   "dependencies": {
     "resolved": [],
@@ -29,7 +31,7 @@
     ]
   },
   "manual": [
-    "native Gfx operand pointer transport, scalar use-site audit, decoder and matrix packing beyond verified layout",
+    "native Gfx operand pointer transport, scalar use-site audit, full decoder and remaining matrix use-site/visual checks",
     "DMA/VROM and overlays",
     "F3DEX_GBI_PL positional lighting and black world baseline",
     "audio mixer and runtime",
