@@ -33,7 +33,8 @@
     "address.physical-shim@1",
     "address.s2dex-wire@1",
     "address.gbi-static@2",
-    "address.s2dex-room@1"
+    "address.s2dex-room@1",
+    "dma.vrom-bounds@1"
   ],
   "dependencies": {
     "resolved": [],
@@ -45,6 +46,7 @@
   "manual": [
     "reference only: no change to oot-rgds-native",
     "remaining GBI operand transport, scalar use-site audit, DMA/renderer/runtime and ROM-free integration outside this rule",
-    "P1.3: low game heap, dynamic/static GBI lowering, renderer resolver, physical bridge and S2DEX wire layout. Full generated-asset/static-marker census and final game ELF layout still require title build; all pointer use-site and asset writer checks, object spans and physical runtime remain open."
+    "P1.3: low game heap, dynamic/static GBI lowering, renderer resolver, physical bridge and S2DEX wire layout. Full generated-asset/static-marker census and final game ELF layout still require title build; all pointer use-site and asset writer checks, object spans and physical runtime remain open.",
+    "P1.4 first lot: bounded native DMA copy and raw reads; public DmaRequest size_t ABI, real blob extent/alignment, map generation, overlay relocation, ROM-free storage and endian use-site census remain open."
   ]
 }

@@ -341,7 +341,7 @@ def plan(r,rules,lock,source):
         try:
             require(all(k in lock["detected"]["capabilities"] for k in rule["requires"]),
                     "required capability missing")
-            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1"),"unimplemented rule")
+            require(name in ("gbi.texrect-wire32@1","gbi.packet-layout@2","abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1"),"unimplemented rule")
             completed={x["rule"] for x in rows if x["status"] in ("applicable","already-adapted")}
             require(all(n in completed for n in rule.get("depends_on",[])),"rule dependency missing or blocked")
             choices=[c for c in rule["contexts"] if c["commit"]==r["source"]["commit"]]
@@ -366,7 +366,7 @@ def plan(r,rules,lock,source):
                 row["original_blob"]=blob(original)
             else:
                 require(path not in changes,"conflicting rule target")
-            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1")
+            status,after,typedef=(contextual(current,active_context) if name in ("abi.n64-scalars@1","matrix.gu-fixed16@3","matrix.renderer-decode@2","matrix.game-pack@2","matrix.skin-pack@1","matrix.mm-fast-pack@1","abi.host-stdint@1","address.segmented-native@2","address.gbi-dynamic@1","address.renderer-consumer@1","address.low-arena@2","address.root-header@1","address.physical-bridge@1","address.physical-shim@1","address.s2dex-wire@1","address.gbi-static@2","address.s2dex-room@1","dma.vrom-bounds@1")
                                   else texrect(current,active_context))
             row.update(status=status,before_blob=blob(current),after_blob=blob(after),
                        test_profile=ctx.get("layout","texrect-only"))
@@ -1169,7 +1169,116 @@ def static_address_test(scratch,tree,row):
             "static_records":receipt["records"],"negative_original":"NOT RUN",
             "scope":"actual static donor macros, compiled link symbols and checked low ELF word fixups"},text
 
+def dma_bounds_fixture(tree, row, original_tree=None):
+    s=((original_tree or tree)/row["path"]).read_text()
+    original=original_tree is not None
+    typ=row["gbi_header"].replace("gbi.h","ultratypes.h")
+    intro=("#define PORT_RGDS_NATIVE 1\n#define _LANGUAGE_C 1\n"
+           "#include <stddef.h>\n#include <stdint.h>\n#include <stdio.h>\n"
+           "#include <stdlib.h>\n#include <string.h>\n"
+           '#include "'+typ+'"\n')
+    read=exact_region(s,"static void ReadRom(void* dst, uintptr_t vrom, u32 n) {\n    memcpy(","\n}")
+    entry="typedef struct { void* romStart; void* romEnd; void* native; } VromMapEntry;"
+    require(s.count(entry)==1,"VROM map declaration changed")
+    preamble=r'''
+static u8 rom[32], asset[8], dst[8];
+static u8 *sRomImage=rom;
+static u32 sRomSize=sizeof(rom);
+#define ROM_READY() (sRomImage != NULL)
+'''
+    store=r'''
+VromMapEntry gVromMap[2];
+u32 gVromMapCount=1;
+static unsigned invalidations;
+void gfx_texture_cache_invalidate_range(const void* start,u32 size) {
+    (void)start;(void)size;++invalidations;
+}
+'''
+    raw=exact_region(s,"void PortDma_ReadRomRaw(void* dst, u32 offset, u32 n) {","\n}")
+    impl=exact_region(s,"static void Dma_Copy_Impl(void* ram, uintptr_t vrom, u32 size) {","\n}")
+    copy=exact_region(s,"static void Dma_Copy(void* ram, uintptr_t vrom, u32 size) {","\n}")
+    init=r'''
+static void reset(void) {
+    for(unsigned i=0;i<sizeof(rom);++i) rom[i]=(u8)i;
+    for(unsigned i=0;i<sizeof(asset);++i) asset[i]=(u8)(0xa0+i);
+    memset(dst,0x55,sizeof(dst));
+    gVromMap[0]=(VromMapEntry){(void*)(uintptr_t)8,(void*)(uintptr_t)16,asset};
+}
+'''
+    if original:
+        return (intro+preamble+read+"\n"+entry+store+r'''
+static void PortDbgX(const char* label,unsigned val) {(void)label;(void)val;}
+'''+impl+"\n"+copy+init+r'''
+int main(void) {
+    reset();
+    Dma_Copy(dst,14,4);
+    return !(dst[0]==0xa6 && dst[1]==0xa7 && dst[2]==16 && dst[3]==17 && invalidations==1);
+}
+''').encode()
+    checks=exact_region(s,"static int PortDma_RangeValid(uintptr_t offset, size_t count) {","\n#endif")
+    checks=checks.rsplit("\n#endif",1)[0]
+    return (intro+preamble+read+"\n"+entry+store+checks+"\n"+raw+"\n"+impl+"\n"+copy+init+r'''
+int main(int argc,char** argv) {
+    reset();
+    if(argc>1) {
+        if(strcmp(argv[1],"mixed")==0) Dma_Copy(dst,14,4);
+        else PortDma_ReadRomRaw(dst,31,2);
+        return 0;
+    }
+    Dma_Copy(dst,9,3);
+    if(dst[0]!=0xa1||dst[1]!=0xa2||dst[2]!=0xa3||dst[3]!=0x55||invalidations!=1)return 1;
+    Dma_Copy(dst,24,4);
+    if(memcmp(dst,rom+24,4)||invalidations!=2)return 2;
+    PortDma_ReadRomRaw(dst,8,4);
+    if(memcmp(dst,rom+8,4)||invalidations!=2)return 3;
+    memset(dst,0x55,sizeof(dst));
+    if(!PortDma_TryCopy(NULL,32,0)||!PortDma_TryRaw(NULL,32,0))return 4;
+    Dma_Copy(NULL,32,0);
+    if(invalidations!=2)return 5;
+    if(PortDma_TryCopy(dst,14,4)||PortDma_TryCopy(dst,6,4)||
+       PortDma_TryCopy(dst,31,2)||PortDma_TryRaw(dst,31,2)||
+       PortDma_TryCopy(dst,UINTPTR_MAX,1)||PortDma_TryRaw(dst,0,UINT64_C(1)<<32)||
+       PortDma_TryCopy(dst,0,UINT64_C(1)<<32)||PortDma_TryCopy(NULL,1,1)||
+       PortDma_TryRaw((void*)(uintptr_t)UINTPTR_MAX,0,2))return 6;
+    gVromMapCount=2;
+    gVromMap[1]=gVromMap[0];
+    if(PortDma_TryCopy(dst,9,2))return 7;
+    gVromMapCount=1;
+    gVromMap[0].native=NULL;
+    if(PortDma_TryCopy(dst,9,2))return 8;
+    gVromMap[0].native=asset;
+    gVromMap[0].romEnd=(void*)(uintptr_t)7;
+    if(PortDma_TryCopy(dst,9,2))return 9;
+    sRomImage=NULL;
+    if(PortDma_TryCopy(dst,0,1)||PortDma_TryRaw(dst,0,1))return 10;
+    for(unsigned i=0;i<sizeof(dst);++i)if(dst[i]!=0x55)return 11;
+    return invalidations!=2;
+}
+''').encode()
+
+
+def dma_bounds_test(scratch,tree,source,row):
+    text=dma_bounds_fixture(tree,row)
+    p=scratch/"dma-bounds.c";exe=scratch/"dma-bounds"
+    flags=["-std=gnu11","-Wall","-Wextra","-Werror","-O1",
+           "-fsanitize=undefined","-fno-sanitize-recover=undefined",
+           "-I",str(tree),"-I",str(tree/"include")]
+    p.write_bytes(text)
+    subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)
+    for arg in ("mixed","raw"):
+        bad=subprocess.run([str(exe),arg],capture_output=True,text=True)
+        require(bad.returncode==1 and "[rgds-dma]" in bad.stderr,"invalid DMA did not fail closed")
+    p.write_bytes(dma_bounds_fixture(tree,row,original_tree=source))
+    subprocess.run(["cc",*flags,str(p),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)
+    return {"host_lp64":"PASS","ubsan":"PASS","negative_original":"PASS",
+            "dma_bounds":"PASS","scope":"real extracted donor copy path and PC raw read, synthetic backing stores"},text
+
+
 def rule_test(typedef, scratch, tree, source, row):
+    if row["test_profile"]=="dma-vrom-bounds":
+        return dma_bounds_test(scratch,tree,source,row)
     if row["test_profile"]=="address-static":
         return static_address_test(scratch,tree,row)
     if row["test_profile"] in ("address-root","address-physical","address-physical-shim","address-s2dex","address-room-bg"):
