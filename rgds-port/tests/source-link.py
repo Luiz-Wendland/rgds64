@@ -90,4 +90,75 @@ with tempfile.TemporaryDirectory() as tmp:
     rejected(lambda: link.link_objects(cc, root / "marked", rows, root / "wrong-count.elf", ldflags))
     rows["b.c"]["static_records"] = 0
     rejected(lambda: link.link_objects(cc, root / "marked", rows, root / "hidden-records.elf", ldflags))
+
+    # Incremental object cache controls: reuse ONLY when source, headers, flags,
+    # compiler, SDK and rules are all equivalent.
+    cache_dir = root / "obj-cache"
+    (tree / "inc.h").write_text("#define INC_VAL 11\n")
+    (tree / "a.c").write_text('#include "inc.h"\nextern int helper(int);\nint entry(void) { return helper(INC_VAL); }\n')
+    (tree / "b.c").write_text("int helper(int x) { return x + 5; }\n")
+    sel_inc = {p.name: link.blob(p.read_bytes()) for p in tree.iterdir() if p.name.endswith(".c")}
+    st1, st2 = {}, {}
+    r1 = link.compile_units(cc, tree, sel_inc, root / "inc-1", flags, approved(tree),
+                            cache_dir=cache_dir, sdk_id="0.5.3.6", rules_id="r1", stats=st1, jobs=2)
+    assert st1["misses"] == 2 and st1["hits"] == 0
+    r2 = link.compile_units(cc, tree, sel_inc, root / "inc-2", flags, approved(tree),
+                            cache_dir=cache_dir, sdk_id="0.5.3.6", rules_id="r1", stats=st2, jobs=2)
+    assert st2["hits"] == 2 and st2["misses"] == 0 and r1 == r2
+    e1 = link.link_objects(cc, root / "inc-1", r1, root / "inc-1.elf", ldflags)
+    e2 = link.link_objects(cc, root / "inc-2", r2, root / "inc-2.elf", ldflags)
+    assert e1["elf_sha256"] == e2["elf_sha256"]
+
+    # Any change in flags, SDK, rules or compiler must miss the cache.
+    st_flags = {}
+    link.compile_units(cc, tree, sel_inc, root / "inc-flags", flags + ["-DEXTRA=1"], approved(tree),
+                       cache_dir=cache_dir, sdk_id="0.5.3.6", rules_id="r1", stats=st_flags)
+    assert st_flags["misses"] == 2 and st_flags["hits"] == 0
+    st_sdk = {}
+    link.compile_units(cc, tree, sel_inc, root / "inc-sdk", flags, approved(tree),
+                       cache_dir=cache_dir, sdk_id="0.6.0", rules_id="r1", stats=st_sdk)
+    assert st_sdk["misses"] == 2 and st_sdk["hits"] == 0
+    st_rules = {}
+    link.compile_units(cc, tree, sel_inc, root / "inc-rules", flags, approved(tree),
+                       cache_dir=cache_dir, sdk_id="0.5.3.6", rules_id="r2", stats=st_rules)
+    assert st_rules["misses"] == 2 and st_rules["hits"] == 0
+
+    # Header change with updated manifest misses for consumer only; b.c still hits!
+    (tree / "inc.h").write_text("#define INC_VAL 29\n")
+    st_hdr = {}
+    r_hdr = link.compile_units(cc, tree, sel_inc, root / "inc-hdr", flags, approved(tree),
+                               cache_dir=cache_dir, sdk_id="0.5.3.6", rules_id="r1", stats=st_hdr)
+    assert st_hdr["misses"] == 1 and st_hdr["hits"] == 1
+    assert st_hdr["compiled_units"] == ["a.c"] and st_hdr["reused_units"] == ["b.c"]
+    assert r_hdr["a.c"]["sha256"] != r1["a.c"]["sha256"] and r_hdr["b.c"]["sha256"] == r1["b.c"]["sha256"]
+
+    # Header change WITHOUT updating approved manifest must fail closed, even on warm cache.
+    stale_manifest = approved(tree)
+    (tree / "inc.h").write_text("#define INC_VAL 31\n")
+    rejected(lambda: link.compile_units(cc, tree, sel_inc, root / "inc-stale", flags, stale_manifest,
+                                        cache_dir=cache_dir, sdk_id="0.5.3.6", rules_id="r1"))
+    assert not (root / "inc-stale").exists()
+
+    # Corrupted cached object must not be reused; recompiles and restores valid ET_REL.
+    (tree / "inc.h").write_text("#define INC_VAL 29\n")
+    for obj_file in cache_dir.glob("*/object.o"):
+        obj_file.write_bytes(b"corrupted-not-elf")
+    st_corrupt = {}
+    r_heal = link.compile_units(cc, tree, sel_inc, root / "inc-heal", flags, approved(tree),
+                                cache_dir=cache_dir, sdk_id="0.5.3.6", rules_id="r1", stats=st_corrupt)
+    assert st_corrupt["misses"] == 2 and st_corrupt["hits"] == 0 and r_heal == r_hdr
+
+    # Static GBI lowering preserved across cache hit/miss.
+    (tree / "inc.h").unlink()
+    (tree / "a.c").write_text("typedef union { struct { unsigned w0,w1; } words; unsigned long force; } Gfx;\nextern unsigned target; Gfx commands[] = {{0xDA000000u, rgds_static_word_record(&target,1)}}; int entry(void) { return commands[0].words.w1 != 0; }\n")
+    (tree / "b.c").write_text("unsigned target = 42;\n")
+    sel_static = {p.name: link.blob(p.read_bytes()) for p in tree.iterdir() if p.name.endswith(".c")}
+    st_s1, st_s2 = {}, {}
+    rs1 = link.compile_units(cc, tree, sel_static, root / "s1", flags, approved(tree),
+                             cache_dir=cache_dir, sdk_id="0.5.3.6", rules_id="r1", stats=st_s1)
+    rs2 = link.compile_units(cc, tree, sel_static, root / "s2", flags, approved(tree),
+                             cache_dir=cache_dir, sdk_id="0.5.3.6", rules_id="r1", stats=st_s2)
+    assert st_s1["misses"] == 2 and st_s2["hits"] == 2 and rs1 == rs2
+    assert rs2["a.c"]["static_records"] == 1
+    assert rs2["a.c"]["preprocessed_sha256"] != rs2["a.c"]["lowered_sha256"]
 print("AArch64 two-TU reproducible link and missing/digest/extra-object/audit rejection PASS")

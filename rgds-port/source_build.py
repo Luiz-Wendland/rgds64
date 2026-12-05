@@ -152,7 +152,7 @@ def build(game,workspace,sdk,verify_elf,verify_sdk,downloads=None):
                                   "firmware_export_libraries":len(result["firmware_export_libraries"]),
                                   "report_sha256":sha(stage/"source-build-graph.json")}
         receipt={"schema":1,"game":game,"source":r["source"],"converted_tree":report["converted_tree"],
-                 "sdk":sdk_receipt,"kind":"probe","probe_elf":elf,"rule_probes":rule_probes,
+                 "sdk":sdk_receipt,"kind":"probe","object_class":"diagnostic-probe","probe_elf":elf,"rule_probes":rule_probes,
                  "renderer_translation_unit":actual,"vrom_map_translation_unit":vrom_actual,
                  "platform_translation_units":platform_units,"source_graph_diagnostic":source_graph_receipt,"full_game_link":False,
                  "rom_free_proven":False,"release_allowed":False}
@@ -163,4 +163,115 @@ def build(game,workspace,sdk,verify_elf,verify_sdk,downloads=None):
             if (stage/name).exists():
                 (stage/name).rename(publish/name)
         publish.rename(out)
+    return receipt
+
+
+def prepare_objects(game,workspace,sdk,selection_path,verify_sdk,destination=None,cache_dir=None,downloads=None,jobs=None):
+    """Prepare incremental, provenance-verified AArch64 ET_REL objects from reviewed selection."""
+    import source_link
+    import source_object_inputs
+    r,_,lock,_=flow.checked(game,workspace)
+    report=flow.convert(game,workspace)
+    tree=workspace/"conversion/tree"
+    flow.require(report["converted_tree"]==flow.tree_oid(flow.snapshot(tree)),
+                 "converted tree identity mismatch")
+    sdk=sdk.resolve(strict=True)
+    sdk_receipt=verify_sdk(sdk,{"sdk":{"selection":"registered"}},False,downloads)
+    paths=sdk_paths(sdk,("CMAKE_C_COMPILER","RG64_GRAPHICS_INCLUDE","RG64_SDL_INCLUDE"),make_safe=True)
+    cc=paths["CMAKE_C_COMPILER"]
+
+    selection_file=Path(selection_path).resolve(strict=True)
+    flow.require(selection_file.is_file() and not selection_file.is_symlink(),"invalid selection file")
+    selection=json.loads(selection_file.read_bytes())
+    flow.require(isinstance(selection,dict) and selection.get("schema")==1,"unsupported selection schema")
+    flow.require(selection.get("converted_tree")==report["converted_tree"],"selection converted_tree mismatch")
+    units=selection.get("units")
+    flow.require(isinstance(units,dict) and bool(units),"selection must contain units")
+    included={}
+    for path,row in sorted(units.items()):
+        flow.require(isinstance(row,dict) and row.get("state") in ("include","exclude"),
+                     "invalid selection state for "+str(path))
+        if row["state"]=="include":
+            blob=row.get("source_blob")
+            flow.require(isinstance(blob,str) and len(blob)==40,"missing source_blob for "+str(path))
+            included[path]=blob
+    flow.require(bool(included),"empty included source selection")
+
+    out_root=(workspace/"build-objects"/sdk_receipt["release"]) if destination is None else Path(destination).absolute()
+    probe_dir=(workspace/"build-probe").resolve()
+    flow.require(not out_root.is_relative_to(probe_dir),
+                 "approved objects must be separated from diagnostic build-probe directory")
+    objects_dir=out_root/"objects"
+    receipt_path=out_root/"object-preparation.json"
+    flow.require(not objects_dir.exists() and not objects_dir.is_symlink(),
+                 "approved objects already exist at destination")
+    flow.require(not receipt_path.exists() and not receipt_path.is_symlink(),
+                 "object preparation receipt already exists at destination")
+    out_root.mkdir(parents=True,exist_ok=True)
+
+    resolved_cache=(workspace/".rgds-object-cache") if cache_dir is None else Path(cache_dir)
+    if "source_graph" in report:
+        graph=report["source_graph"]
+        flags=["-mcpu=cortex-a55","-std=gnu11","-O0","-fno-common","-fno-strict-aliasing",
+               "-funsigned-char","-Werror=implicit-function-declaration",
+               "-Werror=incompatible-pointer-types","-Werror=int-conversion",
+               "-Werror=pointer-to-int-cast","-Werror=int-to-pointer-cast"]
+        flags+=list(graph["defines"])
+        for inc in graph["include_dirs"]:
+            flags+=["-I",inc]
+    else:
+        caps=lock["detected"]["capabilities"]
+        flags=["-mcpu=cortex-a55","-std=gnu11","-O2","-fno-strict-aliasing",
+               "-Werror=implicit-function-declaration","-Werror=incompatible-pointer-types",
+               "-Werror=int-conversion","-Werror=pointer-to-int-cast",
+               "-D_LANGUAGE_C","-DGBI_DOWHILE","-DF3DEX_GBI_2"]
+        if "address.renderer-consumer@1" in report["rule_order"]:
+            flags.append("-DPORT_RGDS_NATIVE")
+        if "gbi.positional-lighting" in caps:
+            flags.append("-DF3DEX_GBI_PL")
+        for inc in ("port/src/gfx","port/include","port/src","include","src"):
+            flags+=["-I",inc]
+    flags+=["-isystem",str(paths["RG64_GRAPHICS_INCLUDE"].resolve()),
+            "-isystem",str(paths["RG64_SDL_INCLUDE"].resolve())]
+
+    approved_inputs={"source":source_object_inputs.manifest(tree)}
+    approved_inputs.update(source_object_inputs.sdk_inputs(sdk))
+    stats={}
+    sdk_id={"release":sdk_receipt["release"],"provenance_sha256":sdk_receipt["provenance_sha256"]}
+    rules_id={"converted_tree":report["converted_tree"],"rule_order":report["rule_order"]}
+
+    with tempfile.TemporaryDirectory(prefix=".rgds-gen-headers-",dir=out_root) as td:
+        header_receipts={}
+        if "source_graph" in report:
+            import source_asset_headers
+            header_root,header_receipts=source_asset_headers.generate(tree,Path(td),report["source_graph"])
+            if header_root is not None:
+                flags+=["-I",str(header_root.resolve())]
+                approved_inputs["generated"]=source_object_inputs.manifest(header_root)
+        rows=source_link.compile_units(
+            [cc],tree,included,objects_dir,flags,approved_inputs,
+            cache_dir=resolved_cache,sdk_id=sdk_id,rules_id=rules_id,stats=stats,jobs=jobs,
+        )
+
+    receipt={
+        "schema":1,
+        "kind":"approved-objects",
+        "object_class":"approved",
+        "diagnostic_objects_separated":True,
+        "game":game,
+        "source":r["source"],
+        "converted_tree":report["converted_tree"],
+        "rule_order":report["rule_order"],
+        "sdk":sdk_receipt,
+        "flags":flags,
+        "public_declaration_headers":header_receipts,
+        "cache":stats,
+        "units":rows,
+        "static_records_total":sum(row["static_records"] for row in rows.values()),
+        "objects_dir":str(objects_dir),
+        "full_game_link":False,
+        "rom_free_proven":False,
+        "release_allowed":False,
+    }
+    receipt_path.write_bytes(flow.canonical(receipt))
     return receipt

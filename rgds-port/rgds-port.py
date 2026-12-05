@@ -316,6 +316,15 @@ def main():
     p.add_argument("--sdk",required=True,type=Path)
     p.add_argument("--downloads",type=Path)
     p.add_argument("--probe",required=True,action="store_true",help="first milestone only; no full game link")
+    p=sub.add_parser("prepare-objects",help="incrementally prepare provenance-verified AArch64 ET_REL objects")
+    p.add_argument("game")
+    p.add_argument("--workspace",required=True,type=Path)
+    p.add_argument("--sdk",required=True,type=Path)
+    p.add_argument("--selection",required=True,type=Path)
+    p.add_argument("--output",type=Path)
+    p.add_argument("--cache-dir",type=Path)
+    p.add_argument("--downloads",type=Path)
+    p.add_argument("--jobs",type=int)
     p=sub.add_parser("compat",help="audit the same ELF against one or more registered firmware SDKs")
     p.add_argument("game")
     p.add_argument("--elf",required=True,type=Path)
@@ -373,6 +382,14 @@ def main():
         if args.command=="build":
             result=source_build.build(args.game,args.workspace.resolve(strict=True),
                                       args.sdk.resolve(strict=True),elf_check,sdk_check,args.downloads)
+            print(json.dumps(result,indent=2,sort_keys=True))
+            return 0
+        if args.command=="prepare-objects":
+            result=source_build.prepare_objects(
+                args.game,args.workspace.resolve(strict=True),
+                args.sdk.resolve(strict=True),args.selection.resolve(strict=True),
+                sdk_check,destination=args.output,cache_dir=args.cache_dir,
+                downloads=args.downloads,jobs=args.jobs)
             print(json.dumps(result,indent=2,sort_keys=True))
             return 0
         if args.command in ("import", "convert") or (args.command=="check" and args.workspace):
