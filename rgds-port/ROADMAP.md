@@ -2,7 +2,7 @@
 
 ## Active execution plan — P2 integration recovery
 
-**Current gate: P2.10 remains OPEN.** This section supersedes older P2 acceptance
+**Current gate: corrective review of P2.1–P2.9. P2.10 cumulative integration has NOT started.** This section supersedes older P2 acceptance
 summaries below; the latter record historical implementation/test reports, not
 production acceptance. Preserve the original P0–P5 milestones and P2.1–P2.10
 numbering. Do not start P3 or another console/architecture yet.
@@ -14,7 +14,9 @@ are published but have not yet had their complete host/SDK regression suites
 rerun. The local AGY workspace and its unfinished P2.10 edits are not available
 to the remote reviewer. Do not reset, overwrite or claim those edits.
 
-### Execution order (dependency gates, not new phases)
+### Planned P2.10 execution order (after subsystem correction)
+
+The entries below are prospective integration gates, not work already accepted. First correct and validate the individual P2.1–P2.9 subsystems; do not count corrective commits as beginning P2.10.
 
 | Gate | Scope / action | Exit evidence |
 | --- | --- | --- |
@@ -38,16 +40,16 @@ presentation target (original logic cadence, interpolation only where supported)
 | Phase | Module state | Integration / acceptance |
 | --- | --- | --- |
 | P0/P1 | Structural foundation reported accepted | Full title link not proven |
-| P2.1 | CRT/ABI/lifecycle implemented; prior local host/ARM64 tests reported | Real title startup and full registration pending |
-| P2.2 | Core/DMA/scheduler/timers implemented; prior local tests reported | Real donor blocking/lifetime and startup pending |
-| P2.3 | Asset primitives/cache implemented; prior local tests reported | Actual MM/OoT builders, generated-source closure and real ROM comparison pending |
+| P2.1 | Lifecycle fixes `77150f4`; new fault test and updated original lifecycle suite PASS on host ASan/UBSan | Real title startup and full registration pending |
+| P2.2 | VROM/overlay capacity and atomic registration fixes `b5a703d`; 1552/606 synthetic rows PASS on host ASan/UBSan | Real donor blocking/lifetime and startup pending |
+| P2.3 | YAR/Yaz0/DMA parser fixes `d1a9362` PASS; explicit VROM mapping bridge fragment PASS on host ASan/UBSan | Full firstboot regression, actual MM/OoT builders, generated-source closure and real ROM comparison pending |
 | P2.4 | Diagnostic decoder only; production path explicitly rejected | Real RGDS64/GLES adapter and validated render output pending |
 | P2.5 | Audio core and sink interface implemented; mock tests reported | Actual SDL/ALSA output and donor PCM fidelity pending |
 | P2.6 | Layout/input module implemented; isolated tests reported | Shared Dobra, real display/event/touch path pending |
 | P2.7 | Save module implemented; corrected transaction candidate published | Re-test corrected envelope, migration/recovery and game integration |
 | P2.8 | Menu/overlay module published; isolated tests reported | Connect options/rendering/telemetry to real runtime |
 | P2.9 | Pacing module published; isolated tests reported | Connect real title frame loop; no physical FPS claim |
-| P2.10 | Integration incomplete | Open; execute gates above |
+| P2.10 | Not started | Await corrective review and real backend/provider closure |
 
 Each gate reports separately IMPLEMENTED, INTEGRATED, TESTED_HOST,
 TESTED_ARM64 and TESTED_HARDWARE (with exact revision, test, environment and
@@ -58,6 +60,12 @@ approved title object counts. Keep all known generated-source blockers
 visible. A P2 framework gate may be accepted without full P3 gameplay only
 if the actual integration boundary and remaining game-specific blockers are
 explicit and validated; do not claim a complete playable title or release.
+
+### Corrective review evidence
+
+- P2.1: the exact updated original `test_runtime_lifecycle.c` suite also passed on host GCC with ASan/UBSan after `77150f4`; this supplements the focused fault test.
+- P2.3: removed implicit flat-cache/VROM aliasing. The exact changed bridge/state fragment and original public header were compiled with GCC `-std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie`; explicit mapped read, no provider, invalid range, null destination, zero size and uninitialized state passed. The expanded full firstboot regression is committed but still requires execution with the complete runtime. Actual title-specific providers and cache-only provenance remain open.
+- Earlier video/save fixes are published candidates, not regression-approved. No private CI or SDK downloads used.
 
 ### Working constraints
 

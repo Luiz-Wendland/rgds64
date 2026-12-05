@@ -980,22 +980,19 @@ static rgds_status_t fb_vrom_reconstruct_bridge(
     if (st == NULL || !st->initialized) {
         return RGDS_ERR_BAD_STATE;
     }
-    if (st->has_config && st->config.vrom_reconstruct_fn != NULL) {
-        return st->config.vrom_reconstruct_fn(
-            st->config.vrom_reconstruct_ctx,
-            vrom_addr,
-            dst,
-            size);
-    }
-    if (!st->has_result || st->result.payload == NULL || size == 0u || dst == NULL) {
-        return RGDS_ERR_UNIMPLEMENTED;
-    }
-    if (vrom_addr > (uint64_t)st->result.payload_size ||
-        size > st->result.payload_size - (size_t)vrom_addr) {
+    if (dst == NULL || size == 0u) {
         return RGDS_ERR_INVALID_ARG;
     }
-    memcpy(dst, st->result.payload + (size_t)vrom_addr, size);
-    return RGDS_OK;
+    /* A packed native cache is not a VROM image. Require a title provider
+     * that knows its layout; never reinterpret a guest address as a cache offset. */
+    if (!st->has_config || st->config.vrom_reconstruct_fn == NULL) {
+        return RGDS_ERR_UNIMPLEMENTED;
+    }
+    return st->config.vrom_reconstruct_fn(
+        st->config.vrom_reconstruct_ctx,
+        vrom_addr,
+        dst,
+        size);
 }
 
 static rgds_status_t fb_vtable_mount_vrom(void* impl_ctx, const char* path) {

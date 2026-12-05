@@ -108,6 +108,8 @@ typedef struct rgds_firstboot_config_s {
     void* build_ctx;
     rgds_firstboot_progress_fn progress_fn;
     void* progress_ctx;
+    /* Required for unreconstructed VROM reads; the provider translates guest
+     * ranges to its actual native payload layout. No implicit flat-cache map. */
     rgds_vrom_reconstruct_fn vrom_reconstruct_fn;
     void* vrom_reconstruct_ctx;
     rgds_firstboot_fault_point_t fault_point;
@@ -173,6 +175,7 @@ rgds_status_t rgds_firstboot_subsystem_register(rgds_runtime_ctx_t* ctx);
 rgds_status_t rgds_firstboot_subsystem_bind_config(
     rgds_runtime_ctx_t* ctx,
     const rgds_firstboot_config_t* config);
+/* Borrowed result: payload remains owned by the subsystem; do not free it. */
 rgds_status_t rgds_firstboot_subsystem_get_result(
     const rgds_runtime_ctx_t* ctx,
     rgds_firstboot_result_t* out_result);

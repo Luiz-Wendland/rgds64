@@ -330,6 +330,25 @@ static void dummy_main(void* arg) {
     (void)arg;
 }
 
+static rgds_status_t test_read_mapped_payload(
+    void* user_ctx, uint64_t vrom_addr, void* dst, size_t size) {
+    rgds_firstboot_result_t result;
+    if (dst == NULL || size == 0u ||
+        vrom_addr < 0x1000u || vrom_addr > 0x10e0u) {
+        return RGDS_ERR_INVALID_ARG;
+    }
+    rgds_status_t rc = rgds_firstboot_subsystem_get_result(user_ctx, &result);
+    if (rc != RGDS_OK) {
+        return rc;
+    }
+    size_t off = (size_t)(vrom_addr - 0x1000u) + 0x20u;
+    if (off > result.payload_size || size > result.payload_size - off) {
+        return RGDS_ERR_INVALID_ARG;
+    }
+    memcpy(dst, result.payload + off, size);
+    return RGDS_OK;
+}
+
 static void test_subsystem_vrom_and_nobits_seal(void) {
     char tmpdir[] = "/tmp/rgds_fb_subsys_XXXXXX";
     CHECK(mkdtemp(tmpdir) != NULL);
@@ -378,23 +397,53 @@ static void test_subsystem_vrom_and_nobits_seal(void) {
         (const rgds_asset_recon_vtable_t*)rgds_runtime_get_vtable(rt, RGDS_SUBSYS_ASSET_RECON);
     CHECK(vt != NULL && vt->mount_vrom != NULL && vt->resolve_segment != NULL);
 
-    /* Unreconstructed VROM entry is resolved via rgds_vrom_bind_reconstructor */
-    rgds_vrom_entry_t entry = {
-        .name = "fb_seg",
+    /* A valid cache alone must not invent a VROM mapping. */
+    rgds_vrom_entry_t no_map = {
+        .name = "no_map",
         .vrom_start = 0x0000u,
         .vrom_end = 0x0100u,
+        .backing_ptr = NULL,
+        .reconstructed = false
+    };
+    CHECK(rgds_vrom_register_entry(rt, &no_map) == RGDS_OK);
+    uint8_t untouched[32];
+    memset(untouched, 0xCC, sizeof(untouched));
+    CHECK(rgds_vrom_read(rt, 0x0010u, untouched, sizeof(untouched)) == RGDS_ERR_UNIMPLEMENTED);
+    for (size_t i = 0u; i < sizeof(untouched); ++i) {
+        CHECK(untouched[i] == 0xCCu);
+    }
+    CHECK(rgds_runtime_shutdown(rt) == RGDS_OK);
+    rgds_runtime_destroy(rt);
+
+    rt = rgds_runtime_create();
+    CHECK(rt != NULL);
+    cfg.vrom_reconstruct_fn = test_read_mapped_payload;
+    cfg.vrom_reconstruct_ctx = rt;
+    CHECK(rgds_core_subsystem_register(rt) == RGDS_OK);
+    CHECK(rgds_firstboot_subsystem_register(rt) == RGDS_OK);
+    CHECK(rgds_firstboot_subsystem_bind_config(rt, &cfg) == RGDS_OK);
+    CHECK(rgds_runtime_init(rt, &game) == RGDS_OK);
+    vt = (const rgds_asset_recon_vtable_t*)rgds_runtime_get_vtable(rt, RGDS_SUBSYS_ASSET_RECON);
+    CHECK(vt != NULL && vt->resolve_segment != NULL);
+
+    /* Guest range differs from the native cache offset. */
+    rgds_vrom_entry_t entry = {
+        .name = "fb_seg",
+        .vrom_start = 0x1000u,
+        .vrom_end = 0x10e0u,
         .backing_ptr = NULL,
         .reconstructed = false
     };
     CHECK(rgds_vrom_register_entry(rt, &entry) == RGDS_OK);
 
     uint8_t seg_dst[64] = {0};
-    CHECK(vt->resolve_segment(NULL, 0x0010u, seg_dst, sizeof(seg_dst)) == RGDS_ERR_BAD_STATE);
-    CHECK(rgds_vrom_read(rt, 0x0010u, seg_dst, sizeof(seg_dst)) == RGDS_OK);
+    CHECK(vt->resolve_segment(NULL, 0x1010u, seg_dst, sizeof(seg_dst)) == RGDS_ERR_BAD_STATE);
+    CHECK(rgds_vrom_read(rt, 0x1010u, seg_dst, sizeof(seg_dst)) == RGDS_OK);
 
     rgds_firstboot_result_t sub_res;
     CHECK(rgds_firstboot_subsystem_get_result(rt, &sub_res) == RGDS_OK);
-    CHECK(memcmp(seg_dst, sub_res.payload + 0x10u, sizeof(seg_dst)) == 0);
+    CHECK(memcmp(seg_dst, sub_res.payload + 0x30u, sizeof(seg_dst)) == 0);
+    CHECK(rgds_vrom_read(rt, 0x10d0u, seg_dst, sizeof(seg_dst)) == RGDS_ERR_INVALID_ARG);
 
     /* Page-aligned NOBITS mprotect(PROT_READ) sealing */
     long psize = sysconf(_SC_PAGESIZE);
